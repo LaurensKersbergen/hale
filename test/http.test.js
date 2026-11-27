@@ -1,0 +1,302 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { deflateRawSync } from 'node:zlib';
+import { openDb } from '../src/db.js';
+import { createAuth } from '../src/auth.js';
+import { createApp } from '../src/app.js';
+import { importFile, parseExport } from '../public/import.js';
+
+const OWNER_KEY = 'test-owner-key-0123456789';
+
+async function boot() {
+  const db = openDb(':memory:');
+  const auth = createAuth(db, OWNER_KEY);
+  const server = createServer(createApp({ db, auth }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = async (path, { method = 'GET', body, headers = {} } = {}) => {
+    const res = await fetch(base + path, {
+      method,
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
+  };
+  const login = await call('/api/login', { method: 'POST', body: { key: OWNER_KEY } });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const owner = (path, opts = {}) => call(path, { ...opts, headers: { ...opts.headers, cookie } });
+  const token = async (scope, name) => (await owner('/api/tokens', { method: 'POST', body: { scope, name } })).json.token;
+  return { db, base, call, owner, token, login, close: () => server.close() };
+}
+
+const bearer = (t) => ({ authorization: `Bearer ${t}` });
+const iso = (d) => new Date(d).toISOString().slice(0, 19) + '+00:00';
+
+function recentPayload() {
+  const now = Date.now();
+  const at = (hoursAgo) => iso(now - hoursAgo * 3600_000);
+  return {
+    steps: '500\n400',
+    steps_start: `${at(3)}\n${at(2)}`,
+    steps_end: `${at(2.9)}\n${at(1.9)}`,
+    hrv: '61',
+    hrv_start: at(5),
+  };
+}
+
+test('nothing is readable or writable without credentials', async () => {
+  const s = await boot();
+  try {
+    for (const path of ['/api/briefing', '/api/metrics', '/api/workouts', '/api/status', '/api/tokens']) {
+      assert.equal((await s.call(path)).status, 401, path);
+    }
+    assert.equal((await s.call('/ingest', { method: 'POST', body: recentPayload() })).status, 401);
+    assert.equal((await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status, 401);
+    assert.equal((await s.call('/mcp/vt_r_' + 'A'.repeat(43), { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status, 401);
+    assert.equal((await s.call('/api/tokens', { method: 'POST', body: { scope: 'read' } })).status, 401);
+    assert.equal((await s.call('/api/data', { method: 'DELETE' })).status, 401);
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'wrong' } })).status, 401);
+    assert.equal((await s.call('/api/briefing', { headers: { cookie: 'vitals_session=9999999999.forged' } })).status, 401);
+    // Public endpoints expose no data.
+    assert.equal((await s.call('/healthz')).status, 200);
+    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 3);
+  } finally {
+    s.close();
+  }
+});
+
+test('the session cookie is HttpOnly and SameSite=Strict, and login is throttled', async () => {
+  const s = await boot();
+  try {
+    const cookie = s.login.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    for (let i = 0; i < 8; i++) await s.call('/api/login', { method: 'POST', body: { key: 'nope' } });
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 429);
+    const foreign = await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read' }, headers: { origin: 'https://evil.example' } });
+    assert.equal(foreign.status, 403);
+  } finally {
+    s.close();
+  }
+});
+
+test('the phone token can only write and agent tokens can only read', async () => {
+  const s = await boot();
+  try {
+    const write = await s.token('write', 'iPhone');
+    const read = await s.token('read', 'Claude');
+    assert.match(write, /^vt_w_/);
+    assert.match(read, /^vt_r_/);
+
+    const synced = await s.call('/ingest', { method: 'POST', body: recentPayload(), headers: bearer(write) });
+    assert.equal(synced.status, 200);
+    assert.deepEqual(synced.json.received, { steps: 2, hrv: 1 });
+    assert.match(synced.json.message, /Synced 2 steps, 1 hrv/);
+
+    assert.equal((await s.call('/api/briefing', { headers: bearer(write) })).status, 403);
+    assert.equal((await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers: bearer(write) })).status, 403);
+    assert.equal((await s.call('/ingest', { method: 'POST', body: recentPayload(), headers: bearer(read) })).status, 403);
+    assert.equal((await s.call('/api/status', { headers: bearer(read) })).status, 403);
+    assert.equal((await s.call('/api/data', { method: 'DELETE', headers: bearer(read) })).status, 403);
+
+    const bad = await s.call('/ingest', { method: 'POST', body: { steps: '1', steps_start: 'gisteren' }, headers: bearer(write) });
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /Use ISO 8601/);
+
+    const briefing = await s.call('/api/briefing', { headers: bearer(read) });
+    assert.equal(briefing.status, 200);
+    assert.equal(briefing.json.pillars.length, 7);
+    assert.equal(briefing.json.stale, false);
+    const metrics = await s.call('/api/metrics?metrics=steps,hrv&days=3', { headers: bearer(read) });
+    assert.equal(metrics.json.rows.reduce((n, r) => n + (r.steps || 0), 0), 900);
+    assert.equal((await s.call('/api/metrics?metrics=heart_rate', { headers: bearer(read) })).status, 400);
+
+    // Tokens are stored hashed and stop working once revoked.
+    const stored = s.db.all('SELECT hash FROM tokens').map((r) => r.hash);
+    assert.ok(stored.every((hsh) => /^[0-9a-f]{64}$/.test(hsh) && !read.includes(hsh)));
+    const list = (await s.owner('/api/status')).json.tokens;
+    assert.deepEqual(list.map((t) => [t.name, t.scope]), [['iPhone', 'write'], ['Claude', 'read']]);
+    assert.ok(!JSON.stringify(list).includes('vt_'));
+    await s.owner(`/api/tokens/${list[1].id}`, { method: 'DELETE' });
+    assert.equal((await s.call('/api/briefing', { headers: bearer(read) })).status, 401);
+  } finally {
+    s.close();
+  }
+});
+
+test('an MCP client can initialize, list tools and call them', async () => {
+  const s = await boot();
+  try {
+    const write = await s.token('write');
+    const read = await s.token('read', 'Grok');
+    await s.call('/ingest', { method: 'POST', body: { ...recentPayload(), workout: { type: 'Functional Strength Training', minutes: 40 } }, headers: bearer(write) });
+    const rpc = (body, path = '/mcp', headers = bearer(read)) => s.call(path, { method: 'POST', body, headers });
+
+    const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    assert.equal(init.status, 200);
+    assert.equal(init.json.result.protocolVersion, '2025-06-18');
+    assert.equal(init.json.result.serverInfo.name, 'vitals');
+    assert.ok(init.json.result.capabilities.tools);
+    assert.equal((await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).json.result.protocolVersion, '2025-11-25');
+
+    assert.equal((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+
+    const tools = (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json.result.tools;
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_metrics', 'get_workouts']);
+    assert.ok(tools.every((t) => t.inputSchema.type === 'object' && t.annotations.readOnlyHint === true));
+
+    // The token may also travel in the path, for clients that only accept a URL.
+    const viaPath = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_longevity_briefing', arguments: {} } }, `/mcp/${read}`, {});
+    assert.equal(viaPath.json.result.isError, false);
+    assert.match(viaPath.json.result.content[0].text, /^Longevity briefing for .*\n\nFOCUS TODAY/);
+    assert.match(viaPath.json.result.content[0].text, /Strength training: 1 strength day/);
+
+    const metrics = await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['steps'], days: 3 } } });
+    assert.match(metrics.json.result.content[0].text, /day,steps\n/);
+    const workouts = await rpc({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_workouts', arguments: {} } });
+    assert.match(workouts.json.result.content[0].text, /Functional Strength Training,40,yes/);
+
+    const badArgs = await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['nope'] } } });
+    assert.equal(badArgs.json.result.isError, true);
+    assert.equal((await rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'delete_everything' } })).json.error.code, -32602);
+    assert.equal((await rpc({ jsonrpc: '2.0', id: 8, method: 'nope' })).json.error.code, -32601);
+    assert.equal((await rpc({ hello: 'world' })).json.error.code, -32600);
+    const batch = await rpc([{ jsonrpc: '2.0', id: 9, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }]);
+    assert.deepEqual(batch.json, [{ jsonrpc: '2.0', id: 9, result: {} }]);
+    assert.equal((await s.call('/mcp', { headers: bearer(read) })).status, 405);
+  } finally {
+    s.close();
+  }
+});
+
+// Smallest valid zip writer: one deflated entry per file.
+function makeZip(files) {
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const nameBuf = Buffer.from(name);
+    const raw = Buffer.from(content);
+    const data = deflateRawSync(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    parts.push(local, nameBuf, data);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(data.length, 20);
+    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(offset, 42);
+    central.push(cd, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const cdBuf = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(cdBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, cdBuf, end]);
+}
+
+const EXPORT_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE HealthData [
+<!ATTLIST Record type CDATA #REQUIRED value CDATA #IMPLIED>
+]>
+<HealthData locale="nl_NL">
+ <ExportDate value="2026-11-27 09:00:00 +0100"/>
+ <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Apple Watch van L" unit="count/min" startDate="2026-11-20 08:00:00 +0100" endDate="2026-11-20 08:00:00 +0100" value="61"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Apple&#160;Watch van L" device="&lt;&lt;HKDevice: 0x1&gt;, name:Apple Watch, model:Watch&gt;" unit="count" creationDate="2026-11-20 08:11:00 +0100" startDate="2026-11-20 08:00:00 +0100" endDate="2026-11-20 08:10:00 +0100" value="900"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="iPhone van L &amp; co" device="&lt;&lt;HKDevice: 0x2&gt;, name:iPhone, model:iPhone&gt;" unit="count" startDate="2026-11-20 08:00:00 +0100" endDate="2026-11-20 08:10:00 +0100" value="850"/>
+ <Record type="HKQuantityTypeIdentifierBodyMass" sourceName="Weegschaal" unit="lb" startDate="2026-11-20 07:00:00 +0100" endDate="2026-11-20 07:00:00 +0100" value="176.37"/>
+ <Record type="HKQuantityTypeIdentifierBodyFatPercentage" sourceName="Weegschaal" unit="%" startDate="2026-11-20 07:00:00 +0100" endDate="2026-11-20 07:00:00 +0100" value="0.182"/>
+ <Record type="HKQuantityTypeIdentifierHeartRateVariabilitySDNN" sourceName="Apple Watch van L" unit="ms" startDate="2026-11-20 03:00:00 +0100" endDate="2026-11-20 03:01:00 +0100" value="64.2">
+  <HeartRateVariabilityMetadataList><InstantaneousBeatsPerMinute bpm="55" time="03:00:01,00"/></HeartRateVariabilityMetadataList>
+ </Record>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Apple Watch van L" startDate="2026-11-19 23:10:00 +0100" endDate="2026-11-20 02:00:00 +0100" value="HKCategoryValueSleepAnalysisAsleepCore"/>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Apple Watch van L" startDate="2026-11-20 02:00:00 +0100" endDate="2026-11-20 06:40:00 +0100" value="HKCategoryValueSleepAnalysisAsleepREM"/>
+ <Workout workoutActivityType="HKWorkoutActivityTypeTraditionalStrengthTraining" duration="47.5" durationUnit="min" sourceName="Apple Watch van L" startDate="2026-11-20 18:00:00 +0100" endDate="2026-11-20 18:47:30 +0100">
+  <WorkoutStatistics type="HKQuantityTypeIdentifierActiveEnergyBurned" sum="310" unit="kcal"/>
+ </Workout>
+ <Workout workoutActivityType="HKWorkoutActivityTypeRunning" duration="30" durationUnit="min" sourceName="Apple Watch van L" startDate="2026-11-21 08:00:00 +0100" endDate="2026-11-21 08:30:00 +0100"/>
+</HealthData>
+`;
+
+test('an Apple Health export.zip is parsed on the client and lands in the daily values', async () => {
+  const s = await boot();
+  try {
+    const zip = makeZip([
+      ['apple_health_export/export_cda.xml', '<ClinicalDocument>' + 'x'.repeat(5000) + '</ClinicalDocument>'],
+      ['apple_health_export/exporteren.xml', EXPORT_XML],
+      ['apple_health_export/workout-routes/route.gpx', '<gpx/>'],
+    ]);
+    const file = new Blob([zip]);
+    const batches = [];
+    const cookie = s.login.headers.get('set-cookie').split(';')[0];
+    const totals = await importFile(file, {
+      batchSize: 3,
+      upload: async (batch) => {
+        batches.push(batch);
+        const res = await s.call('/ingest', { method: 'POST', body: batch, headers: { cookie } });
+        assert.equal(res.status, 200);
+      },
+    });
+    assert.deepEqual(totals, { samples: 7, workouts: 2 });
+    assert.ok(batches.length >= 3);
+
+    const day = (metric) => s.db.get("SELECT value FROM daily WHERE metric = ? AND day = '2026-11-20'", metric)?.value;
+    assert.equal(day('steps'), 900);
+    assert.equal(Number(day('weight').toFixed(1)), 80.0);
+    assert.equal(Number(day('body_fat').toFixed(1)), 18.2);
+    assert.equal(day('hrv'), 64.2);
+    assert.equal(day('sleep_min'), 450);
+    assert.equal(day('sleep_onset'), -50);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 7);
+    assert.deepEqual(
+      s.db.all('SELECT day, type, strength, minutes FROM workouts ORDER BY start').map((w) => ({ ...w })),
+      [
+        { day: '2026-11-20', type: 'Traditional Strength Training', strength: 1, minutes: 47.5 },
+        { day: '2026-11-21', type: 'Running', strength: 0, minutes: 30 },
+      ],
+    );
+    assert.equal(s.db.get("SELECT prio FROM samples WHERE metric = 'steps' AND value = 900").prio, 1);
+
+    // The plain export.xml works too, and wiping removes everything.
+    const again = await importFile(new Blob([EXPORT_XML]), { upload: async () => {} });
+    assert.deepEqual(again, { samples: 7, workouts: 2 });
+    await assert.rejects(importFile(new Blob([makeZip([['readme.txt', 'hi']])]), { upload: async () => {} }), /no-export-xml/);
+
+    await s.owner('/api/data', { method: 'DELETE' });
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 0);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM daily').n, 0);
+    assert.equal((await s.owner('/api/status')).json.tokens.length, 0);
+  } finally {
+    s.close();
+  }
+});
+
+test('records that straddle stream chunks are still found', async () => {
+  for (const size of [1, 7, 64, 1000]) {
+    const stream = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < EXPORT_XML.length; i += size) controller.enqueue(EXPORT_XML.slice(i, i + size));
+        controller.close();
+      },
+    });
+    const seen = { samples: [], workouts: [] };
+    await parseExport(stream, { onSample: (x) => seen.samples.push(x), onWorkout: (x) => seen.workouts.push(x) });
+    assert.equal(seen.samples.length, 7, `chunk size ${size}`);
+    assert.equal(seen.workouts.length, 2, `chunk size ${size}`);
+    assert.equal(seen.samples[1].source, 'iPhone van L & co');
+    assert.equal(seen.samples[0].start, '2026-11-20 08:00:00 +0100');
+  }
+});
