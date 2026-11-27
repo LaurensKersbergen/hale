@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
@@ -91,7 +91,8 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     if (publicUrl) return base;
     const url = new URL(base);
     if (!isLoopback(url.hostname)) return base;
-    const lan = lanAddress();
+    // Inside a container the network address is the container's own, which nothing outside can reach.
+    const lan = existsSync('/.dockerenv') ? null : lanAddress();
     return lan ? `http://${lan}:${url.port || 80}` : base;
   };
 
@@ -107,7 +108,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     if (kind === 'owner' && who.owner) return;
     if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) return;
     if (who.token) throw new HttpError(403, `This token has "${who.token.scope}" access; this endpoint needs "${kind}".`);
-    throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer' });
+    throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="vitals"' });
   };
 
   // Cookie-authenticated writes must come from this site itself.
