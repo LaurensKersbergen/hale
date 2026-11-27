@@ -533,6 +533,17 @@ const TARGETS = [
   ['strength_days_week', 'Strength training', 'days per week', { step: 1, min: 1, max: 7 }],
 ];
 
+// An import can take minutes and the page redraws itself in the meantime, so its progress and
+// result live here and not in the page.
+const importing = { busy: false, text: null };
+function showImport(text, busy) {
+  Object.assign(importing, { text, busy });
+  const line = document.getElementById('import-state');
+  if (line) line.textContent = text;
+  const input = document.getElementById('export-file');
+  if (input) input.disabled = busy;
+}
+
 function renderSettings() {
   const targetRows = TARGETS.map(([key, name, unit, limits]) => {
     const saved = h('span', { cls: 'saved', 'aria-live': 'polite' });
@@ -559,29 +570,28 @@ function renderSettings() {
     ? `${plural(days, 'day')} of history since ${new Date(first + 'T12:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}, ${plural(state.status.workouts.n, 'workout')}.`
     : 'Nothing is stored yet.';
 
-  const importState = h('div', { cls: 'setting-sub', id: 'import-state', 'aria-live': 'polite' }, 'Load years of history from a Health export (export.zip). It is unpacked on this device.');
+  const importState = h('div', { cls: 'setting-sub', id: 'import-state', 'aria-live': 'polite' }, importing.text ?? 'Load years of history from a Health export (export.zip). It is unpacked on this device.');
   const file = h('input', { type: 'file', accept: '.zip,.xml,application/zip,text/xml', cls: 'visually-hidden', id: 'export-file' });
+  file.disabled = importing.busy;
   file.addEventListener('change', async () => {
     const f = file.files[0];
-    if (!f) return;
-    file.disabled = true;
+    if (!f || importing.busy) return;
+    showImport('Reading…', true);
     try {
       const totals = await importFile(f, {
         upload: (batch) => api('/ingest', { method: 'POST', body: batch }),
-        onProgress: ({ samples, fraction }) => (importState.textContent = `Reading… ${Math.round(fraction * 100)}% · ${num(samples)} measurements`),
+        onProgress: ({ samples, fraction }) => showImport(`Reading… ${Math.round(fraction * 100)}% · ${num(samples)} measurements`, true),
       });
-      importState.textContent = totals.samples + totals.workouts === 0 ? 'No relevant measurements found. Is this the export from the Health app?' : `Imported ${num(totals.samples)} measurements and ${plural(totals.workouts, 'workout')}.`;
+      showImport(totals.samples + totals.workouts === 0 ? 'No relevant measurements found. Is this the export from the Health app?' : `Imported ${num(totals.samples)} measurements and ${plural(totals.workouts, 'workout')}.`, false);
     } catch (err) {
       const known = {
         'not-a-zip': 'That is not a Health export. Choose export.zip from the Health app.',
         'no-export-xml': 'This zip has no export.xml inside. Choose export.zip from the Health app.',
         'unsupported-compression': 'This zip uses unsupported compression. Unpack it and choose export.xml.',
       };
-      importState.textContent = known[err.message] || `Import failed: ${err.message}`;
+      showImport(known[err.message] || `Import failed: ${err.message}`, false);
     }
-    file.disabled = false;
-    file.value = '';
-    load().catch(() => {});
+    refresh(true).catch(() => {});
   });
 
   const wipe = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', id: 'wipe' }, 'Delete');
