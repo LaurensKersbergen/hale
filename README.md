@@ -222,7 +222,7 @@ python scripts/mcp-check.py http://localhost:4319 <owner-key>   # the official M
 ios/Checks/run.sh http://localhost:4319 <owner-key>             # the app's pairing and sync code; needs Swift 6 and an empty server
 ```
 
-The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, and being revoked.
+On a server without data the first one also sends a step count with a phone token, checks that the assistant reads it, and removes it again; a server that has data is only read. The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, and being revoked.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app with Xcode.
 
@@ -245,7 +245,7 @@ Verified:
 
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests.
 - **Web page**: the whole flow in a real browser at desktop and phone widths, including the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, and is refused without a key, with a removed key, and with a phone's token.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a phone's token a moment earlier, and is refused without a key, with a removed key, and with a phone's token.
 - **iPhone app, logic**: all of its Swift compiles with the Swift 6.0.3 and 6.4.3 compilers against stand-ins for Apple's frameworks. Its pairing and sync code was run against a live server: see `ios/Checks`.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.

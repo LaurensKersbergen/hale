@@ -6,17 +6,20 @@
 
 Signs in as the owner to create an agent key and a phone token, then covers both ways of
 passing the key (in the link, and as an Authorization header), the three tools, and what
-is refused. The two connections it creates are removed again at the end.
+is refused. On a server without data it also sends a step count with the phone token and
+checks that the assistant reads it. Everything it creates is removed again at the end.
 """
 import asyncio
 import json
 import sys
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
 from mcp import Client, ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 failures = 0
+SENT_STEPS = "4321"
 
 
 def expect(ok, what, detail=""):
@@ -25,7 +28,7 @@ def expect(ok, what, detail=""):
     print(f"  {'ok  ' if ok else 'FAIL'}  {what}{'' if ok else ' ' + str(detail)}")
 
 
-async def use(url, headers=None):
+async def use(url, headers=None, sent=False):
     http = create_mcp_http_client(headers=headers) if headers else None
     async with streamable_http_client(url, http_client=http) as streams:
         async with ClientSession(streams[0], streams[1]) as session:
@@ -37,7 +40,9 @@ async def use(url, headers=None):
             briefing = await session.call_tool("get_longevity_briefing", {})
             expect(not briefing.is_error and briefing.content[0].text.startswith("Longevity briefing"), "get_longevity_briefing answers")
             metrics = await session.call_tool("get_metrics", {"metrics": ["steps", "sleep_min"], "days": 7})
-            expect(not metrics.is_error and "steps" in metrics.content[0].text, "get_metrics answers")
+            expect(not metrics.is_error and metrics.content[0].text, "get_metrics answers")
+            if sent:
+                expect(SENT_STEPS in metrics.content[0].text, "get_metrics shows the steps the phone sent", metrics.content[0].text)
             workouts = await session.call_tool("get_workouts", {"days": 30})
             expect(not workouts.is_error, "get_workouts answers")
             wrong = await session.call_tool("get_metrics", {"metrics": ["nonsense"]})
@@ -73,10 +78,24 @@ async def main():
     agent = api("POST", "/api/tokens", {"name": "MCP check (agent)", "scope": "read"})
     phone = api("POST", "/api/tokens", {"name": "MCP check (phone)", "scope": "write"})
     key = agent["token"]
+    status = api("GET", "/api/status")
+    empty = not status["coverage"] and not status["workouts"]["n"]
+    if empty:
+        print("Phone to server")
+        now = datetime.now(timezone.utc)
+        stamp = lambda minutes_ago: (now - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+        sample = {"steps": SENT_STEPS, "steps_start": stamp(3), "steps_end": stamp(1)}
+        request = urllib.request.Request(base + "/ingest", method="POST", data=json.dumps(sample).encode())
+        request.add_header("Content-Type", "application/json")
+        request.add_header("Authorization", f"Bearer {phone['token']}")
+        with urllib.request.urlopen(request) as response:
+            expect(response.status == 200, "the phone token can send a step count")
+    else:
+        print("This server already has data, so nothing is sent to it.")
     print("Key in the link (Claude, ChatGPT)")
-    await use(f"{base}/mcp/{key}")
+    await use(f"{base}/mcp/{key}", sent=empty)
     print("Authorization header (Grok, API clients)")
-    await use(f"{base}/mcp", {"Authorization": f"Bearer {key}"})
+    await use(f"{base}/mcp", {"Authorization": f"Bearer {key}"}, sent=empty)
     print("Newest client defaults")
     async with Client(f"{base}/mcp/{key}") as client:
         result = await client.call_tool("get_longevity_briefing", {})
@@ -87,6 +106,8 @@ async def main():
     await refused("a phone token cannot read", f"{base}/mcp", {"Authorization": f"Bearer {phone['token']}"})
     for made in (agent, phone):
         api("DELETE", f"/api/tokens/{made['id']}")
+    if empty:
+        api("DELETE", "/api/data")
     await refused("a removed key is refused", f"{base}/mcp/{key}")
     print("\nALL CHECKS PASSED" if failures == 0 else f"\n{failures} CHECK(S) FAILED")
     sys.exit(1 if failures else 0)
