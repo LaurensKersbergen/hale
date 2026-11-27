@@ -194,7 +194,7 @@ What remains yours to do: use HTTPS for anything outside your home network, encr
 - Steps and exercise minutes are counted by both iPhone and Watch. The app sends hourly totals that Apple Health has already merged. For raw samples (from an export or a Shortcut) one source counts at any moment: the Watch if known, otherwise the most active source.
 - A night runs from 18:00 to 18:00 and belongs to the day you wake up. When more than one tracker recorded it, the night is taken from one of them, never added up: a tracker that reports sleep stages first, then the Apple Watch, then the one that recorded the most sleep. Without a wearable, "in bed" is used as an estimate.
 - Sending the same period again is safe: measurements are replaced, never added up.
-- Days the phone has not reported on are never read as days without sleep, steps or training. Averages and 7-day totals end on the last day it synced, and the briefing says when that was. After a day and a half without a sync the briefing gives one piece of advice: sync.
+- Days the phone has not reported on are never read as days without sleep, steps or training. Averages and 7-day totals end on the day of the newest measurement, and the briefing says when that was. That also holds after importing an older export. Once the newest measurement is more than a day and a half old, the briefing gives one piece of advice: sync.
 - A measurement you delete in Apple Health stays on the server. To start clean, use *Delete all health data* under *Settings* and pair the phone again; it then sends its history once more.
 
 ## Configuration

@@ -256,7 +256,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       if (method === 'DELETE' && path === '/api/data') {
         db.tx(() => {
           for (const table of ['samples', 'workouts', 'daily']) db.run(`DELETE FROM ${table}`);
-          db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz')");
+          db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until')");
         });
         return send(res, 200, { ok: true });
       }

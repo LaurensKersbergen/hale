@@ -192,9 +192,18 @@ export function ingest(db, body, opts = {}) {
     }
     recompute(db, touched);
 
-    const newest = samples.reduce((a, s) => (!a || s.start > a.start ? s : a), null);
-    if (newest) db.setSetting('last_tz', newest.tz);
-    if (samples.length || workouts.length) db.setSetting('last_sync', Math.round(now));
+    // last_sync is when something last arrived; data_until is how far the data reaches. They
+    // differ when an older export is imported, and the briefing must not read the days after
+    // the export as days on which nothing happened.
+    const newest = [...samples, ...workouts].reduce((a, s) => (!a || s.end > a.end ? s : a), null);
+    if (newest) {
+      const until = Math.min(newest.end, Math.round(now));
+      if (until >= db.getSetting('data_until', 0)) {
+        db.setSetting('data_until', until);
+        db.setSetting('last_tz', newest.tz);
+      }
+      db.setSetting('last_sync', Math.round(now));
+    }
   });
 
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
