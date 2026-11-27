@@ -5,6 +5,10 @@ import { join } from 'node:path';
 const SESSION_DAYS = 30;
 const PAIRING_TTL_MS = 10 * 60_000;
 const PAIRING_MAX_FAILURES = 10;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_FAILURES = 8;
+// A client can claim any address in X-Forwarded-For, so wrong keys are also counted together.
+const LOGIN_MAX_FAILURES_TOTAL = 100;
 // No 0/O, 1/I/L or U, so a code can be read aloud and typed without doubt.
 const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 const TOKEN_RE = /^vt_(r|w)_[A-Za-z0-9_-]{43}$/;
@@ -35,6 +39,7 @@ export function createAuth(db, ownerKey) {
   const sessionSecret = createHmac('sha256', ownerKey).update('vitals-session-v1').digest();
   const sign = (payload) => createHmac('sha256', sessionSecret).update(payload).digest('base64url');
   const failures = new Map();
+  let recentFailures = [];
   let pairing = null;
   let pairingFailures = [];
 
@@ -63,16 +68,19 @@ export function createAuth(db, ownerKey) {
       return this.createToken(name || 'iPhone', 'write');
     },
 
-    // Returns a session cookie value, or null. Throttled per client address.
+    // Returns a session cookie value or an error. Throttled per client address and in total.
     login(key, clientId, now = Date.now()) {
+      recentFailures = recentFailures.filter((t) => now - t < LOGIN_WINDOW_MS);
+      if (recentFailures.length >= LOGIN_MAX_FAILURES_TOTAL) return { error: 'throttled' };
       const f = failures.get(clientId);
-      if (f && f.count >= 8 && now - f.first < 15 * 60_000) return { error: 'throttled' };
+      if (f && f.count >= LOGIN_MAX_FAILURES && now - f.first < LOGIN_WINDOW_MS) return { error: 'throttled' };
       if (typeof key === 'string' && safeEqual(key, ownerKey)) {
         failures.delete(clientId);
         const exp = String(Math.floor(now / 1000) + SESSION_DAYS * 86400);
         return { session: `${exp}.${sign(exp)}`, maxAge: SESSION_DAYS * 86400 };
       }
-      if (!f || now - f.first >= 15 * 60_000) failures.set(clientId, { count: 1, first: now });
+      recentFailures.push(now);
+      if (!f || now - f.first >= LOGIN_WINDOW_MS) failures.set(clientId, { count: 1, first: now });
       else f.count++;
       if (failures.size > 10_000) failures.clear();
       return { error: 'invalid' };

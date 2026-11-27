@@ -82,6 +82,26 @@ test('the session cookie is HttpOnly and SameSite=Strict, and login is throttled
   }
 });
 
+test('sign-in attempts are limited even when every attempt claims a different address', async () => {
+  const s = await boot();
+  try {
+    const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
+    const statuses = [];
+    for (let i = 0; i < 120; i++) statuses.push((await attempt('nope', `203.0.113.${i}`)).status);
+    assert.equal(statuses.filter((status) => status === 401).length, 100);
+    assert.equal(statuses.filter((status) => status === 429).length, 20);
+    assert.equal((await attempt(OWNER_KEY, '198.51.100.7')).status, 429);
+  } finally {
+    s.close();
+  }
+
+  const auth = createAuth(openDb(':memory:'), OWNER_KEY);
+  const start = Date.now();
+  for (let i = 0; i < 100; i++) auth.login('nope', `client-${i}`, start);
+  assert.equal(auth.login(OWNER_KEY, 'owner', start + 14 * 60_000).error, 'throttled');
+  assert.ok(auth.login(OWNER_KEY, 'owner', start + 15 * 60_000).session);
+});
+
 test('the phone token can only write and agent tokens can only read', async () => {
   const s = await boot();
   try {

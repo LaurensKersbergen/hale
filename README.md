@@ -183,7 +183,7 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 - **Revoke per agent or phone** under *Connections*, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
 - **No third party.** Data lives in `data/vitals.db` on your machine. The server has no dependencies and makes no outgoing requests.
-- **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and slows down repeated sign-in attempts. The sign-in link keeps the key in the part of the address that browsers never send to a server.
+- **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting sign-in attempts after eight wrong keys from one address, or a hundred in total, within 15 minutes. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **Delete everything** with one button under *Settings*.
 
 What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat an MCP link that contains a key like a password. Whatever an agent has read falls under that agent's privacy policy.
