@@ -45,11 +45,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
-      - run: xcodegen
-        working-directory: ios
-      - run: >
-          xcodebuild build
-          -project Vitals.xcodeproj -target Vitals
-          -sdk iphonesimulator
-          CODE_SIGNING_ALLOWED=NO
-        working-directory: ios
+      - run: ios/build.sh

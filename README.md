@@ -107,6 +107,8 @@ xcodegen
 open Vitals.xcodeproj
 ```
 
+To check that it compiles before you open Xcode, run `ios/build.sh`: it builds the app for the simulator without signing.
+
 In Xcode, select the *Vitals* target, choose your team under *Signing & Capabilities*, connect your iPhone and press Run. If Xcode says the bundle identifier is taken, change `dev.vitals.app` to something of your own.
 
 Good to know:
@@ -250,7 +252,7 @@ Verified:
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
-- **The iPhone app has not been built with Xcode or run on an iPhone.** The compiler never saw Apple's real frameworks, only stand-ins, so a build error is still possible, and the screens have never been seen on a device. The `app-build` job in CI is the first real build; it has not run yet.
+- **The iPhone app has not been built with Xcode or run on an iPhone.** The compiler never saw Apple's real frameworks, only stand-ins, so a build error is still possible, and the screens have never been seen on a device. `ios/build.sh` on a Mac, or the `app-build` job in CI, is the first real build; neither has run yet.
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
