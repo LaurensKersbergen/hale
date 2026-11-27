@@ -1,5 +1,5 @@
-import { requestedDay, series } from './query.js';
-import { addDays, dayDiff, hhmm, hm, weekdayIndex, weekdayName } from './time.js';
+import { requestedDay, series, today as todayOf } from './query.js';
+import { addDays, dayDiff, hhmm, hm, localDay, weekdayIndex, weekdayName } from './time.js';
 
 // Defaults follow the consensus guidelines listed in the README.
 export const DEFAULT_TARGETS = {
@@ -46,14 +46,28 @@ const FOCUS_ORDER = ['sleep', 'strength', 'aerobic', 'steps', 'fitness', 'recove
 const LABEL = { on_track: 'OK', attention: 'ATTENTION', off_track: 'OFF TRACK', info: 'INFO', no_data: 'NO DATA' };
 
 export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
-  const day = requestedDay(db, date, 'date', now);
+  const asked = requestedDay(db, date, 'date', now);
+  const lastSync = db.getSetting('last_sync', null);
+  const hoursSinceSync = lastSync == null ? null : round((now - lastSync) / 3600, 1);
+  const stale = lastSync == null || hoursSinceSync > 36;
+  const syncDay = lastSync == null ? null : localDay(lastSync, db.getSetting('last_tz', 0));
+  // The phone has said nothing about the days after its last sync, so averages and 7-day totals
+  // end on the last day it reported on. Reading the silence as days without sleep, steps or
+  // training would turn a missed sync into wrong advice.
+  const day = syncDay != null && syncDay < asked ? syncDay : asked;
+  const behind = day !== asked;
+  // After a day and a half of silence there is nothing left to steer on but the sync itself.
+  const stopped = behind && stale;
+  const last7 = behind ? `the 7 days up to ${day}` : 'the last 7 days';
   const targets = getTargets(db);
-  const vals = (metric, fromOffset, toOffset = 0) => series(db, metric, addDays(day, fromOffset), addDays(day, toOffset));
-  const nums = (metric, fromOffset, toOffset = 0) => vals(metric, fromOffset, toOffset).map((r) => r.value);
-  const daysLeft = 7 - weekdayIndex(day);
-  const monday = -weekdayIndex(day);
+  const vals = (metric, fromOffset, toOffset = 0, base = day) => series(db, metric, addDays(base, fromOffset), addDays(base, toOffset));
+  const nums = (metric, fromOffset, toOffset = 0, base = day) => vals(metric, fromOffset, toOffset, base).map((r) => r.value);
+  // The week that is running now, whatever day the numbers stop.
+  const daysLeft = 7 - weekdayIndex(asked);
+  const monday = -weekdayIndex(asked);
 
   const pillars = [sleep(), steps(), aerobic(), strength(), fitness(), recovery(), body()];
+  if (stopped) for (const p of pillars) p.action = null;
 
   const open = pillars
     .filter((p) => p.action && (p.status === 'off_track' || p.status === 'attention'))
@@ -61,7 +75,9 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const rec = pillars.find((p) => p.id === 'recovery');
   // When the body signals poor recovery, pushing training volume is the wrong advice.
   const focusPillars = rec.status === 'off_track' ? open.filter((p) => p.id === 'recovery' || p.id === 'sleep') : open;
-  const focus = focusPillars.slice(0, 2).map((p) => p.action);
+  const focus = stopped
+    ? [`No data since ${weekdayName(day)} ${day}. Open the Vitals app on the iPhone to sync; until then there is nothing to steer on today.`]
+    : focusPillars.slice(0, 2).map((p) => p.action);
   if (focus.length === 0) {
     focus.push(
       pillars.some((p) => p.status === 'on_track')
@@ -70,13 +86,22 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     );
   }
 
-  const lastSync = db.getSetting('last_sync', null);
-  const hoursSinceSync = lastSync == null ? null : round((now - lastSync) / 3600, 1);
-  const stale = lastSync == null || hoursSinceSync > 36;
+  // Between syncs the numbers for today are a snapshot; say when it was taken.
+  let note = null;
+  if (!stopped && lastSync != null && hoursSinceSync >= 3 && asked === todayOf(db, now)) {
+    const at = hhmm((lastSync + db.getSetting('last_tz', 0) * 60) / 60);
+    note =
+      syncDay === asked
+        ? `today's numbers stop at ${at}, when the phone last synced.`
+        : `nothing from today has been synced yet; the numbers stop on ${weekdayName(syncDay)} at ${at}.`;
+  }
 
   const briefing = {
-    date: day,
-    weekday: weekdayName(day),
+    date: asked,
+    weekday: weekdayName(asked),
+    as_of: day,
+    stopped,
+    note,
     last_sync: lastSync == null ? null : new Date(lastSync * 1000).toISOString(),
     hours_since_sync: hoursSinceSync,
     stale,
@@ -112,7 +137,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     }
 
     const stages = lastDeep != null && lastRem != null && lastDeep + lastRem > 0 ? ` (deep ${hm(lastDeep)}, REM ${hm(lastRem)})` : '';
-    const lastLabel = last.day === day ? 'last night' : `night of ${last.day}`;
+    const lastLabel = last.day === day && !behind ? 'last night' : `night of ${last.day}`;
     return {
       ...p,
       status,
@@ -135,7 +160,8 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   function steps() {
     const p = { id: 'steps', name: 'Daily movement' };
     const week = nums('steps', -7, -1);
-    const todaySteps = nums('steps', 0)[0] ?? null;
+    // The last day the phone reported on is only part of a day.
+    const todaySteps = behind ? null : (nums('steps', 0)[0] ?? null);
     if (week.length === 0 && todaySteps == null) return { ...p, status: 'no_data', summary: 'No step data for the last 7 days.' };
     if (week.length === 0) {
       return { ...p, status: 'info', summary: `today so far ${Math.round(todaySteps)} steps (target ${targets.steps}); the 7-day average starts after one full day`, facts: { avg_7d: null, today: round(todaySteps), to_go_today: Math.max(0, Math.round(targets.steps - todaySteps)) }, action: null };
@@ -160,13 +186,13 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     if (nums('exercise_min', -29).length === 0) return { ...p, status: 'no_data', summary: 'No exercise minutes in the last 30 days.' };
     const goal = targets.aerobic_min_week;
     const rolling = nums('exercise_min', -6).reduce((a, b) => a + b, 0);
-    const wtd = nums('exercise_min', monday).reduce((a, b) => a + b, 0);
+    const wtd = nums('exercise_min', monday, 0, asked).reduce((a, b) => a + b, 0);
     const status = rolling >= goal ? 'on_track' : rolling >= goal * 0.6 ? 'attention' : 'off_track';
     const remaining = Math.max(0, Math.round(goal - wtd));
     return {
       ...p,
       status,
-      summary: `${Math.round(rolling)} exercise min in the last 7 days (target ${goal}/week); this week so far ${Math.round(wtd)} min`,
+      summary: `${Math.round(rolling)} exercise min in ${last7} (target ${goal}/week)` + (stopped ? '' : `; this week so far ${Math.round(wtd)} min`),
       facts: { last_7d_min: round(rolling), week_to_date_min: round(wtd), remaining_this_week_min: remaining, days_left_in_week: daysLeft },
       action:
         remaining > 0
@@ -181,20 +207,20 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       return { ...p, status: 'no_data', summary: 'No workouts received yet. They arrive with the next sync from the iPhone app.' };
     }
     const goal = targets.strength_days_week;
-    const strengthDays = (from, to) =>
-      db.all('SELECT DISTINCT day FROM workouts WHERE strength = 1 AND day >= ? AND day <= ? ORDER BY day', addDays(day, from), addDays(day, to)).map((r) => r.day);
+    const strengthDays = (from, to, base = day) =>
+      db.all('SELECT DISTINCT day FROM workouts WHERE strength = 1 AND day >= ? AND day <= ? ORDER BY day', addDays(base, from), addDays(base, to)).map((r) => r.day);
     const rolling = strengthDays(-6, 0).length;
-    const wtd = strengthDays(monday, 0).length;
-    const lastDay = db.get('SELECT MAX(day) AS day FROM workouts WHERE strength = 1 AND day <= ?', day)?.day ?? null;
-    const since = lastDay ? dayDiff(day, lastDay) : null;
+    const wtd = strengthDays(monday, 0, asked).length;
+    const lastDay = db.get('SELECT MAX(day) AS day FROM workouts WHERE strength = 1 AND day <= ?', asked)?.day ?? null;
+    const since = lastDay ? dayDiff(asked, lastDay) : null;
     const status = rolling >= goal ? 'on_track' : rolling >= 1 && rolling >= goal - 1 ? 'attention' : 'off_track';
     const remaining = Math.max(0, goal - wtd);
     return {
       ...p,
       status,
       summary:
-        `${plural(rolling, 'strength day')} in the last 7 days (target ${goal}/week)` +
-        (since == null ? '; no strength session on record' : since === 0 ? '; trained today' : `; last session ${plural(since, 'day')} ago`),
+        `${plural(rolling, 'strength day')} in ${last7} (target ${goal}/week)` +
+        (since == null ? '; no strength session on record' : since === 0 ? '; trained today' : `; last session ${stopped ? 'on record ' : ''}${plural(since, 'day')} ago`),
       facts: { last_7d_days: rolling, week_to_date_days: wtd, days_since_last: since, remaining_this_week: remaining },
       action:
         remaining > 0
@@ -294,12 +320,16 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
 }
 
 function renderText(b) {
+  const hours = b.hours_since_sync;
   const sync =
     b.last_sync == null
       ? 'never synced'
-      : `last sync ${b.hours_since_sync < 1 ? 'less than an hour' : `${Math.round(b.hours_since_sync)}h`} ago`;
+      : `last sync ${hours < 1 ? 'less than an hour' : hours < 48 ? `${Math.round(hours)}h` : `${Math.round(hours / 24)} days`} ago`;
   const out = [`Longevity briefing for ${b.weekday} ${b.date} (${sync})`];
-  if (b.stale) out.push('WARNING: data is stale. Ask the user to open the Vitals app on their iPhone to sync before relying on today\'s numbers.');
+  if (b.last_sync == null) out.push('WARNING: no data yet. Ask the user to open the Vitals app on their iPhone to sync.');
+  else if (b.stopped) {
+    out.push(`WARNING: no data since ${weekdayName(b.as_of)} ${b.as_of}. The numbers below describe that day, not today. Ask the user to open the Vitals app on their iPhone to sync.`);
+  } else if (b.note) out.push(`Note: ${b.note}`);
   out.push('', 'FOCUS TODAY');
   b.focus.forEach((f, i) => out.push(`${i + 1}. ${f}`));
   out.push('', 'PILLARS');
