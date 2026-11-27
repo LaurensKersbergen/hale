@@ -40,10 +40,16 @@ jobs:
       - run: ios/Checks/run.sh "$SERVER" "$OWNER_KEY"
 
   app-build:
-    name: iPhone app, built with Xcode
+    name: iPhone app, built with Xcode ${{ matrix.xcode }}
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Xcode the app supports, and the one a new Mac installs today.
+        xcode: ["16.4", "26.3"]
     steps:
       - uses: actions/checkout@v4
+      - run: sudo xcode-select --switch "/Applications/Xcode_${{ matrix.xcode }}.app"
       - run: xcodebuild -version
       - run: brew install xcodegen
       - run: ios/build.sh
