@@ -17,7 +17,8 @@ test('parseDate reads ISO 8601 and the Apple export format with their offset', (
   assert.equal(iso.t, Date.parse('2026-11-27T06:12:33Z') / 1000);
   assert.equal(parseDate('2026-11-27T06:12:33Z').t, iso.t);
   assert.equal(parseDate('2026-07-01T23:30:00-07:00').tz, -420);
-  assert.equal(parseDate('27 nov 2026 om 07:12'), null);
+  assert.equal(parseDate('morgen'), null);
+  assert.equal(parseDate('2026-11-27T07:12:33', 60).t, iso.t);
 });
 
 test('the local day follows the offset of the sample, not the server clock', () => {
@@ -126,7 +127,7 @@ test('the Shortcut payload is stored, aggregated per local day and safe to resen
 
 test('bad Shortcut payloads are rejected with an explanation', () => {
   assert.throws(() => normalize({ steps: '1\n2', steps_start: '2026-11-26T08:00:00+01:00' }), /2 values but 1 start dates/);
-  assert.throws(() => normalize({ hrv: '55', hrv_start: '26 nov 2026 08:00' }), /Use ISO 8601/);
+  assert.throws(() => normalize({ hrv: '55', hrv_start: 'vanochtend' }), /Use ISO 8601/);
   assert.throws(() => normalize({ sleep: 'Core', sleep_start: '2026-11-26T23:00:00+01:00' }), IngestError);
   assert.throws(() => normalize([]), IngestError);
   const odd = normalize({ sleep: 'Mystery', sleep_start: '2026-11-26T23:00:00+01:00', sleep_end: '2026-11-27T06:00:00+01:00' });
@@ -194,4 +195,34 @@ test('steps recorded only today are reported without a 7-day verdict', () => {
   const steps = buildBriefing(db, { now }).pillars.find((p) => p.id === 'steps');
   assert.equal(steps.status, 'info');
   assert.equal(steps.facts.to_go_today, 6500);
+});
+
+test('dates the phone formatted for people are still understood, with a warning', () => {
+  const want = Date.parse('2026-11-27T07:05:00Z') / 1000;
+  for (const text of [
+    '27 nov 2026 om 08:05',
+    '27 november 2026 08:05',
+    'Nov 27, 2026 at 8:05 AM',
+    '27 Nov 2026 at 08:05',
+    '27-11-2026 08:05',
+    '27/11/2026, 08:05',
+    '11/27/2026, 8:05 AM',
+    '27.11.2026, 08:05',
+    '2026/11/27 08:05',
+  ]) {
+    const d = parseDate(text, 60);
+    assert.ok(d, text);
+    assert.equal(d.t, want, text);
+    assert.equal(d.loose, true);
+  }
+  assert.equal(parseDate('27 mrt 2026 om 20:15', 60).t, Date.parse('2026-03-27T19:15:00Z') / 1000);
+  assert.equal(parseDate('Mar 3, 2026 at 12:30 AM', 0).t, Date.parse('2026-03-03T00:30:00Z') / 1000);
+  assert.equal(parseDate('32 foo 2026', 0), null);
+
+  const db = openDb(':memory:');
+  db.setSetting('last_tz', 60);
+  const now = Date.parse('2026-11-27T11:00:00Z') / 1000;
+  const out = ingest(db, { resting_hr: '52', resting_hr_start: '27 nov 2026 om 00:30' }, { now });
+  assert.match(out.warnings[0], /resting_hr: dates are not ISO 8601/);
+  assert.equal(series(db, 'resting_hr', '2026-11-27', '2026-11-27')[0].value, 52);
 });

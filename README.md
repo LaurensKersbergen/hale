@@ -100,7 +100,7 @@ Open het HTTPS-adres en log in met de eigenaarssleutel. De pagina leidt je door 
 
 1. Voeg per meting de actie *Zoek gezondheidsmonsters* (Find Health Samples) toe, met het filter *Begindatum is in de laatste 3 dagen*.
 2. Sluit af met *Haal inhoud van URL op* (Get Contents of URL): methode `POST`, adres `https://<jouw-adres>/ingest`, koptekst `Authorization: Bearer <sync-sleutel>`, aanvraagtekst JSON.
-3. Voeg in de aanvraagtekst per meting tekstvelden toe volgens de tabel. Kies als waarde de monsters van die meting, met de eigenschap *Waarde*, *Begindatum* of *Einddatum*. Zet de datumnotatie van de datums op ISO 8601 inclusief tijd.
+3. Voeg in de aanvraagtekst per meting tekstvelden toe volgens de tabel. Kies als waarde de monsters van die meting, met de eigenschap *Waarde*, *Begindatum* of *Einddatum*. Zet de datumnotatie van de datums bij voorkeur op ISO 8601 inclusief tijd. Sla je dat over, dan leest de server de standaardnotatie ook (bijvoorbeeld `27 nov 2026 om 08:05`), maar dan op de minuut en zonder tijdzone; het antwoord bevat dan een waarschuwing.
 
 | Meting in Gezondheid | Veld: waarde | Veld: begin | Veld: einde |
 | --- | --- | --- | --- |
