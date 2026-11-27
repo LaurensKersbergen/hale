@@ -618,14 +618,15 @@ function render() {
   }
   const current = route();
   const link = (id, label) => h('a', { href: id === 'today' ? '#/' : `#/${id}`, cls: current === id ? 'is-active' : '', 'aria-current': current === id ? 'page' : null }, label);
-  const insecure = location.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(location.hostname);
+  // Plain HTTP is fine on a home network, but not for an address the whole internet can reach.
+  const insecure = location.protocol !== 'https:' && state.status.reach === 'public';
   root.replaceChildren(
     h('div', { cls: 'shell' },
       h('header', { cls: 'top' },
         h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Vitals'),
         h('nav', { 'aria-label': 'Main' }, link('today', 'Today'), link('connections', 'Connections'), link('settings', 'Settings')),
       ),
-      insecure && h('p', { cls: 'notice notice-bar' }, 'This page was not loaded over HTTPS. Use an HTTPS address before you store real data.'),
+      insecure && h('p', { cls: 'notice notice-bar' }, 'This address is public but not served over HTTPS, so keys and health data travel unprotected. Put HTTPS in front of the server.'),
       current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings() : renderToday(),
     ),
   );
