@@ -194,6 +194,17 @@ npm test        # units, plus the server end to end over HTTP
 npm run dev     # restarts on changes
 ```
 
+Two more checks talk to a running server the way its clients do. Both take the server's address and the owner key:
+
+```bash
+python scripts/mcp-check.py http://localhost:4319 <owner-key>   # the official MCP client; needs: pip install "mcp>=2"
+ios/Checks/run.sh http://localhost:4319 <owner-key>             # the app's pairing and sync code; needs Swift 6 and an empty server
+```
+
+The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, and being revoked.
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app with Xcode.
+
 ```
 server.js            entry point
 src/ingest.js        reads what the app, the export and a Shortcut send
@@ -203,16 +214,24 @@ src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/auth.js          owner key, pairing codes, tokens
 src/app.js           routes and access control
 public/              the web page, the QR encoder and the export reader that runs in the browser
-ios/                 the iPhone app (SwiftUI, HealthKit)
+ios/Vitals/          the iPhone app (SwiftUI, HealthKit)
+ios/Checks/          runs the app's sync code without an iPhone
 ```
 
 ## What has and has not been verified
 
-Verified with automated tests and in a real browser: ingest, storage, authentication, pairing, the MCP and REST interfaces, the web page on desktop and phone widths, the export import, and the pairing QR code (read back by an independent decoder).
+Verified:
+
+- **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests.
+- **Web page**: the whole flow in a real browser at desktop and phone widths, including the export import. The pairing QR code was read back by an independent decoder.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, and is refused without a key, with a removed key, and with a phone's token.
+- **iPhone app, logic**: all of its Swift compiles with the Swift 6.0.3 compiler against stand-ins for Apple's frameworks. Its pairing and sync code was run against a live server: see `ios/Checks`.
+- **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
-- **The iPhone app has not been compiled or run.** It was written without access to Xcode. The data it sends is covered by a server test, but expect to fix small build errors on first use.
-- The MCP interface was tested with protocol requests, not with the Claude, ChatGPT or Grok apps themselves.
+- **The iPhone app has not been built with Xcode or run on an iPhone.** The stand-ins for HealthKit, SwiftUI and VisionKit were written by hand, so a difference with Apple's real frameworks can still surface as a build error, and the screens have never been seen on a device. The `app-build` job in CI is the first real build; it has not run yet.
+- Whether iOS grants background delivery to an app signed with a free Apple ID.
+- The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
-- The Dockerfile has not been built.
+- `docker build` itself, and the CI workflow.
