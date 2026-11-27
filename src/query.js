@@ -1,0 +1,78 @@
+import { METRICS, DAILY_METRICS } from './metrics.js';
+import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
+
+export const MAX_DAYS = 1100;
+
+export function today(db, now = Date.now() / 1000) {
+  return localDay(now, db.getSetting('last_tz', 0));
+}
+
+export function clampDays(value, fallback) {
+  const n = Math.floor(Number(value));
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(n, MAX_DAYS);
+}
+
+export function validDay(value) {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) && !Number.isNaN(Date.parse(value + 'T00:00:00Z'));
+}
+
+// [{ day, value }] for one metric, inclusive range, oldest first.
+export function series(db, metric, from, to) {
+  return db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
+}
+
+export function workouts(db, from, to) {
+  return db
+    .all('SELECT day, start, tz, type, strength, minutes FROM workouts WHERE day >= ? AND day <= ? ORDER BY start', from, to)
+    .map((w) => ({
+      day: w.day,
+      start_time: hhmm((w.start + w.tz * 60) / 60),
+      type: w.type,
+      strength: w.strength === 1,
+      minutes: Math.round(w.minutes),
+    }));
+}
+
+function display(metric, value) {
+  if (value == null) return null;
+  if (metric === 'sleep_onset' || metric === 'sleep_wake') return hhmm(value);
+  const decimals = METRICS[metric]?.decimals ?? 0;
+  return Number(value.toFixed(decimals));
+}
+
+// Table of daily values, or per-day averages when grouped by week or month.
+export function metricsTable(db, { metrics, days = 14, end, group = 'day' } = {}) {
+  const cols = (metrics && metrics.length ? metrics : DAILY_METRICS).filter((m) => DAILY_METRICS.includes(m));
+  if (cols.length === 0) throw new RangeError(`Unknown metrics. Available: ${DAILY_METRICS.join(', ')}`);
+  if (!['day', 'week', 'month'].includes(group)) throw new RangeError('group must be day, week or month');
+  const to = validDay(end) ? end : today(db);
+  const from = addDays(to, -(clampDays(days, 14) - 1));
+
+  const bucket = (day) => (group === 'day' ? day : group === 'month' ? day.slice(0, 7) : addDays(day, -weekdayIndex(day)));
+  const acc = new Map();
+  for (const metric of cols) {
+    for (const { day, value } of series(db, metric, from, to)) {
+      const key = bucket(day);
+      if (!acc.has(key)) acc.set(key, {});
+      const cell = (acc.get(key)[metric] ??= { sum: 0, n: 0 });
+      cell.sum += value;
+      cell.n++;
+    }
+  }
+  const rows = [...acc.keys()].sort().map((key) => {
+    const row = { [group]: key };
+    for (const metric of cols) {
+      const cell = acc.get(key)[metric];
+      row[metric] = cell ? display(metric, cell.sum / cell.n) : null;
+    }
+    return row;
+  });
+  return { from, to, group, columns: [group, ...cols], rows };
+}
+
+export function tableToCsv(table) {
+  const head = table.columns.join(',');
+  const body = table.rows.map((r) => table.columns.map((c) => r[c] ?? '').join(','));
+  return [head, ...body].join('\n');
+}

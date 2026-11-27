@@ -1,0 +1,16 @@
+{
+  "name": "vitals",
+  "version": "1.0.0",
+  "description": "Self-hosted bridge from Apple Health to any AI agent, focused on the proven longevity pillars.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}
