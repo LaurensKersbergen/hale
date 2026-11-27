@@ -33,16 +33,29 @@ export function series(db, metric, from, to) {
   return db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
 }
 
+// Two apps often save the same session: the app of the watch and Strava, for one. Sessions
+// that overlap for at least half of the shorter one are listed once, under the name that says most.
+function sameSession(a, b) {
+  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+  return overlap > 0 && overlap >= Math.min(a.end - a.start, b.end - b.start) / 2;
+}
+
+const says = (w) => (w.strength === 1 ? 2 : 0) + (/^(other|workout)$/i.test(w.type) ? 0 : 1);
+
 export function workouts(db, from, to) {
-  return db
-    .all('SELECT day, start, tz, type, strength, minutes FROM workouts WHERE day >= ? AND day <= ? ORDER BY start', from, to)
-    .map((w) => ({
-      day: w.day,
-      start_time: hhmm((w.start + w.tz * 60) / 60),
-      type: w.type,
-      strength: w.strength === 1,
-      minutes: Math.round(w.minutes),
-    }));
+  const sessions = [];
+  for (const w of db.all('SELECT day, start, end, tz, type, strength, minutes FROM workouts WHERE day >= ? AND day <= ? ORDER BY start', from, to)) {
+    const last = sessions.at(-1);
+    if (!last || !sameSession(last, w)) sessions.push(w);
+    else if (says(w) > says(last) || (says(w) === says(last) && w.minutes > last.minutes)) sessions[sessions.length - 1] = w;
+  }
+  return sessions.map((w) => ({
+    day: w.day,
+    start_time: hhmm((w.start + w.tz * 60) / 60),
+    type: w.type,
+    strength: w.strength === 1,
+    minutes: Math.round(w.minutes),
+  }));
 }
 
 function display(metric, value) {
