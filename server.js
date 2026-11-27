@@ -8,6 +8,9 @@ const dataDir = resolve(process.env.DATA_DIR || './data');
 const port = Number(process.env.PORT || 4319);
 const host = process.env.HOST || '0.0.0.0';
 
+// Health data and keys are readable by the service user only.
+process.umask(0o077);
+
 const db = openDb(join(dataDir, 'vitals.db'));
 const owner = loadOwnerKey(dataDir);
 const app = createApp({ db, auth: createAuth(db, owner.key), publicUrl: process.env.PUBLIC_URL || null });

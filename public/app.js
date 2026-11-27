@@ -69,8 +69,8 @@ const PILLARS = {
   },
   steps: {
     name: 'Dagelijkse beweging',
-    value: (f) => [nl(f.avg_7d), 'stappen per dag'],
-    sub: (f) => [f.today != null && `vandaag ${nl(f.today)}`, f.to_go_today > 0 && `nog ${nl(f.to_go_today)}`],
+    value: (f) => (f.avg_7d != null ? [nl(f.avg_7d), 'stappen per dag'] : [nl(f.today), 'stappen vandaag']),
+    sub: (f) => [f.avg_7d != null && f.today != null && `vandaag ${nl(f.today)}`, f.to_go_today > 0 && `nog ${nl(f.to_go_today)}`],
   },
   aerobic: {
     name: 'Aerobe training',
@@ -207,7 +207,7 @@ function phoneSetup(token) {
     h('p', {}, h('strong', {}, 'Sync-sleutel gemaakt.'), ' Hij wordt maar één keer getoond; bewaar hem in de Opdracht.'),
     secret('Adres', `${baseUrl}/ingest`),
     secret('Koptekst Authorization', `Bearer ${token}`),
-    h('p', {}, h('strong', {}, 'Eenmalig instellen in de Opdrachten-app (ongeveer tien minuten):')),
+    h('p', {}, h('strong', {}, 'Eenmalig instellen in de Opdrachten-app:')),
     h('ol', { class: 'steps' },
       h('li', {}, 'Maak een nieuwe opdracht, bijvoorbeeld “Health sync”.'),
       h('li', {}, 'Voeg voor elke meting uit de tabel de actie ', h('em', {}, 'Zoek gezondheidsmonsters'), ' (Find Health Samples) toe met het filter ', h('em', {}, 'Begindatum is in de laatste 3 dagen'), '. Metingen die je niet bijhoudt sla je over.'),
