@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
@@ -13,6 +14,7 @@ const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/import.js': ['import.js', 'text/javascript; charset=utf-8'],
+  '/qr.js': ['qr.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
@@ -58,11 +60,39 @@ async function readJson(req) {
   }
 }
 
-export function createApp({ db, auth, publicUrl = null, dev = false }) {
+const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+const isPrivate = (host) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) || /\.(local|lan|home|internal)$/.test(host) || !host.includes('.');
+
+// "this-device": only this computer; "network": devices on the same network; "public": anywhere.
+export function reachOf(url) {
+  const { hostname } = new URL(url);
+  return isLoopback(hostname) ? 'this-device' : isPrivate(hostname) ? 'network' : 'public';
+}
+
+export function lanAddress(interfaces = networkInterfaces()) {
+  const found = Object.values(interfaces)
+    .flat()
+    .filter((i) => i && i.family === 'IPv4' && !i.internal && isPrivate(i.address) && !i.address.startsWith('169.254.'))
+    .map((i) => i.address);
+  return found.find((a) => a.startsWith('192.168.')) || found.find((a) => a.startsWith('10.')) || found[0] || null;
+}
+
+export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = false }) {
   const baseUrl = (req) => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '');
     const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http';
     return `${proto}://${req.headers.host}`;
+  };
+
+  // The address the phone should use. A browser on the server itself says "localhost", which a phone
+  // cannot reach, so pairing falls back to this machine's address on the local network.
+  const phoneUrl = (req) => {
+    const base = baseUrl(req);
+    if (publicUrl) return base;
+    const url = new URL(base);
+    if (!isLoopback(url.hostname)) return base;
+    const lan = lanAddress();
+    return lan ? `http://${lan}:${url.port || 80}` : base;
   };
 
   const identify = (req, pathToken) => {
@@ -158,6 +188,15 @@ export function createApp({ db, auth, publicUrl = null, dev = false }) {
       return send(res, 200, { from, to, workouts: workouts(db, from, to) });
     }
 
+    // --- phone app: trade a pairing code for a write-only token --------------
+    if (method === 'POST' && path === '/api/pair') {
+      const { code, name } = await readJson(req);
+      const result = auth.redeemPairing(code, name);
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.');
+      if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired.');
+      return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) });
+    }
+
     // --- owner: sign-in ----------------------------------------------------
     if (method === 'POST' && path === '/api/login') {
       sameOrigin(req);
@@ -184,12 +223,19 @@ export function createApp({ db, auth, publicUrl = null, dev = false }) {
         const w = db.get('SELECT COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM workouts');
         return send(res, 200, {
           base_url: baseUrl(req),
+          reach: reachOf(baseUrl(req)),
           last_sync: db.getSetting('last_sync', null),
           coverage,
           workouts: w,
           tokens: auth.listTokens(),
           targets: getTargets(db),
+          ios_app_url: iosAppUrl,
         });
+      }
+      if (method === 'POST' && path === '/api/pairing') {
+        const { code, expires_in } = auth.createPairing();
+        const server = phoneUrl(req);
+        return send(res, 201, { code, expires_in, server, reach: reachOf(server), link: `vitals://pair?s=${encodeURIComponent(server)}&c=${code}` });
       }
       if (method === 'POST' && path === '/api/tokens') {
         const { name, scope } = await readJson(req);
