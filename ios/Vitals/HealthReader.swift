@@ -3,7 +3,7 @@ import HealthKit
 
 // The JSON the server's /ingest endpoint accepts.
 
-struct Reading: Encodable {
+struct Reading: Encodable, Sendable {
     let metric: String
     let start: String
     let end: String
@@ -12,7 +12,7 @@ struct Reading: Encodable {
     let source: String
 }
 
-struct Session: Encodable {
+struct Session: Encodable, Sendable {
     let type: String
     let start: String
     let end: String
@@ -20,13 +20,13 @@ struct Session: Encodable {
     let source: String
 }
 
-struct Batch: Encodable {
+struct Batch: Encodable, Sendable {
     var samples: [Reading] = []
     var workouts: [Session] = []
 }
 
 /// One Apple Health quantity the server cares about. Everything else in Health is never read.
-struct Metric {
+struct Metric: Sendable {
     let name: String
     let title: String
     let identifier: HKQuantityTypeIdentifier
@@ -56,7 +56,7 @@ struct Metric {
 }
 
 /// Formats dates with the UTC offset that applied where the sample was recorded, so the
-/// server can assign it to the right local day.
+/// server can assign it to the right local day. Owned by the reader; not shared between threads.
 final class Stamp {
     private var formatters: [String: DateFormatter] = [:]
 
@@ -73,16 +73,17 @@ final class Stamp {
 }
 
 /// Reads from Apple Health. This type never writes to Health and never talks to the network.
-final class HealthReader {
+actor HealthReader {
     static let pageSize = 5000
 
     private let store = HKHealthStore()
+    private let stamp = Stamp()
     private var observing = false
 
     private let sleepType = HKCategoryType(.sleepAnalysis)
     private let workoutType = HKObjectType.workoutType()
 
-    var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+    nonisolated var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
     private var sampleTypes: [HKSampleType] {
         Metric.all.map { $0.type as HKSampleType } + [sleepType, workoutType]
@@ -94,7 +95,7 @@ final class HealthReader {
     }
 
     /// Asks iOS to wake the app when new data is saved to Health, at most about once an hour.
-    func observe(_ changed: @escaping () async -> Void) {
+    func observe(_ changed: @escaping @Sendable () async -> Void) {
         guard isAvailable, !observing else { return }
         observing = true
         for type in sampleTypes {
@@ -116,7 +117,7 @@ final class HealthReader {
     // MARK: Hourly totals
 
     /// Hourly totals between two moments, with overlapping sources already merged by Health.
-    func hourlyTotals(_ metric: Metric, from: Date, to: Date, stamp: Stamp) async throws -> [Reading] {
+    func hourlyTotals(_ metric: Metric, from: Date, to: Date) async throws -> [Reading] {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
         // Buckets are aligned to UTC hours so that the same hour always produces the same
@@ -136,11 +137,9 @@ final class HealthReader {
                     continuation.resume(throwing: error)
                     return
                 }
-                var found: [(Date, Date, Double)] = []
-                collection?.enumerateStatistics(from: first, to: to) { statistics, _ in
-                    if let total = statistics.sumQuantity()?.doubleValue(for: unit), total > 0 {
-                        found.append((statistics.startDate, statistics.endDate, total))
-                    }
+                let found = (collection?.statistics() ?? []).compactMap { hour -> (Date, Date, Double)? in
+                    guard let total = hour.sumQuantity()?.doubleValue(for: unit), total > 0 else { return nil }
+                    return (hour.startDate, hour.endDate, total)
                 }
                 continuation.resume(returning: found)
             }
@@ -153,14 +152,14 @@ final class HealthReader {
 
     // MARK: Individual samples
 
-    struct Page {
+    struct Page: Sendable {
         var batch = Batch()
         var anchor: HKQueryAnchor?
         /// False once Health has nothing newer than the anchor.
         var hasMore = false
     }
 
-    func readings(_ metric: Metric, after anchor: HKQueryAnchor?, since: Date, stamp: Stamp) async throws -> Page {
+    func readings(_ metric: Metric, after anchor: HKQueryAnchor?, since: Date) async throws -> Page {
         let (samples, next, more) = try await changes(of: metric.type, after: anchor, since: since)
         var page = Page(anchor: next, hasMore: more)
         for case let sample as HKQuantitySample in samples {
@@ -177,7 +176,7 @@ final class HealthReader {
         return page
     }
 
-    func sleep(after anchor: HKQueryAnchor?, since: Date, stamp: Stamp) async throws -> Page {
+    func sleep(after anchor: HKQueryAnchor?, since: Date) async throws -> Page {
         let (samples, next, more) = try await changes(of: sleepType, after: anchor, since: since)
         var page = Page(anchor: next, hasMore: more)
         for case let sample as HKCategorySample in samples {
@@ -195,7 +194,7 @@ final class HealthReader {
         return page
     }
 
-    func workouts(after anchor: HKQueryAnchor?, since: Date, stamp: Stamp) async throws -> Page {
+    func workouts(after anchor: HKQueryAnchor?, since: Date) async throws -> Page {
         let (samples, next, more) = try await changes(of: workoutType, after: anchor, since: since)
         var page = Page(anchor: next, hasMore: more)
         for case let workout as HKWorkout in samples {
