@@ -7,6 +7,8 @@ struct PairView: View {
     @EnvironmentObject private var model: AppModel
     @State private var isScanning = false
     @State private var isTyping = false
+    /// What was scanned or typed in a sheet that is closing.
+    @State private var entered: PairingLink?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,18 +63,26 @@ struct PairView: View {
                 .padding(.top, 20)
         }
         .padding(24)
-        .sheet(isPresented: $isScanning) {
+        .sheet(isPresented: $isScanning, onDismiss: pairWithEntered) {
             ScanSheet { link in
+                entered = link
                 isScanning = false
-                Task { await model.pair(link) }
             }
         }
-        .sheet(isPresented: $isTyping) {
+        .sheet(isPresented: $isTyping, onDismiss: pairWithEntered) {
             ManualSheet { link in
+                entered = link
                 isTyping = false
-                Task { await model.pair(link) }
             }
         }
+    }
+
+    /// Pairing leads straight to the Health permission screen, and iOS cannot show that
+    /// while a sheet is still closing. So pairing starts once the sheet is gone.
+    private func pairWithEntered() {
+        guard let link = entered else { return }
+        entered = nil
+        Task { await model.pair(link) }
     }
 }
 
