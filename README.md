@@ -106,6 +106,7 @@ Good to know:
 - With a free Apple ID, an app you install this way stops opening after 7 days and has to be installed again. With the paid Apple Developer Program it lasts a year, and you can share the app through TestFlight.
 - If you distribute the app, set `IOS_APP_URL` on the server. The pairing screen then shows a *Get the app* link instead of build instructions.
 - iOS only lets apps read Health while the phone has been unlocked, and it decides when background apps run. Opening the app always syncs immediately.
+- If Xcode refuses to sign the app because of HealthKit background delivery, remove the `com.apple.developer.healthkit.background-delivery` line from `ios/project.yml` and run `xcodegen` again. The app then syncs each time you open it.
 - The app keeps its token in the iOS Keychain. The token can only send data; it cannot read anything back from your server.
 
 No Mac? Two ways to get data in without the app:
@@ -226,12 +227,13 @@ Verified:
 - **Web page**: the whole flow in a real browser at desktop and phone widths, including the export import. The pairing QR code was read back by an independent decoder.
 - **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, and is refused without a key, with a removed key, and with a phone's token.
 - **iPhone app, logic**: all of its Swift compiles with the Swift 6.0.3 compiler against stand-ins for Apple's frameworks. Its pairing and sync code was run against a live server: see `ios/Checks`.
+- **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
-- **The iPhone app has not been built with Xcode or run on an iPhone.** The stand-ins for HealthKit, SwiftUI and VisionKit were written by hand, so a difference with Apple's real frameworks can still surface as a build error, and the screens have never been seen on a device. The `app-build` job in CI is the first real build; it has not run yet.
-- Whether iOS grants background delivery to an app signed with a free Apple ID.
+- **The iPhone app has not been built with Xcode or run on an iPhone.** The compiler never saw Apple's real frameworks, only stand-ins, so a build error is still possible, and the screens have never been seen on a device. The `app-build` job in CI is the first real build; it has not run yet.
+- Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
 - `docker build` itself, and the CI workflow.
