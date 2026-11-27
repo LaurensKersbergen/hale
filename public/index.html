@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="nl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Vitals</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main id="login" class="login" hidden>
+      <img src="/icon.svg" alt="" width="48" height="48" />
+      <h1>Vitals</h1>
+      <p class="muted">Je Apple Health-data, voor je eigen agents. Alleen wat telt voor een lang en gezond leven.</p>
+      <form id="login-form">
+        <label for="owner-key">Eigenaarssleutel</label>
+        <input id="owner-key" type="password" autocomplete="current-password" required />
+        <button type="submit" class="primary">Inloggen</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+      <p class="muted small">De sleutel staat in <code>OWNER_KEY</code>, of in het bestand <code>data/owner-key</code> op je server.</p>
+    </main>
+
+    <div id="app" hidden>
+      <header class="top">
+        <div class="brand"><img src="/icon.svg" alt="" width="28" height="28" /><strong>Vitals</strong></div>
+        <span id="sync-state" class="muted small"></span>
+        <button id="logout" class="ghost">Uitloggen</button>
+      </header>
+      <p id="insecure" class="banner" hidden>
+        Deze pagina is niet via HTTPS geladen. Gebruik voor echte data altijd een HTTPS-adres, anders reizen je sleutels onversleuteld mee.
+      </p>
+
+      <main class="content">
+        <section aria-labelledby="h-today">
+          <div class="section-head">
+            <h2 id="h-today">Vandaag</h2>
+            <span id="today-date" class="muted small"></span>
+          </div>
+          <div id="pillars" class="pillars" aria-live="polite"></div>
+          <details class="agent-view">
+            <summary>Wat je agent ziet</summary>
+            <pre id="briefing-text"></pre>
+          </details>
+        </section>
+
+        <section aria-labelledby="h-phone">
+          <h2 id="h-phone">1. iPhone koppelen</h2>
+          <p class="muted">
+            Een Opdracht (Shortcut) op je iPhone stuurt alleen de meetwaarden van de longevity-pijlers naar deze server. Geen app, geen account.
+            De sleutel die je hier maakt kan alleen schrijven, nooit lezen.
+          </p>
+          <div class="row">
+            <button id="new-phone-token" class="primary">Maak sync-sleutel</button>
+          </div>
+          <div id="phone-setup" hidden></div>
+
+          <h3>Historie in één keer inladen</h3>
+          <p class="muted">
+            Gezondheid-app → je profielfoto → <em>Exporteer alle gezondheidsgegevens</em> → bewaar <code>export.zip</code> in Bestanden en kies het hier.
+            Het bestand wordt op dit apparaat uitgepakt; alleen de relevante meetwaarden gaan naar je server. Dit is ook de manier om work-outs (krachttraining) uit het verleden op te halen.
+          </p>
+          <div class="row">
+            <label class="file">
+              <input id="export-file" type="file" accept=".zip,.xml,application/zip,text/xml" />
+              <span>Kies export.zip</span>
+            </label>
+            <progress id="import-progress" max="1" value="0" hidden></progress>
+          </div>
+          <p id="import-state" class="small" aria-live="polite"></p>
+        </section>
+
+        <section aria-labelledby="h-agents">
+          <h2 id="h-agents">2. Agents koppelen</h2>
+          <p class="muted">Elke agent krijgt een eigen sleutel die alleen kan lezen. Intrekken kan per agent, zonder de rest te raken.</p>
+          <form id="agent-form" class="row">
+            <input id="agent-name" type="text" placeholder="Naam, bijv. Claude" maxlength="40" required aria-label="Naam van de agent" />
+            <button type="submit" class="primary">Maak agent-sleutel</button>
+          </form>
+          <div id="agent-setup" hidden></div>
+          <h3>Actieve sleutels</h3>
+          <div id="tokens"></div>
+        </section>
+
+        <section aria-labelledby="h-targets">
+          <h2 id="h-targets">Doelen</h2>
+          <p class="muted">De standaardwaarden volgen de wetenschappelijke consensus. Pas ze alleen aan als je een reden hebt.</p>
+          <form id="targets-form" class="targets">
+            <label>Slaap (uur per nacht)<input name="sleep_hours" type="number" step="0.25" min="5" max="10" required /></label>
+            <label>Stappen per dag<input name="steps" type="number" step="500" min="1000" max="40000" required /></label>
+            <label>Trainingsminuten per week<input name="aerobic_min_week" type="number" step="10" min="30" max="1500" required /></label>
+            <label>Krachtdagen per week<input name="strength_days_week" type="number" step="1" min="1" max="7" required /></label>
+            <div class="row"><button type="submit">Opslaan</button><span id="targets-state" class="small muted" aria-live="polite"></span></div>
+          </form>
+        </section>
+
+        <section aria-labelledby="h-data">
+          <h2 id="h-data">Opgeslagen data</h2>
+          <div id="coverage"></div>
+          <div class="row"><button id="wipe" class="danger">Alle gezondheidsdata wissen</button></div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

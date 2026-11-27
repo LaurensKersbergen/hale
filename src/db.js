@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS samples (
   prio   INTEGER NOT NULL DEFAULT 0, -- 1 = Apple Watch, preferred when sources overlap
   PRIMARY KEY (metric, start, end, source)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day);
+CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
 
 CREATE TABLE IF NOT EXISTS workouts (
   start    INTEGER NOT NULL,

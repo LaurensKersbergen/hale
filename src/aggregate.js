@@ -86,7 +86,7 @@ export function recompute(db, touched) {
   for (const [metric, days] of touched) {
     const def = METRICS[metric];
     for (const day of days) {
-      const rows = db.all('SELECT start, end, tz, value, prio FROM samples WHERE metric = ? AND day = ? ORDER BY start', metric, day);
+      const rows = db.all('SELECT start, end, tz, value, prio FROM samples INDEXED BY samples_day WHERE metric = ? AND day = ? ORDER BY start', metric, day);
       if (def.kind === 'sleep') {
         const night = rows.length ? summarizeNight(day, rows) : null;
         for (const key of SLEEP_DAILY) {
