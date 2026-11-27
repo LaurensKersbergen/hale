@@ -1,30 +1,49 @@
 # Vitals
 
-Je Apple Health-data in je eigen agents (Claude, ChatGPT, Grok, eigen bots), zonder abonnement en zonder tussenpartij.
+Your Apple Health data in your own AI agents (Claude, ChatGPT, Grok, your own bots), without a subscription and without a company in the middle.
 
-Vitals is één klein serverproces met één databasebestand. Je iPhone stuurt er meetwaarden naartoe, je agents lezen ze via MCP of een gewone HTTP-API. Het bewaart bewust alleen wat telt voor de bewezen longevity-pijlers:
+Vitals is one small server with one database file, plus a tiny iPhone app. The phone sends measurements to your server; your agents read them over MCP or a plain HTTP API. It deliberately keeps only what matters for the proven pillars of a long, healthy life, and turns that into one or two things to do today.
 
-| Pijler | Wat wordt gemeten | Standaarddoel |
-| --- | --- | --- |
-| Slaap | duur, diepe slaap, REM, regelmaat van bedtijd | 7 uur of meer per nacht |
-| Dagelijkse beweging | stappen | 8.000 per dag |
-| Aerobe training | trainingsminuten (Apple Exercise Minutes) | 150 per week |
-| Krachttraining | dagen met een kracht-work-out | 2 per week |
-| Conditie | VO₂max en de trend daarin | niet dalen |
-| Herstel | HRV en rusthartslag tegenover je eigen 60-dagen-basislijn | binnen je basislijn |
-| Lichaamssamenstelling | gewicht, vetpercentage, taille | alleen de trend, geen oordeel |
+![The daily view: focus for today and the seven pillars](docs/today.png)
 
-Hartslag per minuut, voeding, mindfulness-minuten en de rest van Apple Health worden niet opgeslagen.
+## Set up
 
-## Wat je agent krijgt
+You need [Node.js](https://nodejs.org) 22.13 or newer. There are no dependencies, so there is no install step.
 
-Drie tools, alle drie alleen-lezen:
+**1. Start the server**
 
-- `get_longevity_briefing`: per pijler de stand tegenover je doel, plus de één of twee dingen die vandaag het meeste opleveren.
-- `get_metrics`: dagwaarden of week- en maandgemiddelden, voor trends en detailvragen.
-- `get_workouts`: je work-outs.
+```bash
+npm start
+```
 
-Zo ziet een briefing eruit (voorbeelddata):
+It prints a sign-in link. Open it.
+
+**2. Pair your iPhone**
+
+The page shows a code. Open the Vitals app on your iPhone, tap *Scan pairing code*, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
+
+![Pairing: scan the code with the iPhone app](docs/pair.png)
+
+**3. Connect your agent**
+
+Pick Claude, ChatGPT or Grok, press *Create key*, and paste the link into the assistant. Then ask it: "How am I doing today?"
+
+That is the whole setup. Two things decide how far it reaches:
+
+- The iPhone app is not in the App Store yet, so for now you [build it once](#the-iphone-app) with Xcode.
+- Assistants that run in the cloud can only reach a server with a public HTTPS address. [Make it reachable](#make-it-reachable) shows a free way to get one.
+
+Want to look around first? `npm run demo` fills the server with 120 days of sample data.
+
+## What your agent gets
+
+Three read-only tools:
+
+- `get_longevity_briefing`: where you stand on each pillar against your target, and the one or two actions that pay off most today.
+- `get_metrics`: daily values, or weekly and monthly averages, for trends and detailed questions.
+- `get_workouts`: your workouts.
+
+A briefing looks like this (sample data):
 
 ```
 Longevity briefing for Fri 2026-11-27 (last sync less than an hour ago)
@@ -43,151 +62,157 @@ PILLARS
 [INFO] Body composition: weight 78.0 kg (-0.3 kg vs about 4 weeks ago); body fat 17.4% (2026-11-23)
 ```
 
-De teksten voor agents zijn Engels; je agent antwoordt in de taal waarin je met hem praat. De beheerpagina is Nederlands.
+## The pillars
 
-## Starten
-
-Nodig: Node.js 22.13 of nieuwer. Er zijn geen dependencies, dus geen `npm install`.
-
-```bash
-npm start            # start op http://localhost:4319
-cat data/owner-key   # de eigenaarssleutel waarmee je inlogt
-```
-
-Uitproberen zonder iPhone:
-
-```bash
-npm run demo         # vult ./data met 120 dagen voorbeelddata
-npm start
-```
-
-Instellingen (allemaal optioneel):
-
-| Variabele | Standaard | Betekenis |
+| Pillar | What is measured | Default target |
 | --- | --- | --- |
-| `OWNER_KEY` | gegenereerd in `data/owner-key` | sleutel voor de beheerpagina, minimaal 16 tekens |
-| `PORT` | `4319` | poort |
-| `DATA_DIR` | `./data` | map met `vitals.db` en `owner-key` |
-| `PUBLIC_URL` | afgeleid uit het verzoek | het HTTPS-adres waarop de server van buiten bereikbaar is |
+| Sleep | duration, deep sleep, REM, regularity of bedtime | 7 hours or more per night |
+| Daily movement | steps | 8,000 per day |
+| Aerobic exercise | Apple exercise minutes | 150 per week |
+| Strength training | days with a strength workout | 2 per week |
+| Cardiorespiratory fitness | VO₂max and its trend | not declining |
+| Recovery | HRV and resting heart rate against your own 60-day baseline | within your baseline |
+| Body composition | weight, body fat, waist | trend only, no verdict |
 
-## Bereikbaar maken via HTTPS
+Minute-by-minute heart rate, nutrition, mindfulness minutes and the rest of Apple Health are never read from your phone and never stored.
 
-Je iPhone en de cloud-agents moeten de server via HTTPS kunnen bereiken. De server spreekt zelf HTTP; HTTPS komt van wat je ervoor zet. Twee routes:
+Where the targets come from:
 
-**Een computer die altijd aan staat (gratis).** Draai Vitals op een Mac mini, NAS of Raspberry Pi en zet er Tailscale Funnel voor:
+- Sleep: 7 hours or more per night for adults (consensus of the American Academy of Sleep Medicine and the Sleep Research Society, 2015). Regularity counts separately: irregular sleep timing is associated with higher mortality independent of duration (Windred et al., *Sleep*, 2024).
+- Steps: mortality risk falls until roughly 8,000 to 10,000 steps a day under 60 and 6,000 to 8,000 above (Paluch et al., *Lancet Public Health*, 2022).
+- Aerobic exercise and strength: 150 to 300 minutes of moderate activity a week and muscle-strengthening activity on at least 2 days (WHO guideline, 2020).
+- Fitness: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
+- Recovery: the thresholds for HRV (10 and 20 percent below your baseline) and resting heart rate (3 and 6 beats above) are rules of thumb that flag a deviation from your own normal, not clinical limits.
+
+You can change the targets under *Settings*.
+
+## The iPhone app
+
+The app lives in [`ios/`](ios). It does three things: pair with your server, read the pillar measurements from Apple Health, and send what is new. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
+
+Build it once on a Mac with Xcode 16 or newer:
+
+```bash
+brew install xcodegen
+cd ios
+xcodegen
+open Vitals.xcodeproj
+```
+
+In Xcode, select the *Vitals* target, choose your team under *Signing & Capabilities*, connect your iPhone and press Run. If Xcode says the bundle identifier is taken, change `dev.vitals.app` to something of your own.
+
+Good to know:
+
+- With a free Apple ID, an app you install this way stops opening after 7 days and has to be installed again. With the paid Apple Developer Program it lasts a year, and you can share the app through TestFlight.
+- If you distribute the app, set `IOS_APP_URL` on the server. The pairing screen then shows a *Get the app* link instead of build instructions.
+- iOS only lets apps read Health while the phone has been unlocked, and it decides when background apps run. Opening the app always syncs immediately.
+- The app keeps its token in the iOS Keychain. The token can only send data; it cannot read anything back from your server.
+
+No Mac? Two ways to get data in without the app:
+
+- *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded.
+- [`docs/shortcut.md`](docs/shortcut.md) describes a sync with the Shortcuts app. It works, but it takes some patience to build.
+
+## Make it reachable
+
+Where the server runs decides who can reach it.
+
+**At home.** Run it on any computer on your network. Pairing gives the phone the computer's local address, and the phone syncs whenever it is on your Wi-Fi. This is enough to try everything with a local agent, but assistants in the cloud cannot reach it.
+
+**Everywhere, free.** Put [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) in front of a computer that stays on (a Mac mini, NAS or Raspberry Pi):
 
 ```bash
 npm start
-tailscale funnel --bg 4319    # geeft een vast adres: https://<machine>.<tailnet>.ts.net
+tailscale funnel --bg 4319    # gives a fixed address: https://<machine>.<tailnet>.ts.net
 ```
 
-**Een container bij een hoster.** Elke hoster die een Docker-image met een schijf kan draaien werkt:
+Open Vitals through that address and pair from there.
+
+**At a host.** Anything that runs a Docker image with a disk works:
 
 ```bash
 docker build -t vitals .
-docker run -d --name vitals -p 4319:4319 -v vitals-data:/data -e OWNER_KEY='<lange willekeurige sleutel>' vitals
+docker run -d --name vitals -p 4319:4319 -v vitals-data:/data vitals
+docker exec vitals cat /data/owner-key    # the key to sign in with
 ```
 
-Zet `/data` op een blijvende schijf, anders ben je je data na een herstart kwijt.
+Keep `/data` on a persistent disk, and put HTTPS in front of it.
 
-## Koppelen
+## Connecting agents
 
-Open het HTTPS-adres en log in met de eigenaarssleutel. De pagina leidt je door twee stappen en vult adressen en sleutels voor je in.
+The *Connect agent* dialog fills these in for you.
 
-### 1. iPhone
-
-**Dagelijkse sync met een Opdracht (Shortcut).** Klik op *Maak sync-sleutel*. Bouw daarna één keer deze opdracht in de Opdrachten-app:
-
-1. Voeg per meting de actie *Zoek gezondheidsmonsters* (Find Health Samples) toe, met het filter *Begindatum is in de laatste 3 dagen*.
-2. Sluit af met *Haal inhoud van URL op* (Get Contents of URL): methode `POST`, adres `https://<jouw-adres>/ingest`, koptekst `Authorization: Bearer <sync-sleutel>`, aanvraagtekst JSON.
-3. Voeg in de aanvraagtekst per meting tekstvelden toe volgens de tabel. Kies als waarde de monsters van die meting, met de eigenschap *Waarde*, *Begindatum* of *Einddatum*. Zet de datumnotatie van de datums bij voorkeur op ISO 8601 inclusief tijd. Sla je dat over, dan leest de server de standaardnotatie ook (bijvoorbeeld `27 nov 2026 om 08:05`), maar dan op de minuut en zonder tijdzone; het antwoord bevat dan een waarschuwing.
-
-| Meting in Gezondheid | Veld: waarde | Veld: begin | Veld: einde |
-| --- | --- | --- | --- |
-| Stappen | `steps` | `steps_start` | `steps_end` |
-| Trainingsminuten | `exercise_min` | `exercise_min_start` | `exercise_min_end` |
-| Slaap | `sleep` | `sleep_start` | `sleep_end` |
-| Hartslag in rust | `resting_hr` | `resting_hr_start` | |
-| Hartslagvariabiliteit | `hrv` | `hrv_start` | |
-| VO₂ max | `vo2max` | `vo2max_start` | |
-| Gewicht | `weight` | `weight_start` | |
-| Lichaamsvetpercentage | `body_fat` | `body_fat_start` | |
-
-Metingen die je niet bijhoudt sla je over. Optioneel: `steps_source` en `exercise_min_source` met de eigenschap *Bron* maken het ontdubbelen van iPhone- en Watch-stappen nauwkeuriger, `waist` en `waist_start` voegen je taille toe, en `weight_unit` met `lb` als je in ponden weegt.
-
-4. Automatisering → *App* → kies de app van je agent → *Is geopend* → *Voer direct uit* → je opdracht. Je data is dan vers op het moment dat je je agent iets vraagt. De iPhone geeft Gezondheid alleen vrij als hij ontgrendeld is, daarom deze trigger en geen vast tijdstip.
-5. Krachttraining: Automatisering → *Apple Watch-work-out* → Krachttraining → *Eindigt* → *Haal inhoud van URL op* met hetzelfde adres en dezelfde koptekst en één tekstveld `workout` met de waarde `strength`. De Opdrachten-app kan work-outs niet uitlezen; dit legt elke krachtsessie vast op het moment dat je hem afrondt.
-
-Opnieuw versturen van dezelfde dagen is veilig: dubbele metingen worden overschreven, niet opgeteld. Gaat er iets mis, dan zegt het antwoord van de server welk veld niet klopt.
-
-**Historie in één keer.** Gezondheid-app → profielfoto → *Exporteer alle gezondheidsgegevens* → kies `export.zip` op de beheerpagina. Het bestand wordt in je browser uitgepakt en gefilterd; alleen de metingen van de pijlers gaan naar je server. Dit brengt ook al je eerdere work-outs mee.
-
-### 2. Agents
-
-Klik op *Maak agent-sleutel* en geef hem de naam van de agent. Je krijgt:
-
-| Voor | Wat je invult |
+| For | What to enter |
 | --- | --- |
-| Claude, ChatGPT en andere apps met een veld voor een MCP-adres | `https://<jouw-adres>/mcp/<agent-sleutel>`, zonder authenticatie |
-| Grok API, eigen bots en alles wat een header kan meesturen | MCP-adres `https://<jouw-adres>/mcp` met `Authorization: Bearer <agent-sleutel>` |
-| Agents zonder MCP, zoals een custom GPT met Actions | schema `https://<jouw-adres>/openapi.json`, authenticatie Bearer |
+| Claude, ChatGPT and other apps with a field for an MCP address | `https://<your-address>/mcp/<agent-key>`, no authentication |
+| Grok API, your own bots, anything that can send a header | MCP address `https://<your-address>/mcp` with `Authorization: Bearer <agent-key>` |
+| Agents without MCP, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
 
-De REST-API is dezelfde data zonder MCP:
-
-```bash
-curl -H "Authorization: Bearer <agent-sleutel>" https://<jouw-adres>/api/briefing
-curl -H "Authorization: Bearer <agent-sleutel>" "https://<jouw-adres>/api/metrics?metrics=steps,sleep_min&days=30"
-curl -H "Authorization: Bearer <agent-sleutel>" "https://<jouw-adres>/api/workouts?days=30"
-```
-
-## Beveiliging
-
-- **Drie soorten toegang.** De eigenaarssleutel beheert alles. De sync-sleutel van je iPhone kan alleen schrijven. Agent-sleutels kunnen alleen lezen. Een gelekte agent-sleutel kan dus niets wijzigen, en een gelekte sync-sleutel kan niets uitlezen.
-- **Per agent in te trekken** op de beheerpagina, zonder de andere koppelingen te raken.
-- **Sleutels worden gehasht opgeslagen** (SHA-256) en één keer getoond.
-- **Geen derde partij.** Data staat in `data/vitals.db` op jouw machine. Er zijn geen dependencies en er gaat geen verkeer naar buiten.
-- **Beheerpagina:** HttpOnly-cookie met `SameSite=Strict`, afwijzing van verzoeken van andere sites, een strikte Content-Security-Policy en een rem op inlogpogingen.
-- **Alles wissen** kan met één knop op de beheerpagina.
-
-Waar je zelf op moet letten: gebruik altijd HTTPS, zet de schijf waarop `data/` staat versleuteld, en behandel het MCP-adres met de sleutel erin als een wachtwoord. Wat een agent eenmaal heeft gelezen, valt onder het privacybeleid van die agent.
-
-## Waar de doelen vandaan komen
-
-- Slaap: 7 uur of meer per nacht voor volwassenen (consensus van de American Academy of Sleep Medicine en de Sleep Research Society, 2015). Regelmaat telt apart mee: onregelmatige slaaptijden hangen samen met hogere sterfte, los van de duur (Windred e.a., *Sleep*, 2024).
-- Stappen: het sterfterisico daalt tot ongeveer 8.000 à 10.000 stappen per dag onder de 60 jaar en 6.000 à 8.000 daarboven (Paluch e.a., *Lancet Public Health*, 2022).
-- Aerobe training en kracht: 150 tot 300 minuten matig intensief bewegen per week en spierversterkende activiteit op minstens 2 dagen (WHO-richtlijn, 2020).
-- Conditie: cardiorespiratoire fitheid is een van de sterkste voorspellers van levensduur, zonder bovengrens aan het voordeel (Mandsager e.a., *JAMA Network Open*, 2018).
-- Herstel: de drempels voor HRV (10 en 20 procent onder je basislijn) en rusthartslag (3 en 6 slagen erboven) zijn vuistregels om een afwijking van je eigen normaal te signaleren, geen klinische grenzen.
-
-Doelen pas je aan op de beheerpagina.
-
-## Hoe de getallen tot stand komen
-
-- De kalenderdag volgt de tijdzone waarin de meting is gedaan, niet die van de server. Reizen en zomertijd verschuiven niets.
-- Stappen en trainingsminuten van iPhone en Watch overlappen. Per moment telt één bron: de Watch als die bekend is, anders de bron met de meeste activiteit.
-- Een nacht loopt van 18:00 tot 18:00 en telt bij de dag waarop je wakker wordt. Slaaptijd is de vereniging van alle slaapfasen over alle bronnen. Zonder wearable wordt "in bed" als schatting gebruikt.
-
-## Ontwikkelen
+The REST API is the same data without MCP:
 
 ```bash
-npm test        # eenheden plus de server van begin tot eind via HTTP
-npm run dev     # herstart bij wijzigingen
+curl -H "Authorization: Bearer <agent-key>" https://<your-address>/api/briefing
+curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/metrics?metrics=steps,sleep_min&days=30"
+curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts?days=30"
+```
+
+## Security
+
+- **Three kinds of access.** The owner key manages everything. The phone's token can only write. Agent keys can only read. A leaked agent key cannot change anything, and a leaked phone token cannot read anything.
+- **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
+- **Revoke per agent or phone** under *Connections*, without touching the others.
+- **Keys are stored hashed** (SHA-256) and shown once.
+- **No third party.** Data lives in `data/vitals.db` on your machine. The server has no dependencies and makes no outgoing requests.
+- **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and slows down repeated sign-in attempts. The sign-in link keeps the key in the part of the address that browsers never send to a server.
+- **Delete everything** with one button under *Settings*.
+
+What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat an MCP link that contains a key like a password. Whatever an agent has read falls under that agent's privacy policy.
+
+## How the numbers are made
+
+- The calendar day follows the time zone the measurement was taken in, not the server's. Travel and daylight saving do not shift anything.
+- Steps and exercise minutes are counted by both iPhone and Watch. The app sends hourly totals that Apple Health has already merged. For raw samples (from an export or a Shortcut) one source counts at any moment: the Watch if known, otherwise the most active source.
+- A night runs from 18:00 to 18:00 and belongs to the day you wake up. Sleep time is the union of all sleep stages across all sources. Without a wearable, "in bed" is used as an estimate.
+- Sending the same period again is safe: measurements are replaced, never added up.
+
+## Configuration
+
+All optional.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OWNER_KEY` | generated in `data/owner-key` | the key for the web page, at least 16 characters |
+| `PORT` | `4319` | port |
+| `DATA_DIR` | `./data` | folder with `vitals.db` and `owner-key` |
+| `PUBLIC_URL` | taken from the request | the address the server is reachable on from outside |
+| `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
+
+## Development
+
+```bash
+npm test        # units, plus the server end to end over HTTP
+npm run dev     # restarts on changes
 ```
 
 ```
-server.js            startpunt
-src/ingest.js        leest de payload van de Opdracht en van de export
-src/aggregate.js     dagwaarden: ontdubbelen, nachten samenvatten
-src/briefing.js      pijlers, doelen en de focus van vandaag
-src/mcp.js           MCP-server (Streamable HTTP, stateless)
-src/app.js           routes en toegangscontrole
-public/              beheerpagina en de export-lezer die in de browser draait
+server.js            entry point
+src/ingest.js        reads what the app, the export and a Shortcut send
+src/aggregate.js     daily values: de-duplication, summarising nights
+src/briefing.js      pillars, targets and today's focus
+src/mcp.js           MCP server (Streamable HTTP, stateless)
+src/auth.js          owner key, pairing codes, tokens
+src/app.js           routes and access control
+public/              the web page, the QR encoder and the export reader that runs in the browser
+ios/                 the iPhone app (SwiftUI, HealthKit)
 ```
 
-## Nog niet in de praktijk getest
+## What has and has not been verified
 
-De server, de beheerpagina en de export-import zijn getest met automatische tests en in een echte browser. Drie dingen konden niet vanuit de ontwikkelomgeving worden gecontroleerd:
+Verified with automated tests and in a real browser: ingest, storage, authentication, pairing, the MCP and REST interfaces, the web page on desktop and phone widths, the export import, and the pairing QR code (read back by an independent decoder).
 
-- De Opdracht is niet op een iPhone gedraaid. De stappen volgen de Opdrachten-app zoals bekend; de namen van acties en eigenschappen kunnen per iOS-versie iets afwijken. De server accepteert Nederlandse en Engelse notaties van getallen en slaapfasen en meldt precies wat hij niet kan lezen.
-- De MCP-koppeling is getest met losse protocolverzoeken, niet met de apps van Claude, ChatGPT of Grok zelf.
-- De Dockerfile is niet gebouwd.
+Not verified, because it needs hardware and accounts the development environment did not have:
+
+- **The iPhone app has not been compiled or run.** It was written without access to Xcode. The data it sends is covered by a server test, but expect to fix small build errors on first use.
+- The MCP interface was tested with protocol requests, not with the Claude, ChatGPT or Grok apps themselves.
+- The pairing code has not been scanned with a real camera.
+- The Dockerfile has not been built.
