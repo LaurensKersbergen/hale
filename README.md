@@ -62,6 +62,14 @@ PILLARS
 [INFO] Body composition: weight 78.0 kg (-0.3 kg vs about 4 weeks ago); body fat 17.4% (2026-11-23)
 ```
 
+### Every day
+
+The briefing is written to be read once a day. If your assistant can run a prompt on a schedule, or your bot has a cron job, give it this:
+
+> Every morning, call get_longevity_briefing and tell me in three lines at most what to do today. Skip everything that is on track.
+
+Or open the web page: it shows the same focus and pillars.
+
 ## The pillars
 
 | Pillar | What is measured | Default target |
@@ -148,6 +156,15 @@ The *Connect agent* dialog fills these in for you.
 | Claude, ChatGPT and other apps with a field for an MCP address | `https://<your-address>/mcp/<agent-key>`, no authentication |
 | Grok API, your own bots, anything that can send a header | MCP address `https://<your-address>/mcp` with `Authorization: Bearer <agent-key>` |
 | Agents without MCP, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
+
+For a bot you build yourself, add Vitals as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
+
+| API | Entry in `tools` |
+| --- | --- |
+| OpenAI Responses API | `{"type": "mcp", "server_label": "vitals", "server_url": "https://<your-address>/mcp", "authorization": "<agent-key>", "require_approval": "never"}` |
+| xAI SDK (Grok) | `mcp(server_url="https://<your-address>/mcp", server_label="vitals", authorization="<agent-key>")` |
+
+The server accepts the key with or without the word `Bearer` in front, so it does not matter which of the two a platform sends.
 
 The REST API is the same data without MCP:
 
