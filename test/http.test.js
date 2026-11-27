@@ -143,6 +143,40 @@ test('the key is accepted however a platform writes the Authorization header', a
   }
 });
 
+test('an app that looks for OAuth before connecting is told plainly that there is none', async () => {
+  const s = await boot();
+  try {
+    const key = await s.token('read', 'Agent');
+    const lookups = [
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/mcp',
+      `/.well-known/oauth-protected-resource/mcp/${key}`,
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/openid-configuration',
+    ];
+    for (const path of lookups) {
+      const res = await s.call(path);
+      assert.equal(res.status, 404, path.replace(key, '<key>'));
+      assert.match(res.headers.get('content-type'), /^application\/json/);
+    }
+    assert.equal((await s.call('/register', { method: 'POST', body: {} })).status, 404);
+
+    const refused = await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+    assert.equal(refused.status, 401);
+    assert.doesNotMatch(refused.headers.get('www-authenticate'), /resource_metadata/);
+
+    const listed = await s.call(`/mcp/${key}`, {
+      method: 'POST',
+      headers: { origin: 'https://claude.ai' },
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.json.result.tools.length, 3);
+  } finally {
+    s.close();
+  }
+});
+
 test('an MCP client can initialize, list tools and call them', async () => {
   const s = await boot();
   try {
