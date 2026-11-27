@@ -189,6 +189,18 @@ struct Check {
         expect(model.problem == nil && health.served == 2 * individual + 2, "the full history is sent again", "served \(health.served)")
         expect(number(rows, dayA, "steps") == 2400 && number(rows, dayA, "sleep_min") == 450 && number(rows, dayA, "weight") == 77.6, "and the server's numbers are unchanged: resending never double counts")
 
+        print("10. iOS runs out of background time during a sync")
+        expect(UIApplication.shared.openTasks.isEmpty, "no background time is held between syncs", "\(UIApplication.shared.openTasks)")
+        quantity(.bodyMass, 77.4, at(dayA, 9))
+        let running = Task { await model.sync() }
+        while !model.isSyncing { await Task.yield() }
+        expect(UIApplication.shared.openTasks.count == 1, "a sync asks iOS for time to finish in the background", "\(UIApplication.shared.openTasks)")
+        UIApplication.shared.expireBackgroundTasks()
+        expect(model.isSyncing && UIApplication.shared.openTasks.isEmpty, "when that time is up the app gives it back, so iOS suspends it instead of ending it", "syncing \(model.isSyncing), open \(UIApplication.shared.openTasks)")
+        await running.value
+        rows = await values()
+        expect(model.problem == nil && number(rows, dayA, "weight") == 77.4, "the sync still finishes once the app runs again", "\(String(describing: model.problem)) \(String(describing: rows[a]))")
+
         print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
         exit(failures == 0 ? 0 : 1)
     }

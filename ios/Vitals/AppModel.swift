@@ -20,6 +20,7 @@ final class AppModel: ObservableObject {
     private let health = HealthReader()
     private let defaults = UserDefaults.standard
     private var syncRequestedWhileBusy = false
+    private var backgroundTime = UIBackgroundTaskIdentifier.invalid
 
     private enum Key {
         static let lastSync = "lastSync"
@@ -94,12 +95,11 @@ final class AppModel: ObservableObject {
         }
 
         isSyncing = true
-        // Gives a sync that is under way a little time to finish when the app goes to the background.
-        let background = UIApplication.shared.beginBackgroundTask(withName: "Vitals sync", expirationHandler: nil)
+        beginBackgroundTime()
         defer {
             isSyncing = false
             activity = nil
-            UIApplication.shared.endBackgroundTask(background)
+            endBackgroundTime()
         }
 
         do {
@@ -132,6 +132,25 @@ final class AppModel: ObservableObject {
                 return
             }
         } while syncRequestedWhileBusy
+    }
+
+    /// Gives a sync that is under way a little time to finish when the app goes to the background.
+    /// When iOS says the time is up it has to be given back: an app that holds on to it is
+    /// terminated, while one that lets go is suspended and carries on the next time it runs.
+    private func beginBackgroundTime() {
+        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Vitals sync") { [weak self] in
+            // iOS calls this on the main thread.
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.endBackgroundTime()
+            }
+        }
+    }
+
+    private func endBackgroundTime() {
+        guard backgroundTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTime)
+        backgroundTime = .invalid
     }
 
     private func sendEverythingNew(over connection: Connection) async throws {
