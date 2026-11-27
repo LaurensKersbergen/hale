@@ -256,4 +256,4 @@ Not verified, because it needs hardware and accounts the development environment
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
-- `docker build` itself, and the CI workflow. Its Linux steps were run by hand with the same Node, Swift and MCP client versions; its Xcode step could not be.
+- `docker build` itself, and the CI workflow. Its Linux steps were run by hand with Node 22, Swift 6.4.3 and MCP client 2.3.0, the versions it uses; its Xcode step could not be.
