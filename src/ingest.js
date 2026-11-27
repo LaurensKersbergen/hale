@@ -39,6 +39,10 @@ function resolveMetric(name) {
 //  1. Shortcut:  { "steps": "12\n40", "steps_start": "<iso>\n<iso>", "steps_end": "..." }
 //  2. Canonical: { "samples": [{metric,start,end,value,unit,source}], "workouts": [{type,start,end}] }
 //  3. Quick log: { "workout": "strength" }   (from an "Apple Watch workout ends" automation)
+// Which reading counts when two sources cover the same moment. Totals that Apple Health already
+// merged across devices (sent by the iPhone app) win over raw samples; a Watch wins over a phone.
+const sourcePriority = (source) => (source === 'Apple Health' ? 2 : /watch/i.test(source) ? 1 : 0);
+
 export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new IngestError('Body must be a JSON object.');
   const samples = [];
@@ -71,7 +75,7 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
       day: localDay(start.t, start.tz, def.kind === 'sleep' ? SLEEP_DAY_SHIFT : 0),
       value,
       source: src,
-      prio: /watch/i.test(src) ? 1 : 0,
+      prio: sourcePriority(src),
     });
   };
 

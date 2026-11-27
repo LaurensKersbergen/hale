@@ -226,3 +226,44 @@ test('dates the phone formatted for people are still understood, with a warning'
   assert.match(out.warnings[0], /resting_hr: dates are not ISO 8601/);
   assert.equal(series(db, 'resting_hr', '2026-11-27', '2026-11-27')[0].value, 52);
 });
+
+test('the iPhone app payload: hourly totals from Apple Health, numeric sleep stages, workouts', () => {
+  const db = openDb(':memory:');
+  const now = Date.parse('2026-11-27T12:00:00Z') / 1000;
+  // Raw samples from an earlier export.zip import overlap the hours the app sends later.
+  ingest(db, {
+    samples: [
+      { metric: 'steps', start: '2026-11-27T08:10:00+01:00', end: '2026-11-27T08:20:00+01:00', value: 900, source: 'Apple Watch' },
+      { metric: 'steps', start: '2026-11-27T08:12:00+01:00', end: '2026-11-27T08:25:00+01:00', value: 700, source: 'iPhone' },
+    ],
+  }, { now });
+  const result = ingest(db, {
+    samples: [
+      { metric: 'steps', start: '2026-11-27T08:00:00+01:00', end: '2026-11-27T09:00:00+01:00', value: 1240, unit: 'count', source: 'Apple Health' },
+      { metric: 'steps', start: '2026-11-27T09:00:00+01:00', end: '2026-11-27T10:00:00+01:00', value: 310, unit: 'count', source: 'Apple Health' },
+      { metric: 'exercise_min', start: '2026-11-27T08:00:00+01:00', end: '2026-11-27T09:00:00+01:00', value: 22, unit: 'min', source: 'Apple Health' },
+      { metric: 'body_fat', start: '2026-11-27T07:00:00+01:00', end: '2026-11-27T07:00:00+01:00', value: 17.5, unit: '%', source: 'Withings' },
+      { metric: 'vo2max', start: '2026-11-26T18:00:00+01:00', end: '2026-11-26T18:00:00+01:00', value: 46.2, unit: 'ml/kg/min', source: 'Laurens’s Apple Watch' },
+      { metric: 'sleep', start: '2026-11-26T23:10:00+01:00', end: '2026-11-27T01:10:00+01:00', value: 3, source: 'Laurens’s Apple Watch' },
+      { metric: 'sleep', start: '2026-11-27T01:10:00+01:00', end: '2026-11-27T02:10:00+01:00', value: 4, source: 'Laurens’s Apple Watch' },
+      { metric: 'sleep', start: '2026-11-27T02:10:00+01:00', end: '2026-11-27T02:20:00+01:00', value: 2, source: 'Laurens’s Apple Watch' },
+      { metric: 'sleep', start: '2026-11-27T02:20:00+01:00', end: '2026-11-27T06:40:00+01:00', value: 5, source: 'Laurens’s Apple Watch' },
+    ],
+    workouts: [{ type: 'TraditionalStrengthTraining', start: '2026-11-26T17:00:00+01:00', end: '2026-11-26T17:45:00+01:00', minutes: 45, source: 'Laurens’s Apple Watch' }],
+  }, { now });
+  assert.deepEqual(result.warnings, []);
+
+  const day = (metric) => series(db, metric, '2026-11-27', '2026-11-27')[0]?.value;
+  // The merged hourly total replaces the overlapping raw samples instead of adding to them.
+  assert.equal(day('steps'), 1550);
+  assert.equal(day('exercise_min'), 22);
+  assert.equal(day('body_fat'), 17.5);
+  assert.equal(day('sleep_min'), 440);
+  assert.equal(day('sleep_deep_min'), 60);
+  assert.equal(day('sleep_rem_min'), 260);
+  assert.deepEqual(db.all('SELECT type, strength, minutes FROM workouts').map((w) => ({ ...w })), [{ type: 'Traditional Strength Training', strength: 1, minutes: 45 }]);
+
+  // The current hour is sent again with a higher total on the next sync: it replaces, never adds.
+  ingest(db, { samples: [{ metric: 'steps', start: '2026-11-27T09:00:00+01:00', end: '2026-11-27T10:00:00+01:00', value: 480, unit: 'count', source: 'Apple Health' }] }, { now });
+  assert.equal(day('steps'), 1720);
+});
