@@ -1,4 +1,4 @@
-import { series, today as todayOf, validDay } from './query.js';
+import { requestedDay, series } from './query.js';
 import { addDays, dayDiff, hhmm, hm, weekdayIndex, weekdayName } from './time.js';
 
 // Defaults follow the consensus guidelines listed in the README.
@@ -46,7 +46,7 @@ const FOCUS_ORDER = ['sleep', 'strength', 'aerobic', 'steps', 'fitness', 'recove
 const LABEL = { on_track: 'OK', attention: 'ATTENTION', off_track: 'OFF TRACK', info: 'INFO', no_data: 'NO DATA' };
 
 export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
-  const day = validDay(date) ? date : todayOf(db, now);
+  const day = requestedDay(db, date, 'date', now);
   const targets = getTargets(db);
   const vals = (metric, fromOffset, toOffset = 0) => series(db, metric, addDays(day, fromOffset), addDays(day, toOffset));
   const nums = (metric, fromOffset, toOffset = 0) => vals(metric, fromOffset, toOffset).map((r) => r.value);

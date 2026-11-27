@@ -1,6 +1,6 @@
 import { buildBriefing } from './briefing.js';
 import { DAILY_METRICS } from './metrics.js';
-import { clampDays, metricsTable, tableToCsv, today, validDay, workouts } from './query.js';
+import { clampDays, metricsTable, tableToCsv, today, workouts } from './query.js';
 import { addDays } from './time.js';
 
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -60,7 +60,6 @@ export const TOOLS = [
 
 export function callTool(db, name, args = {}) {
   if (name === 'get_longevity_briefing') {
-    if (args.date != null && !validDay(args.date)) throw new RangeError('date must be YYYY-MM-DD');
     return buildBriefing(db, { date: args.date }).text;
   }
   if (name === 'get_metrics') {

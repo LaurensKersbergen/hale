@@ -14,7 +14,18 @@ export function clampDays(value, fallback) {
 }
 
 export function validDay(value) {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) && !Number.isNaN(Date.parse(value + 'T00:00:00Z'));
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(value)) return false;
+  // Date.parse accepts 31 February and moves it into March, so the day is compared after the round trip.
+  const time = Date.parse(value + 'T00:00:00Z');
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+// The day an agent asked for, or today when it asked for none. A day that cannot be read is an
+// error: answering for today instead would let the agent report the wrong day's numbers.
+export function requestedDay(db, value, name, now) {
+  if (value == null || value === '') return today(db, now);
+  if (!validDay(value)) throw new RangeError(`${name} must be a date as YYYY-MM-DD`);
+  return value;
 }
 
 // [{ day, value }] for one metric, inclusive range, oldest first.
@@ -46,7 +57,7 @@ export function metricsTable(db, { metrics, days = 14, end, group = 'day' } = {}
   const cols = (metrics && metrics.length ? metrics : DAILY_METRICS).filter((m) => DAILY_METRICS.includes(m));
   if (cols.length === 0) throw new RangeError(`Unknown metrics. Available: ${DAILY_METRICS.join(', ')}`);
   if (!['day', 'week', 'month'].includes(group)) throw new RangeError('group must be day, week or month');
-  const to = validDay(end) ? end : today(db);
+  const to = requestedDay(db, end, 'end');
   const from = addDays(to, -(clampDays(days, 14) - 1));
 
   const bucket = (day) => (group === 'day' ? day : group === 'month' ? day.slice(0, 7) : addDays(day, -weekdayIndex(day)));
