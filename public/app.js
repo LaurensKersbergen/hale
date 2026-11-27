@@ -428,7 +428,7 @@ const STATUS_LABEL = { on_track: 'On track', attention: 'Needs attention', off_t
 function renderToday() {
   const b = state.briefing;
   const date = new Date(b.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
-  const sync = h('span', { cls: `sync ${b.stale ? 'is-stale' : ''}` }, h('span', { cls: 'dot' }), state.status.last_sync ? `Synced ${ago(state.status.last_sync)}` : 'Not synced yet');
+  const sync = h('span', { cls: `sync ${b.stale ? 'is-stale' : ''}` }, h('span', { cls: 'dot' }), !state.status.last_sync ? 'Not synced yet' : b.stopped ? `Newest data ${ago(Date.parse(b.data_until) / 1000)}` : `Synced ${ago(state.status.last_sync)}`);
   const head = h('header', { cls: 'page-head' }, h('h1', {}, date), sync);
 
   if (!hasData()) {
