@@ -102,6 +102,21 @@ test('sign-in attempts are limited even when every attempt claims a different ad
   assert.ok(auth.login(OWNER_KEY, 'owner', start + 15 * 60_000).session);
 });
 
+test('sign-in and pairing refuse a large request, and the server keeps working', async () => {
+  const s = await boot();
+  try {
+    const large = 'x'.repeat(5000);
+    for (const [path, body] of [['/api/login', { key: large }], ['/api/pair', { code: large }]]) {
+      const res = await s.call(path, { method: 'POST', body });
+      assert.equal(res.status, 413, path);
+      assert.equal(res.json.error, 'Request body too large.');
+    }
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 200);
+  } finally {
+    s.close();
+  }
+});
+
 test('the phone token can only write and agent tokens can only read', async () => {
   const s = await boot();
   try {

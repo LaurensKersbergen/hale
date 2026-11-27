@@ -9,6 +9,8 @@ import { clampDays, metricsTable, today, workouts } from './query.js';
 import { addDays } from './time.js';
 
 const MAX_BODY = 32 * 1024 * 1024;
+// Sign-in and pairing are open to anyone, so they read only a few bytes.
+const MAX_BODY_SIGNED_OUT = 4096;
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -34,15 +36,16 @@ class HttpError extends Error {
   }
 }
 
-function readBody(req) {
+function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
-        reject(new HttpError(413, 'Request body too large.'));
-        req.destroy();
+      if (size > limit) {
+        // Stop keeping what arrives, answer, and let the connection close after the answer.
+        req.removeAllListeners('data').resume();
+        reject(new HttpError(413, 'Request body too large.', { Connection: 'close' }));
       } else chunks.push(chunk);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -50,8 +53,8 @@ function readBody(req) {
   });
 }
 
-async function readJson(req) {
-  const text = await readBody(req);
+async function readJson(req, limit = MAX_BODY) {
+  const text = await readBody(req, limit);
   if (text.trim() === '') return {};
   try {
     return JSON.parse(text);
@@ -192,7 +195,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
 
     // --- phone app: trade a pairing code for a write-only token --------------
     if (method === 'POST' && path === '/api/pair') {
-      const { code, name } = await readJson(req);
+      const { code, name } = await readJson(req, MAX_BODY_SIGNED_OUT);
       const result = auth.redeemPairing(code, name);
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.');
       if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired.');
@@ -202,7 +205,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     // --- owner: sign-in ----------------------------------------------------
     if (method === 'POST' && path === '/api/login') {
       sameOrigin(req);
-      const { key } = await readJson(req);
+      const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
       const client = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || 'unknown';
       const result = auth.login(key, client);
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
