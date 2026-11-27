@@ -49,11 +49,15 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const asked = requestedDay(db, date, 'date', now);
   const lastSync = db.getSetting('last_sync', null);
   const hoursSinceSync = lastSync == null ? null : round((now - lastSync) / 3600, 1);
-  const stale = lastSync == null || hoursSinceSync > 36;
-  const syncDay = lastSync == null ? null : localDay(lastSync, db.getSetting('last_tz', 0));
-  // The phone has said nothing about the days after its last sync, so averages and 7-day totals
-  // end on the last day it reported on. Reading the silence as days without sleep, steps or
-  // training would turn a missed sync into wrong advice.
+  // How far the data reaches: the newest measurement received. Usually the moment of the last
+  // sync, but days earlier after importing an older export.
+  const until = lastSync == null ? null : Math.min(db.getSetting('data_until', lastSync), now);
+  const stale = until == null || now - until > 36 * 3600;
+  const tz = db.getSetting('last_tz', 0);
+  const syncDay = until == null ? null : localDay(until, tz);
+  // Nothing is known about the days after that, so averages and 7-day totals end on the last
+  // day with data. Reading the silence as days without sleep, steps or training would turn a
+  // missed sync into wrong advice.
   const day = syncDay != null && syncDay < asked ? syncDay : asked;
   const behind = day !== asked;
   // After a day and a half of silence there is nothing left to steer on but the sync itself.
@@ -88,12 +92,12 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
 
   // Between syncs the numbers for today are a snapshot; say when it was taken.
   let note = null;
-  if (!stopped && lastSync != null && hoursSinceSync >= 3 && asked === todayOf(db, now)) {
-    const at = hhmm((lastSync + db.getSetting('last_tz', 0) * 60) / 60);
+  if (!stopped && until != null && now - until >= 3 * 3600 && asked === todayOf(db, now)) {
+    const at = hhmm((until + tz * 60) / 60);
     note =
       syncDay === asked
-        ? `today's numbers stop at ${at}, when the phone last synced.`
-        : `nothing from today has been synced yet; the numbers stop on ${weekdayName(syncDay)} at ${at}.`;
+        ? `today's numbers stop at ${at}, the newest measurement received.`
+        : `nothing from today has been received yet; the numbers stop on ${weekdayName(syncDay)} at ${at}.`;
   }
 
   const briefing = {
@@ -104,6 +108,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     note,
     last_sync: lastSync == null ? null : new Date(lastSync * 1000).toISOString(),
     hours_since_sync: hoursSinceSync,
+    data_until: until == null ? null : new Date(until * 1000).toISOString(),
     stale,
     targets,
     focus,

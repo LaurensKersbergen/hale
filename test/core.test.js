@@ -248,12 +248,12 @@ test('days the phone has not reported on are not read as days without sleep, ste
   const evening = buildBriefing(db, { now: synced / 1000 + 14 * 3600 });
   assert.equal(evening.stale, false);
   assert.deepEqual(evening.focus, fresh.focus);
-  assert.match(evening.text, /\(last sync 14h ago\)\nNote: today's numbers stop at 07:30, when the phone last synced\.\n/);
+  assert.match(evening.text, /\(last sync 14h ago\)\nNote: today's numbers stop at 07:30, the newest measurement received\.\n/);
   // The next morning before the phone has synced.
   const morning = buildBriefing(db, { now: synced / 1000 + 23 * 3600 });
   assert.equal(morning.as_of, '2026-11-27');
   assert.equal(morning.stopped, false);
-  assert.match(morning.text, /Note: nothing from today has been synced yet; the numbers stop on Fri at 07:30\.\n/);
+  assert.match(morning.text, /Note: nothing from today has been received yet; the numbers stop on Fri at 07:30\.\n/);
   // Friday, of which only the early morning is known, does not pull the step average down.
   assert.deepEqual(status(morning), status(fresh));
   assert.equal(morning.pillars[1].facts.avg_7d, fresh.pillars[1].facts.avg_7d);
@@ -264,6 +264,29 @@ test('days the phone has not reported on are not read as days without sleep, ste
   const past = buildBriefing(db, { date: '2026-11-20', now: synced / 1000 + 4 * 86400 });
   assert.equal(past.as_of, '2026-11-20');
   assert.doesNotMatch(past.text, /Note:|no data since/);
+});
+
+test('importing an older export does not make the days since look like days without activity', () => {
+  const db = openDb(':memory:');
+  const exported = Date.parse('2026-11-22T20:00:00+01:00');
+  const now = Date.parse('2026-11-27T07:30:00+01:00') / 1000;
+  ingest(db, demoPayload({ now: exported }), { now });
+  const b = buildBriefing(db, { now });
+  assert.equal(b.hours_since_sync, 0);
+  assert.equal(b.as_of, '2026-11-22');
+  assert.equal(b.stopped, true);
+  assert.match(b.text, /^Longevity briefing for Fri 2026-11-27 \(last sync less than an hour ago\)\nWARNING: no data since Sun 2026-11-22\./);
+  assert.ok(b.pillars.find((p) => p.id === 'aerobic').facts.last_7d_min > 100);
+
+  // The phone then syncs from another time zone; importing the old export again changes nothing.
+  ingest(db, { steps: '300', steps_start: '2026-11-27T06:00:00+00:00', steps_end: '2026-11-27T06:10:00+00:00' }, { now });
+  const after = buildBriefing(db, { now });
+  assert.equal(after.as_of, '2026-11-27');
+  assert.equal(after.stopped, false);
+  assert.equal(after.data_until, '2026-11-27T06:10:00.000Z');
+  ingest(db, demoPayload({ now: exported }), { now });
+  assert.equal(db.getSetting('last_tz'), 0);
+  assert.equal(buildBriefing(db, { now }).data_until, after.data_until);
 });
 
 test('an empty database yields a briefing that asks for a sync', () => {
