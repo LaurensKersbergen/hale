@@ -126,6 +126,23 @@ test('the phone token can only write and agent tokens can only read', async () =
   }
 });
 
+test('the key is accepted however a platform writes the Authorization header', async () => {
+  const s = await boot();
+  try {
+    const key = await s.token('read', 'Agent');
+    for (const authorization of [`Bearer ${key}`, `bearer ${key}`, `Bearer Bearer ${key}`, key, `Bearer ${key} `]) {
+      const res = await s.call('/api/briefing', { headers: { authorization } });
+      assert.equal(res.status, 200, authorization.replace(key, '<key>'));
+    }
+    for (const authorization of ['Bearer', `${key} x`, `Bearer ${key}x`, 'Basic dXNlcjpwYXNz']) {
+      const res = await s.call('/api/briefing', { headers: { authorization } });
+      assert.equal(res.status, 401, authorization.replace(key, '<key>'));
+    }
+  } finally {
+    s.close();
+  }
+});
+
 test('an MCP client can initialize, list tools and call them', async () => {
   const s = await boot();
   try {

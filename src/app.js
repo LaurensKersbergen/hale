@@ -97,8 +97,9 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
   };
 
   const identify = (req, pathToken) => {
-    const header = req.headers.authorization || '';
-    const bearer = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
+    // Some agent platforms add "Bearer" themselves and some send the value as typed, so the
+    // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
+    const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
     const token = auth.checkToken(pathToken || bearer);
     const cookie = /(?:^|;\s*)vitals_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
     return { owner: auth.validSession(cookie), token };
