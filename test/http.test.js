@@ -4,15 +4,15 @@ import { createServer } from 'node:http';
 import { deflateRawSync } from 'node:zlib';
 import { openDb } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
-import { createApp } from '../src/app.js';
+import { createApp, lanAddress, reachOf } from '../src/app.js';
 import { importFile, parseExport } from '../public/import.js';
 
 const OWNER_KEY = 'test-owner-key-0123456789';
 
-async function boot() {
+async function boot(options = {}) {
   const db = openDb(':memory:');
   const auth = createAuth(db, OWNER_KEY);
-  const server = createServer(createApp({ db, auth }));
+  const server = createServer(createApp({ db, auth, ...options }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, { method = 'GET', body, headers = {} } = {}) => {
@@ -299,4 +299,82 @@ test('records that straddle stream chunks are still found', async () => {
     assert.equal(seen.samples[1].source, 'iPhone van L & co');
     assert.equal(seen.samples[0].start, '2026-11-20 08:00:00 +0100');
   }
+});
+
+test('the phone app pairs with a single-use code and receives a write-only token', async () => {
+  const s = await boot();
+  try {
+    assert.equal((await s.call('/api/pairing', { method: 'POST', body: {} })).status, 401);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'ABCDEFGH' } })).status, 401);
+
+    const pairing = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json;
+    assert.match(pairing.code, /^[A-HJKMNP-TV-Z2-9]{8}$/);
+    // The browser reached the server as 127.0.0.1, which a phone cannot use: the link carries the LAN address.
+    const lan = lanAddress();
+    const reachable = lan ? `http://${lan}:${new URL(s.base).port}` : s.base;
+    assert.equal(pairing.server, reachable);
+    assert.equal(pairing.reach, lan ? 'network' : 'this-device');
+    assert.equal(pairing.link, `vitals://pair?s=${encodeURIComponent(reachable)}&c=${pairing.code}`);
+
+    // Typed by hand: lower case and a dash in the middle are fine.
+    const typed = `${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`.toLowerCase();
+    const paired = await s.call('/api/pair', { method: 'POST', body: { code: typed, name: "Laurens' iPhone" } });
+    assert.equal(paired.status, 200);
+    assert.match(paired.json.token, /^vt_w_/);
+    assert.equal(paired.json.server, s.base);
+
+    const synced = await s.call('/ingest', { method: 'POST', body: recentPayload(), headers: bearer(paired.json.token) });
+    assert.equal(synced.status, 200);
+    assert.equal((await s.call('/api/briefing', { headers: bearer(paired.json.token) })).status, 403);
+    assert.deepEqual((await s.owner('/api/status')).json.tokens.map((t) => [t.name, t.scope]), [["Laurens' iPhone", 'write']]);
+
+    // The code cannot be used twice, and a new code replaces the previous one.
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: pairing.code } })).status, 401);
+    const first = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
+    const second = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: first } })).status, 401);
+
+    // Guessing is cut off, and that also kills the code that was being guessed.
+    for (let i = 0; i < 9; i++) await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } });
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: second } })).status, 429);
+  } finally {
+    s.close();
+  }
+});
+
+test('a pairing code expires after ten minutes', () => {
+  const auth = createAuth(openDb(':memory:'), OWNER_KEY);
+  const t0 = Date.now();
+  const { code } = auth.createPairing(t0);
+  assert.equal(auth.redeemPairing(code, 'x', t0 + 11 * 60_000).error, 'invalid');
+  const again = auth.createPairing(t0);
+  assert.match(auth.redeemPairing(again.code, 'x', t0 + 9 * 60_000).token, /^vt_w_/);
+});
+
+test('pairing uses the public address when one is configured', async () => {
+  const s = await boot({ publicUrl: 'https://vitals.example.com/' });
+  try {
+    const pairing = (await s.owner('/api/pairing', { method: 'POST', body: {}, headers: { origin: 'https://vitals.example.com' } })).json;
+    assert.equal(pairing.server, 'https://vitals.example.com');
+    assert.equal(pairing.reach, 'public');
+    assert.equal((await s.owner('/api/status')).json.reach, 'public');
+  } finally {
+    s.close();
+  }
+});
+
+test('addresses are classified by who can reach them', () => {
+  assert.equal(reachOf('http://localhost:4319'), 'this-device');
+  assert.equal(reachOf('http://127.0.0.1:4319'), 'this-device');
+  assert.equal(reachOf('http://192.168.1.20:4319'), 'network');
+  assert.equal(reachOf('http://10.0.0.5:4319'), 'network');
+  assert.equal(reachOf('http://mac-mini.local:4319'), 'network');
+  assert.equal(reachOf('http://100.101.102.103:4319'), 'network');
+  assert.equal(reachOf('https://vitals.tail1a2b3.ts.net'), 'public');
+  assert.equal(reachOf('https://172.32.0.1'), 'public');
+
+  const nic = (address, extra = {}) => ({ address, family: 'IPv4', internal: false, ...extra });
+  assert.equal(lanAddress({ lo: [nic('127.0.0.1', { internal: true })], eth0: [nic('10.1.2.3')], wlan0: [nic('192.168.1.20')] }), '192.168.1.20');
+  assert.equal(lanAddress({ lo: [nic('127.0.0.1', { internal: true })], eth0: [nic('203.0.113.9')] }), null);
+  assert.equal(lanAddress({ en0: [{ address: 'fe80::1', family: 'IPv6', internal: false }, nic('169.254.10.1')] }), null);
 });

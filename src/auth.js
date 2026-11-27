@@ -1,8 +1,12 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SESSION_DAYS = 30;
+const PAIRING_TTL_MS = 10 * 60_000;
+const PAIRING_MAX_FAILURES = 10;
+// No 0/O, 1/I/L or U, so a code can be read aloud and typed without doubt.
+const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 const TOKEN_RE = /^vt_(r|w)_[A-Za-z0-9_-]{43}$/;
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
@@ -31,8 +35,34 @@ export function createAuth(db, ownerKey) {
   const sessionSecret = createHmac('sha256', ownerKey).update('vitals-session-v1').digest();
   const sign = (payload) => createHmac('sha256', sessionSecret).update(payload).digest('base64url');
   const failures = new Map();
+  let pairing = null;
+  let pairingFailures = [];
 
   return {
+    // A short-lived, single-use code that the phone app trades for its own
+    // write-only token. Only one code is valid at a time.
+    createPairing(now = Date.now()) {
+      let code = '';
+      for (let i = 0; i < 8; i++) code += PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)];
+      pairing = { code, expires: now + PAIRING_TTL_MS };
+      return { code, expires_in: PAIRING_TTL_MS / 1000 };
+    },
+
+    redeemPairing(code, name, now = Date.now()) {
+      pairingFailures = pairingFailures.filter((t) => now - t < PAIRING_TTL_MS);
+      if (pairingFailures.length >= PAIRING_MAX_FAILURES) {
+        pairing = null;
+        return { error: 'throttled' };
+      }
+      const given = String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!pairing || now > pairing.expires || !safeEqual(given, pairing.code)) {
+        pairingFailures.push(now);
+        return { error: 'invalid' };
+      }
+      pairing = null;
+      return this.createToken(name || 'iPhone', 'write');
+    },
+
     // Returns a session cookie value, or null. Throttled per client address.
     login(key, clientId, now = Date.now()) {
       const f = failures.get(clientId);

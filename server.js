@@ -13,14 +13,23 @@ process.umask(0o077);
 
 const db = openDb(join(dataDir, 'vitals.db'));
 const owner = loadOwnerKey(dataDir);
-const app = createApp({ db, auth: createAuth(db, owner.key), publicUrl: process.env.PUBLIC_URL || null });
+const app = createApp({
+  db,
+  auth: createAuth(db, owner.key),
+  publicUrl: process.env.PUBLIC_URL || null,
+  iosAppUrl: process.env.IOS_APP_URL || null,
+});
 
 const server = createServer(app);
 server.requestTimeout = 120_000;
 server.listen(port, host, () => {
-  console.log(`Vitals is running on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
-  if (owner.generated) {
-    // The key itself is never printed: logs of hosted services are kept by third parties.
+  const local = `http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`;
+  console.log(`Vitals is running on ${local}`);
+  if (process.stdout.isTTY) {
+    // The key sits in the URL fragment, which browsers never send to a server.
+    console.log(`\n  Open ${local}/#key=${owner.key} to sign in.\n`);
+  } else if (owner.generated) {
+    // Not printed when output is captured: logs of hosted services are kept by third parties.
     console.log(`First start: an owner key was generated. Read it with:  cat ${owner.file}`);
   }
 });
