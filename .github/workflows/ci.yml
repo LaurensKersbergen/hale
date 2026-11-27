@@ -1,0 +1,55 @@
+name: CI
+on: [push, pull_request]
+
+env:
+  OWNER_KEY: ci-owner-key-0123456789
+  SERVER: http://127.0.0.1:4319
+
+jobs:
+  server:
+    name: Server, with the official MCP client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm test
+      - name: Start a server
+        run: |
+          DATA_DIR="$RUNNER_TEMP/vitals" npm start &
+          curl --silent --output /dev/null --retry 10 --retry-connrefused "$SERVER"
+      - run: pip install "mcp>=2"
+      - run: python scripts/mcp-check.py "$SERVER" "$OWNER_KEY"
+
+  app-sync:
+    name: iPhone app, pairing and sync against a server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start a server
+        run: |
+          DATA_DIR="$RUNNER_TEMP/vitals" npm start &
+          curl --silent --output /dev/null --retry 10 --retry-connrefused "$SERVER"
+      - run: ios/Checks/run.sh "$SERVER" "$OWNER_KEY"
+
+  app-build:
+    name: iPhone app, built with Xcode
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen
+        working-directory: ios
+      - run: >
+          xcodebuild build
+          -project Vitals.xcodeproj -scheme Vitals
+          -destination "generic/platform=iOS Simulator"
+          CODE_SIGNING_ALLOWED=NO
+        working-directory: ios
