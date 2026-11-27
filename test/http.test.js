@@ -178,6 +178,46 @@ test('the key is accepted however a platform writes the Authorization header', a
   }
 });
 
+test('an agent that only has the OpenAPI description can call everything it describes', async () => {
+  const s = await boot({ publicUrl: 'https://vitals.example/' });
+  try {
+    const write = await s.token('write', 'iPhone');
+    const read = await s.token('read', 'Agent');
+    await s.call('/ingest', { method: 'POST', body: recentPayload(), headers: bearer(write) });
+
+    const spec = (await s.call('/openapi.json')).json;
+    assert.equal(spec.openapi, '3.1.0');
+    assert.deepEqual(spec.servers, [{ url: 'https://vitals.example' }]);
+    const [[scheme]] = spec.security.map(Object.keys);
+    assert.deepEqual(spec.components.securitySchemes[scheme], { type: 'http', scheme: 'bearer' });
+
+    const sample = { date: '2026-11-20', end: '2026-11-20', days: 30, metrics: 'steps,hrv' };
+    const ids = [];
+    for (const [path, { get }] of Object.entries(spec.paths)) {
+      ids.push(get.operationId);
+      // Custom GPT actions allow 300 characters for an operation's description and 700 for a parameter's.
+      assert.ok(get.summary.length <= 300, path);
+      assert.equal((await s.call(path)).status, 401, path);
+      const queries = [''];
+      for (const parameter of get.parameters) {
+        assert.equal(parameter.in, 'query');
+        assert.ok((parameter.description ?? '').length <= 700, parameter.name);
+        for (const value of parameter.schema.enum ?? [sample[parameter.name]]) queries.push(`?${parameter.name}=${value}`);
+      }
+      queries.push('?' + get.parameters.map((p) => `${p.name}=${p.schema.enum?.at(-1) ?? sample[p.name]}`).join('&'));
+      for (const query of queries) {
+        const res = await s.call(path + query, { headers: bearer(read) });
+        assert.equal(res.status, 200, path + query);
+        assert.equal(typeof res.json, 'object');
+        assert.match(res.headers.get('content-type'), /^application\/json/);
+      }
+    }
+    assert.deepEqual(ids, ['getLongevityBriefing', 'getMetrics', 'getWorkouts']);
+  } finally {
+    s.close();
+  }
+});
+
 test('an app that looks for OAuth before connecting is told plainly that there is none', async () => {
   const s = await boot();
   try {
@@ -246,6 +286,26 @@ test('an MCP client can initialize, list tools and call them', async () => {
 
     const badArgs = await rpc({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['nope'] } } });
     assert.equal(badArgs.json.result.isError, true);
+
+    // A day that cannot be read is an error, never quietly replaced by today.
+    for (const [name, args] of [
+      ['get_longevity_briefing', { date: 'yesterday' }],
+      ['get_longevity_briefing', { date: '2026-02-31' }],
+      ['get_metrics', { end: '27-11-2026' }],
+    ]) {
+      const result = (await rpc({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } })).json.result;
+      assert.equal(result.isError, true, JSON.stringify(args));
+      assert.match(result.content[0].text, /must be a date as YYYY-MM-DD/);
+    }
+    for (const path of ['/api/briefing?date=yesterday', '/api/briefing?date=2026-02-31', '/api/metrics?end=27-11-2026']) {
+      const res = await s.call(path, { headers: bearer(read) });
+      assert.equal(res.status, 400, path);
+      assert.match(res.json.error, /must be a date as YYYY-MM-DD/);
+    }
+    const dated = await s.call('/api/briefing?date=2026-02-28', { headers: bearer(read) });
+    assert.equal(dated.json.date, '2026-02-28');
+    assert.equal((await s.call('/api/briefing?date=', { headers: bearer(read) })).status, 200);
+
     assert.equal((await rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'delete_everything' } })).json.error.code, -32602);
     assert.equal((await rpc({ jsonrpc: '2.0', id: 8, method: 'nope' })).json.error.code, -32601);
     assert.equal((await rpc({ hello: 'world' })).json.error.code, -32600);
