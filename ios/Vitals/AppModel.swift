@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import HealthKit
 import UIKit
@@ -18,7 +19,6 @@ final class AppModel: ObservableObject {
 
     private let health = HealthReader()
     private let defaults = UserDefaults.standard
-    private var lastAttempt: Date?
     private var syncRequestedWhileBusy = false
 
     private enum Key {
@@ -60,7 +60,7 @@ final class AppModel: ObservableObject {
             problem = error.localizedDescription
             return
         }
-        await sync(force: true)
+        await sync()
     }
 
     func disconnect() {
@@ -86,13 +86,12 @@ final class AppModel: ObservableObject {
 
     /// Sends everything that is new since the last sync. Safe to call as often as you like:
     /// calls that arrive while a sync runs are folded into one extra pass.
-    func sync(force: Bool = false) async {
+    func sync() async {
         guard let connection else { return }
         if isSyncing {
             syncRequestedWhileBusy = true
             return
         }
-        if !force, let lastAttempt, Date().timeIntervalSince(lastAttempt) < 300 { return }
 
         isSyncing = true
         // Gives a sync that is under way a little time to finish when the app goes to the background.
@@ -110,14 +109,12 @@ final class AppModel: ObservableObject {
             return
         }
         // From here on iOS wakes the app when Health receives new data, about once an hour.
-        health.observe { [weak self] in
-            guard let self else { return }
-            await self.sync()
+        await health.observe { [weak self] in
+            await self?.sync()
         }
 
         repeat {
             syncRequestedWhileBusy = false
-            lastAttempt = Date()
             do {
                 try await sendEverythingNew(over: connection)
                 problem = nil
@@ -138,7 +135,6 @@ final class AppModel: ObservableObject {
     }
 
     private func sendEverythingNew(over connection: Connection) async throws {
-        let stamp = Stamp()
         let since = historyStart
 
         // Steps and exercise minutes: hourly totals, re-sent for the last few days because
@@ -148,7 +144,7 @@ final class AppModel: ObservableObject {
         let from = through.map { max($0.addingTimeInterval(-3 * 86400), since) } ?? since
         for metric in Metric.all where metric.summed {
             activity = metric.title
-            let totals = try await health.hourlyTotals(metric, from: from, to: now, stamp: stamp)
+            let totals = try await health.hourlyTotals(metric, from: from, to: now)
             try await send(Batch(samples: totals), over: connection)
         }
         defaults.set(now, forKey: Key.totalsThrough)
@@ -157,16 +153,16 @@ final class AppModel: ObservableObject {
         for metric in Metric.all where !metric.summed {
             activity = metric.title
             try await sendPages(named: metric.identifier.rawValue, over: connection) { anchor in
-                try await self.health.readings(metric, after: anchor, since: since, stamp: stamp)
+                try await self.health.readings(metric, after: anchor, since: since)
             }
         }
         activity = "sleep"
         try await sendPages(named: "sleep", over: connection) { anchor in
-            try await self.health.sleep(after: anchor, since: since, stamp: stamp)
+            try await self.health.sleep(after: anchor, since: since)
         }
         activity = "workouts"
         try await sendPages(named: "workouts", over: connection) { anchor in
-            try await self.health.workouts(after: anchor, since: since, stamp: stamp)
+            try await self.health.workouts(after: anchor, since: since)
         }
     }
 

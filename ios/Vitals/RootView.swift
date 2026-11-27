@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
@@ -122,10 +123,10 @@ struct StatusView: View {
             }
             .font(.subheadline)
             .padding(.horizontal, 16)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Button {
-                Task { await model.sync(force: true) }
+                Task { await model.sync() }
             } label: {
                 Text("Sync now").frame(maxWidth: .infinity)
             }

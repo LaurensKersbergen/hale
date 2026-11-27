@@ -23,11 +23,13 @@ enum VitalsError: LocalizedError, Equatable {
 /// Keeps the connection in the Keychain: encrypted at rest, never in backups of other devices,
 /// and readable in the background once the phone has been unlocked after a restart.
 enum ConnectionStore {
-    private static let base: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "dev.vitals.connection",
-        kSecAttrAccount as String: "server",
-    ]
+    private static var base: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "dev.vitals.connection",
+            kSecAttrAccount as String: "server",
+        ]
+    }
 
     static func load() -> Connection? {
         var query = base
