@@ -7,8 +7,28 @@ public struct UIBackgroundTaskIdentifier: Hashable, Sendable {
 }
 @MainActor open class UIApplication: NSObject {
     public static let shared = UIApplication()
-    public func beginBackgroundTask(withName taskName: String?, expirationHandler handler: (@MainActor @Sendable () -> Void)? = nil) -> UIBackgroundTaskIdentifier { .invalid }
-    public func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {}
+    private var handlers: [Int: @MainActor @Sendable () -> Void] = [:]
+    private var issued = 0
+    /// Background tasks that were begun and not ended yet.
+    public private(set) var openTasks: Set<Int> = []
+
+    public func beginBackgroundTask(withName taskName: String?, expirationHandler handler: (@MainActor @Sendable () -> Void)? = nil) -> UIBackgroundTaskIdentifier {
+        issued += 1
+        openTasks.insert(issued)
+        handlers[issued] = handler
+        return UIBackgroundTaskIdentifier(rawValue: issued)
+    }
+
+    public func endBackgroundTask(_ identifier: UIBackgroundTaskIdentifier) {
+        openTasks.remove(identifier.rawValue)
+        handlers[identifier.rawValue] = nil
+    }
+
+    /// What iOS does when background time runs out: it calls the handler of every open task.
+    /// An app that leaves a task open after this is terminated instead of suspended.
+    public func expireBackgroundTasks() {
+        for id in openTasks.sorted() { handlers[id]?() }
+    }
 }
 @MainActor open class UIDevice: NSObject {
     public static let current = UIDevice()
