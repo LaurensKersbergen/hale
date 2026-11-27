@@ -1,5 +1,5 @@
 name: CI
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 
 env:
   OWNER_KEY: ci-owner-key-0123456789
@@ -8,7 +8,7 @@ env:
 jobs:
   server:
     name: Server, with the official MCP client
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,12 +22,12 @@ jobs:
         run: |
           DATA_DIR="$RUNNER_TEMP/vitals" npm start &
           curl --silent --output /dev/null --retry 10 --retry-connrefused "$SERVER"
-      - run: pip install "mcp>=2"
+      - run: pip install mcp==2.3.0
       - run: python scripts/mcp-check.py "$SERVER" "$OWNER_KEY"
 
   app-sync:
     name: iPhone app, pairing and sync against a server
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,5 +44,6 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - run: xcodebuild -version
       - run: brew install xcodegen
       - run: ios/build.sh
