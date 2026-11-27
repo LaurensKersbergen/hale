@@ -185,7 +185,9 @@ test('an empty database yields a briefing that asks for a sync', () => {
   assert.ok(b.pillars.every((p) => p.status === 'no_data'));
   assert.equal(b.stale, true);
   assert.match(b.text, /never synced/);
-  assert.match(b.focus[0], /Sync Apple Health/);
+  assert.match(b.focus[0], /Open the Vitals app on the iPhone to sync/);
+  assert.match(b.text, /Ask the user to open the Vitals app/);
+  assert.doesNotMatch(b.text, /automation|Shortcut/i);
 });
 
 test('steps recorded only today are reported without a 7-day verdict', () => {

@@ -66,7 +66,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     focus.push(
       pillars.some((p) => p.status === 'on_track')
         ? 'All tracked pillars are on track. Keep the routine; no change needed today.'
-        : 'Not enough data yet to steer on. Sync Apple Health first.',
+        : 'Not enough data yet to steer on. Open the Vitals app on the iPhone to sync.',
     );
   }
 
@@ -178,7 +178,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   function strength() {
     const p = { id: 'strength', name: 'Strength training' };
     if (!db.get('SELECT 1 AS x FROM workouts LIMIT 1')) {
-      return { ...p, status: 'no_data', summary: 'No workouts received yet. They arrive through a Health export import or the workout automation.' };
+      return { ...p, status: 'no_data', summary: 'No workouts received yet. They arrive with the next sync from the iPhone app.' };
     }
     const goal = targets.strength_days_week;
     const strengthDays = (from, to) =>
@@ -299,7 +299,7 @@ function renderText(b) {
       ? 'never synced'
       : `last sync ${b.hours_since_sync < 1 ? 'less than an hour' : `${Math.round(b.hours_since_sync)}h`} ago`;
   const out = [`Longevity briefing for ${b.weekday} ${b.date} (${sync})`];
-  if (b.stale) out.push('WARNING: data is stale. Ask the user to run the Apple Health sync before relying on today\'s numbers.');
+  if (b.stale) out.push('WARNING: data is stale. Ask the user to open the Vitals app on their iPhone to sync before relying on today\'s numbers.');
   out.push('', 'FOCUS TODAY');
   b.focus.forEach((f, i) => out.push(`${i + 1}. ${f}`));
   out.push('', 'PILLARS');
