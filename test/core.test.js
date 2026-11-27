@@ -219,6 +219,53 @@ test('the briefing judges each pillar against the targets and picks the focus', 
   assert.throws(() => setTargets(db, { steps: 5 }), RangeError);
 });
 
+test('days the phone has not reported on are not read as days without sleep, steps or training', () => {
+  const db = openDb(':memory:');
+  const synced = Date.parse('2026-11-27T07:30:00+01:00');
+  ingest(db, demoPayload({ now: synced }), { now: synced / 1000 });
+  const fresh = buildBriefing(db, { now: synced / 1000 });
+  const status = (b) => Object.fromEntries(b.pillars.map((p) => [p.id, p.status]));
+  assert.equal(fresh.as_of, '2026-11-27');
+  assert.doesNotMatch(fresh.text, /WARNING|Note:/);
+
+  // Four days without a sync: the pillars still describe Friday, and the only advice is to sync.
+  const later = buildBriefing(db, { now: synced / 1000 + 4 * 86400 });
+  assert.equal(later.date, '2026-12-01');
+  assert.equal(later.as_of, '2026-11-27');
+  assert.equal(later.stale, true);
+  assert.equal(later.stopped, true);
+  assert.ok(later.pillars.every((p) => p.action == null));
+  assert.deepEqual(status(later), status(fresh));
+  assert.equal(later.focus.length, 1);
+  assert.match(later.focus[0], /No data since Fri 2026-11-27\. Open the Vitals app on the iPhone to sync/);
+  assert.match(later.text, /^Longevity briefing for Tue 2026-12-01 \(last sync 4 days ago\)\nWARNING: no data since Fri 2026-11-27\. The numbers below describe that day, not today\./);
+  assert.doesNotMatch(later.text, /last night|today so far|this week|to go/);
+  assert.match(later.text, /Sleep: night of 2026-11-27 /);
+  assert.match(later.text, /exercise min in the 7 days up to 2026-11-27 /);
+  assert.match(later.text, /strength day in the 7 days up to 2026-11-27 .*last session on record 7 days ago/);
+
+  // The same evening, hours after the morning sync: the numbers are kept, with the time they stop.
+  const evening = buildBriefing(db, { now: synced / 1000 + 14 * 3600 });
+  assert.equal(evening.stale, false);
+  assert.deepEqual(evening.focus, fresh.focus);
+  assert.match(evening.text, /\(last sync 14h ago\)\nNote: today's numbers stop at 07:30, when the phone last synced\.\n/);
+  // The next morning before the phone has synced.
+  const morning = buildBriefing(db, { now: synced / 1000 + 23 * 3600 });
+  assert.equal(morning.as_of, '2026-11-27');
+  assert.equal(morning.stopped, false);
+  assert.match(morning.text, /Note: nothing from today has been synced yet; the numbers stop on Fri at 07:30\.\n/);
+  // Friday, of which only the early morning is known, does not pull the step average down.
+  assert.deepEqual(status(morning), status(fresh));
+  assert.equal(morning.pillars[1].facts.avg_7d, fresh.pillars[1].facts.avg_7d);
+  assert.equal(morning.pillars[1].facts.today, null);
+  assert.equal(morning.focus.length, 2);
+  assert.match(morning.focus[1], /Strength: plan 1 strength session before the week ends \(2 days left incl\. today\); last one was 4 days ago\./);
+  // Looking back at an earlier day is not affected by how long ago the phone synced.
+  const past = buildBriefing(db, { date: '2026-11-20', now: synced / 1000 + 4 * 86400 });
+  assert.equal(past.as_of, '2026-11-20');
+  assert.doesNotMatch(past.text, /Note:|no data since/);
+});
+
 test('an empty database yields a briefing that asks for a sync', () => {
   const db = openDb(':memory:');
   const b = buildBriefing(db, { now: Date.parse('2026-11-27T11:00:00Z') / 1000 });

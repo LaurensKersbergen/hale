@@ -374,10 +374,13 @@ function rollingWeek(metric, last = 30) {
   return out;
 }
 
+const nightLabel = (day) =>
+  day === state.briefing.date ? 'Last night' : `Night of ${new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+
 const PILLARS = {
   sleep: {
     value: (f) => [hm(f.avg_7d_min), 'avg per night'],
-    sub: (f) => [`Last night ${hm(f.last_night_min)}`, f.bedtime_avg && `bedtime ${f.bedtime_avg}${f.bedtime_sd_min != null ? ` ± ${f.bedtime_sd_min} min` : ''}`],
+    sub: (f) => [`${nightLabel(f.last_night_date)} ${hm(f.last_night_min)}`, f.bedtime_avg && `bedtime ${f.bedtime_avg}${f.bedtime_sd_min != null ? ` ± ${f.bedtime_sd_min} min` : ''}`],
     chart: (s) => sparkline(seriesOf('sleep_min'), s),
   },
   steps: {
@@ -387,7 +390,8 @@ const PILLARS = {
   },
   aerobic: {
     value: (f) => [num(f.last_7d_min), 'min in 7 days'],
-    sub: (f) => [`This week ${num(f.week_to_date_min)} min`, f.remaining_this_week_min > 0 ? `${num(f.remaining_this_week_min)} to go` : 'weekly target reached'],
+    // After days without a sync, what is left to do this week is not known.
+    sub: (f) => (state.briefing.stopped ? [] : [`This week ${num(f.week_to_date_min)} min`, f.remaining_this_week_min > 0 ? `${num(f.remaining_this_week_min)} to go` : 'weekly target reached']),
     chart: (s) => sparkline(rollingWeek('exercise_min'), s),
   },
   strength: {
@@ -437,6 +441,10 @@ function renderToday() {
     );
   }
 
+  // After days without a sync the pillars describe the last day the phone reported on.
+  const behind = b.stopped;
+  const asOf = new Date(b.as_of + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+
   const focus = b.focus.map((text) => {
     const cut = text.indexOf(': ');
     const tagged = cut > 0 && cut < 12;
@@ -461,9 +469,9 @@ function renderToday() {
 
   return h('main', { cls: 'page' },
     head,
-    b.stale && h('p', { cls: 'notice' }, 'Your data is more than a day old. Open Vitals on your iPhone to sync.'),
-    h('section', {}, h('h2', { cls: 'section-title' }, 'Focus today'), h('ol', { cls: 'focus' }, focus)),
-    h('section', {}, h('h2', { cls: 'section-title' }, 'Pillars'), h('ul', { cls: 'list' }, rows)),
+    behind && h('p', { cls: 'notice' }, `No data since ${asOf}. Open Vitals on your iPhone to sync.`),
+    !behind && h('section', {}, h('h2', { cls: 'section-title' }, 'Focus today'), h('ol', { cls: 'focus' }, focus)),
+    h('section', {}, h('h2', { cls: 'section-title' }, behind ? `Pillars on ${asOf}` : 'Pillars'), h('ul', { cls: 'list' }, rows)),
     h('details', { cls: 'agent-view' }, h('summary', {}, 'What your agent sees'), h('pre', {}, b.text)),
   );
 }
