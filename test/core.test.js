@@ -5,7 +5,7 @@ import { dedupedSum, summarizeNight } from '../src/aggregate.js';
 import { ingest, IngestError, normalize, parseNumber } from '../src/ingest.js';
 import { parseDate, localDay } from '../src/time.js';
 import { sleepStage, SLEEP_STAGE } from '../src/metrics.js';
-import { metricsTable, series, tableToCsv } from '../src/query.js';
+import { metricsTable, series, tableToCsv, workouts } from '../src/query.js';
 import { buildBriefing, setTargets } from '../src/briefing.js';
 import { demoPayload } from '../scripts/demo.js';
 
@@ -391,4 +391,26 @@ test('an hour that is sent again from another time zone moves to its new day wit
   ingest(db, { samples: [{ metric: 'steps', start: '2026-11-28T07:00:00+09:00', end: '2026-11-28T08:00:00+09:00', value: 400, source: 'Apple Health' }] }, { now });
   assert.equal(total('2026-11-28'), 400);
   assert.equal(total('2026-11-27'), 0);
+});
+
+test('a session that two apps both saved is listed once', () => {
+  const db = openDb(':memory:');
+  const now = Date.parse('2026-11-27T20:00:00Z') / 1000;
+  const at = (time) => `2026-11-27T${time}+01:00`;
+  ingest(db, {
+    workouts: [
+      { type: 'Running', start: at('07:00:05'), end: at('07:45:10'), source: 'Connect' },
+      { type: 'Running', start: at('07:00:00'), end: at('07:44:00'), source: 'Strava' },
+      // Back to back with the run, but a session of its own.
+      { type: 'Yoga', start: at('07:46:00'), end: at('08:01:00'), source: 'Connect' },
+      // One app calls it strength training, the other does not know what it was.
+      { type: 'Other', start: at('18:00:00'), end: at('18:50:00'), source: 'Strava' },
+      { type: 'TraditionalStrengthTraining', start: at('18:02:00'), end: at('18:48:00'), source: 'Connect' },
+    ],
+  }, { now });
+  assert.deepEqual(workouts(db, '2026-11-27', '2026-11-27'), [
+    { day: '2026-11-27', start_time: '07:00', type: 'Running', strength: false, minutes: 45 },
+    { day: '2026-11-27', start_time: '07:46', type: 'Yoga', strength: false, minutes: 15 },
+    { day: '2026-11-27', start_time: '18:02', type: 'Traditional Strength Training', strength: true, minutes: 46 },
+  ]);
 });
