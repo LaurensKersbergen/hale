@@ -113,9 +113,21 @@ enum Server {
         let error: String
     }
 
+    /// Pairing is usually the first time the app reaches a server on the home network, and that
+    /// makes iOS ask for permission. A request that waits for connectivity goes through once the
+    /// question is answered; one that does not wait fails while the question is still on screen.
+    private static let patient: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        #if canImport(Darwin)
+        configuration.waitsForConnectivity = true
+        #endif
+        configuration.timeoutIntervalForResource = 45
+        return URLSession(configuration: configuration)
+    }()
+
     static func pair(_ link: PairingLink, deviceName: String) async throws -> Connection {
         let body = try JSONSerialization.data(withJSONObject: ["code": link.code, "name": deviceName])
-        let (data, status) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil)
+        let (data, status) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil, session: patient)
         guard status == 200, let reply = try? JSONDecoder().decode(PairReply.self, from: data) else {
             throw VitalsError.message(message(from: data) ?? "The server did not accept this code (status \(status)).")
         }
@@ -131,7 +143,7 @@ enum Server {
         }
     }
 
-    private static func post(_ url: URL, body: Data, token: String?) async throws -> (Data, Int) {
+    private static func post(_ url: URL, body: Data, token: String?, session: URLSession = .shared) async throws -> (Data, Int) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -141,10 +153,14 @@ enum Server {
         }
         request.httpBody = body
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch {
-            throw VitalsError.message("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)")
+            // Plain HTTP is only used for a server on the home network.
+            let atHome = url.scheme == "http"
+                ? " It is on your home network: use the same Wi-Fi, and allow Vitals under Settings › Privacy & Security › Local Network."
+                : ""
+            throw VitalsError.message("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)")
         }
     }
 
