@@ -267,3 +267,16 @@ test('the iPhone app payload: hourly totals from Apple Health, numeric sleep sta
   ingest(db, { samples: [{ metric: 'steps', start: '2026-11-27T09:00:00+01:00', end: '2026-11-27T10:00:00+01:00', value: 480, unit: 'count', source: 'Apple Health' }] }, { now });
   assert.equal(day('steps'), 1720);
 });
+
+test('an hour that is sent again from another time zone moves to its new day without leaving a copy behind', () => {
+  const db = openDb(':memory:');
+  const now = Date.parse('2026-11-28T12:00:00Z') / 1000;
+  const total = (day) => series(db, 'steps', day, day)[0]?.value ?? 0;
+  // 23:00-24:00 in Amsterdam on the 27th ...
+  ingest(db, { samples: [{ metric: 'steps', start: '2026-11-27T23:00:00+01:00', end: '2026-11-28T00:00:00+01:00', value: 400, source: 'Apple Health' }] }, { now });
+  assert.equal(total('2026-11-27'), 400);
+  // ... is 07:00-08:00 on the 28th once the phone is in Tokyo and syncs the same hour again.
+  ingest(db, { samples: [{ metric: 'steps', start: '2026-11-28T07:00:00+09:00', end: '2026-11-28T08:00:00+09:00', value: 400, source: 'Apple Health' }] }, { now });
+  assert.equal(total('2026-11-28'), 400);
+  assert.equal(total('2026-11-27'), 0);
+});
