@@ -44,11 +44,37 @@ function mergeIntervals(intervals, maxGap = 0) {
 
 const unionSeconds = (intervals) => mergeIntervals(intervals).reduce((n, [a, b]) => n + (b - a), 0);
 
-// One night of sleep from raw stage samples (all sources mixed). Overlapping
-// sources are merged by taking the union of time, never the sum.
-export function summarizeNight(day, samples) {
+const ASLEEP = [SLEEP_STAGE.asleep, SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem];
+const STAGED = [SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem];
+
+// Two trackers that record the same night disagree in the details, and merging them counts
+// minutes that one of them saw as awake as sleep. So a night comes from one source: one that
+// reports sleep stages before one that does not, then the Apple Watch, then the most sleep.
+function oneSource(samples) {
+  const sources = new Map();
+  for (const s of samples) {
+    if (!sources.has(s.source)) sources.set(s.source, []);
+    sources.get(s.source).push(s);
+  }
+  if (sources.size < 2) return samples;
+  const ranked = [...sources.values()]
+    .map((own) => ({
+      own,
+      staged: own.some((s) => STAGED.includes(s.value)) ? 1 : 0,
+      prio: Math.max(...own.map((s) => s.prio || 0)),
+      asleep: unionSeconds(own.filter((s) => ASLEEP.includes(s.value)).map((s) => [s.start, s.end])),
+    }))
+    .sort((a, b) => b.staged - a.staged || b.prio - a.prio || b.asleep - a.asleep);
+  // When no source recorded sleep itself, the time in bed from all of them is the estimate.
+  return ranked[0].asleep > 0 ? ranked[0].own : samples;
+}
+
+// One night of sleep from raw stage samples. Overlapping samples are merged by taking the
+// union of time, never the sum.
+export function summarizeNight(day, all) {
+  const samples = oneSource(all);
   const by = (stages) => samples.filter((s) => stages.includes(s.value)).map((s) => [s.start, s.end]);
-  let asleep = by([SLEEP_STAGE.asleep, SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem]);
+  let asleep = by(ASLEEP);
   // Without a wearable only "in bed" exists; it is the best available estimate.
   if (asleep.length === 0) asleep = by([SLEEP_STAGE.inbed]);
   if (asleep.length === 0) return null;
@@ -86,7 +112,7 @@ export function recompute(db, touched) {
   for (const [metric, days] of touched) {
     const def = METRICS[metric];
     for (const day of days) {
-      const rows = db.all('SELECT start, end, tz, value, prio FROM samples INDEXED BY samples_day WHERE metric = ? AND day = ? ORDER BY start', metric, day);
+      const rows = db.all('SELECT start, end, tz, value, prio, source FROM samples INDEXED BY samples_day WHERE metric = ? AND day = ? ORDER BY start', metric, day);
       if (def.kind === 'sleep') {
         const night = rows.length ? summarizeNight(day, rows) : null;
         for (const key of SLEEP_DAILY) {

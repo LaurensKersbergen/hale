@@ -65,7 +65,7 @@ test('overlapping iPhone and Watch samples are not counted twice', () => {
   assert.equal(dedupedSum([{ start: 0, end: 600, value: 600 }, { start: 0, end: 600, value: 500 }]), 600);
 });
 
-test('a night is the union of sleep time across sources, with onset and wake of the main block', () => {
+test('a night adds up the time asleep without counting overlap twice, with onset and wake of the main block', () => {
   const at = (s) => parseDate(s).t;
   const seg = (a, b, value) => ({ start: at(a), end: at(b), tz: 60, value });
   const night = summarizeNight('2026-11-27', [
@@ -73,7 +73,7 @@ test('a night is the union of sleep time across sources, with onset and wake of 
     seg('2026-11-27T01:00:00+01:00', '2026-11-27T02:00:00+01:00', SLEEP_STAGE.deep),
     seg('2026-11-27T02:00:00+01:00', '2026-11-27T02:10:00+01:00', SLEEP_STAGE.awake),
     seg('2026-11-27T02:10:00+01:00', '2026-11-27T06:30:00+01:00', SLEEP_STAGE.rem),
-    // A second app reporting the same night must not add time.
+    // Overlapping records of the same night must not add time.
     seg('2026-11-26T23:00:00+01:00', '2026-11-27T06:30:00+01:00', SLEEP_STAGE.inbed),
     seg('2026-11-26T23:30:00+01:00', '2026-11-27T02:00:00+01:00', SLEEP_STAGE.asleep),
     // An afternoon nap counts towards the total but not towards bedtime.
@@ -85,6 +85,46 @@ test('a night is the union of sleep time across sources, with onset and wake of 
   assert.equal(night.sleep_awake_min, 10);
   assert.equal(night.sleep_onset, -60);
   assert.equal(night.sleep_wake, 390);
+});
+
+test('two trackers that record the same night do not add up: one source is used per night', () => {
+  const night = (samples) => {
+    const db = openDb(':memory:');
+    ingest(db, { samples: samples.map(([source, start, end, value]) => ({ metric: 'sleep', source, value, start: `2026-11-${start}:00+01:00`, end: `2026-11-${end}:00+01:00` })) }, { now: Date.parse('2026-11-27T11:00:00Z') / 1000 });
+    return Object.fromEntries(db.all("SELECT metric, value FROM daily WHERE day = '2026-11-27'").map((r) => [r.metric, r.value]));
+  };
+  const watch = [
+    ['Sam’s Apple Watch', '26T23:30', '27T01:00', 'Core'],
+    ['Sam’s Apple Watch', '27T01:00', '27T02:00', 'Deep'],
+    ['Sam’s Apple Watch', '27T02:00', '27T02:20', 'Awake'],
+    ['Sam’s Apple Watch', '27T02:20', '27T05:00', 'Core'],
+    ['Sam’s Apple Watch', '27T05:00', '27T06:30', 'REM'],
+  ];
+  const ring = [
+    ['Ring', '26T23:00', '27T06:50', 'In bed'],
+    ['Ring', '26T23:10', '27T00:30', 'Core'],
+    ['Ring', '27T00:30', '27T01:40', 'Deep'],
+    ['Ring', '27T01:40', '27T04:30', 'Core'],
+    ['Ring', '27T04:30', '27T04:45', 'Awake'],
+    ['Ring', '27T04:45', '27T06:45', 'REM'],
+  ];
+  const phone = [['Sam’s iPhone', '26T23:00', '27T07:00', 'In bed']];
+  const watchOnly = { sleep_min: 400, sleep_deep_min: 60, sleep_rem_min: 90, sleep_awake_min: 20, sleep_onset: -30, sleep_wake: 390 };
+  const ringOnly = { sleep_min: 440, sleep_deep_min: 70, sleep_rem_min: 120, sleep_awake_min: 15, sleep_onset: -50, sleep_wake: 405 };
+
+  assert.deepEqual(night(watch), watchOnly);
+  assert.deepEqual(night(ring), ringOnly);
+  // The Watch is preferred, whatever the order the samples arrive in.
+  assert.deepEqual(night([...watch, ...ring, ...phone]), watchOnly);
+  assert.deepEqual(night([...phone, ...ring, ...watch]), watchOnly);
+  // Without a Watch, a source that reports stages wins over one block of unspecified sleep.
+  const block = [['Sleep app', '26T22:30', '27T07:00', 'Asleep']];
+  assert.deepEqual(night([...block, ...ring]), ringOnly);
+  // Between two alike sources, the one that recorded more sleep.
+  const shortRing = ring.slice(0, 3).map(([, ...rest]) => ['Other ring', ...rest]);
+  assert.deepEqual(night([...shortRing, ...ring]), ringOnly);
+  // A phone that only knows the time in bed is still the estimate when nothing else recorded the night.
+  assert.equal(night(phone).sleep_min, 480);
 });
 
 test('the Shortcut payload is stored, aggregated per local day and safe to resend', () => {
