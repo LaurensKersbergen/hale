@@ -45,6 +45,7 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
   const workouts = [];
   const warnings = [];
   const skipped = {};
+  const looseDates = new Set();
   const skip = (metric) => (skipped[metric] = (skipped[metric] || 0) + 1);
   const maxEpoch = now + 2 * 86400;
 
@@ -52,6 +53,7 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
     const def = METRICS[metric];
     const start = parseDate(rawStart, defaultTz);
     if (!start) throw new IngestError(`${metric}: cannot read date "${String(rawStart).slice(0, 40)}". Use ISO 8601, e.g. 2026-11-27T07:12:33+01:00.`);
+    if (start.loose) looseDates.add(metric);
     const end = rawEnd == null || rawEnd === '' ? start : parseDate(rawEnd, defaultTz);
     if (!end) throw new IngestError(`${metric}: cannot read end date "${String(rawEnd).slice(0, 40)}". Use ISO 8601.`);
     const value = def.kind === 'sleep' ? sleepStage(rawValue) : toCanonical(metric, parseNumber(rawValue, def.integer), unit);
@@ -141,6 +143,9 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
     addWorkout({ ...w, end: w.end ?? w.at });
   }
 
+  if (looseDates.size) {
+    warnings.push(`${[...looseDates].join(', ')}: dates are not ISO 8601. They were read as local time, which loses seconds and the time zone. Set the date format to ISO 8601 for exact results.`);
+  }
   if (skipped.sleep) warnings.push(`sleep: ${skipped.sleep} samples had an unrecognised stage or duration and were skipped.`);
   for (const [metric, n] of Object.entries(skipped)) {
     if (metric !== 'sleep') warnings.push(`${metric}: ${n} items skipped (invalid value or date range).`);
