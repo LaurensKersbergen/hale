@@ -186,3 +186,12 @@ test('an empty database yields a briefing that asks for a sync', () => {
   assert.match(b.text, /never synced/);
   assert.match(b.focus[0], /Sync Apple Health/);
 });
+
+test('steps recorded only today are reported without a 7-day verdict', () => {
+  const db = openDb(':memory:');
+  const now = Date.parse('2026-11-27T11:00:00Z') / 1000;
+  ingest(db, { steps: '1500', steps_start: '2026-11-27T08:00:00+01:00', steps_end: '2026-11-27T08:20:00+01:00' }, { now });
+  const steps = buildBriefing(db, { now }).pillars.find((p) => p.id === 'steps');
+  assert.equal(steps.status, 'info');
+  assert.equal(steps.facts.to_go_today, 6500);
+});

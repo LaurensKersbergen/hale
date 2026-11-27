@@ -136,7 +136,10 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const p = { id: 'steps', name: 'Daily movement' };
     const week = nums('steps', -7, -1);
     const todaySteps = nums('steps', 0)[0] ?? null;
-    if (week.length === 0) return { ...p, status: 'no_data', summary: 'No step data for the last 7 days.' };
+    if (week.length === 0 && todaySteps == null) return { ...p, status: 'no_data', summary: 'No step data for the last 7 days.' };
+    if (week.length === 0) {
+      return { ...p, status: 'info', summary: `today so far ${Math.round(todaySteps)} steps (target ${targets.steps}); the 7-day average starts after one full day`, facts: { avg_7d: null, today: round(todaySteps), to_go_today: Math.max(0, Math.round(targets.steps - todaySteps)) }, action: null };
+    }
     const avg = mean(week);
     const status = avg >= targets.steps ? 'on_track' : avg >= targets.steps * 0.75 ? 'attention' : 'off_track';
     const togo = todaySteps == null ? null : Math.max(0, Math.round(targets.steps - todaySteps));
