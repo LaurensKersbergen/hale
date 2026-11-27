@@ -49,7 +49,7 @@ jobs:
         working-directory: ios
       - run: >
           xcodebuild build
-          -project Vitals.xcodeproj -scheme Vitals
-          -destination "generic/platform=iOS Simulator"
+          -project Vitals.xcodeproj -target Vitals
+          -sdk iphonesimulator
           CODE_SIGNING_ALLOWED=NO
         working-directory: ios
