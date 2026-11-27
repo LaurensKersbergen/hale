@@ -165,14 +165,21 @@ export function ingest(db, body, opts = {}) {
   const touched = new Map();
   const received = {};
   db.tx(() => {
+    const touch = (metric, day) => {
+      if (!touched.has(metric)) touched.set(metric, new Set());
+      touched.get(metric).add(day);
+    };
     for (const s of samples) {
+      // A sample that is sent again from another time zone can move to a different local day;
+      // the day it leaves has to be recalculated as well.
+      const before = db.get('SELECT day FROM samples WHERE metric = ? AND start = ? AND end = ? AND source = ?', s.metric, s.start, s.end, s.source);
+      if (before && before.day !== s.day) touch(s.metric, before.day);
       db.run(
         `INSERT INTO samples (metric, start, end, tz, day, value, source, prio) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(metric, start, end, source) DO UPDATE SET value = excluded.value, tz = excluded.tz, day = excluded.day, prio = excluded.prio`,
         s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio,
       );
-      if (!touched.has(s.metric)) touched.set(s.metric, new Set());
-      touched.get(s.metric).add(s.day);
+      touch(s.metric, s.day);
       received[s.metric] = (received[s.metric] || 0) + 1;
     }
     for (const w of workouts) {
