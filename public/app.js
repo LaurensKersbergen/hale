@@ -582,7 +582,7 @@ function renderSettings() {
         upload: (batch) => api('/ingest', { method: 'POST', body: batch }),
         onProgress: ({ samples, fraction }) => showImport(`Reading… ${Math.round(fraction * 100)}% · ${num(samples)} measurements`, true),
       });
-      showImport(totals.samples + totals.workouts === 0 ? 'No relevant measurements found. Is this the export from the Health app?' : `Imported ${num(totals.samples)} measurements and ${plural(totals.workouts, 'workout')}.`, false);
+      showImport(totals.samples + totals.workouts === 0 ? 'No relevant measurements found. Is this the export from the Health app?' : `Imported ${plural(totals.samples, 'measurement')} and ${plural(totals.workouts, 'workout')}.`, false);
     } catch (err) {
       const known = {
         'not-a-zip': 'That is not a Health export. Choose export.zip from the Health app.',
