@@ -41,12 +41,16 @@ jobs:
 
   app-build:
     name: iPhone app, built with Xcode ${{ matrix.xcode }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        # The oldest Xcode the app supports, and the one a new Mac installs today.
-        xcode: ["16.4", "26.3"]
+        # The oldest Xcode the app supports, the last of the previous generation,
+        # and the one a new Mac installs today. Each runner image carries its own set.
+        include:
+          - { runner: macos-15, xcode: "16.4" }
+          - { runner: macos-26, xcode: "26.6" }
+          - { runner: xcode-27, xcode: "27.2" }
     steps:
       - uses: actions/checkout@v4
       - run: sudo xcode-select --switch "/Applications/Xcode_${{ matrix.xcode }}.app"

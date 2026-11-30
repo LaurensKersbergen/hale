@@ -240,7 +240,7 @@ ios/Checks/run.sh http://localhost:4319 <owner-key>             # the app's pair
 
 On a server without data the first one also sends a step count with a phone token, checks that the assistant reads it, and removes it again; a server that has data is only read. The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, running out of background time, and being revoked.
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app with Xcode.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app with Xcode 16.4, 26.6 and 27.2.
 
 ```
 server.js            entry point
