@@ -260,3 +260,7 @@ Not verified, because it needs hardware and accounts the development environment
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
 - `docker build` itself, and the CI workflow. Its Linux steps were run by hand with Node 22, Swift 6.4.3 and MCP client 2.3.0, the versions it uses; its Xcode step could not be.
+
+## License
+
+[MIT](LICENSE). Use it, change it and share it, also commercially; keep the copyright notice.

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "Self-hosted bridge from Apple Health to any AI agent, focused on the proven longevity pillars.",
   "type": "module",
+  "license": "MIT",
   "private": true,
   "engines": {
     "node": ">=22.13"
