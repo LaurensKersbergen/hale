@@ -27,7 +27,7 @@ server.listen(port, host, () => {
   console.log(`Vitals is running on ${local}`);
   if (process.stdout.isTTY) {
     // The key sits in the URL fragment, which browsers never send to a server.
-    console.log(`\n  Open ${local}/#key=${owner.key} to sign in.\n`);
+    console.log(`\n  Open ${local}/#key=${owner.key} to sign in,\n  or stay in the terminal: node vitals pair\n`);
   } else if (owner.generated) {
     // Not printed when output is captured: logs of hosted services are kept by third parties.
     console.log(`First start: an owner key was generated. Read it with:  cat ${owner.file}`);
