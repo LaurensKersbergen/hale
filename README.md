@@ -35,6 +35,19 @@ That is the whole setup. Two things decide how far it reaches:
 
 Want to look around first? `npm run demo` fills the server with 120 days of sample data.
 
+### Without the web page
+
+Everything the page does is also a command, so a script or an agent can do the whole setup and nobody has to open a browser:
+
+```bash
+node vitals pair          # shows the pairing code in the terminal and waits for the iPhone
+node vitals key Claude    # prints the link and the key for an agent
+node vitals status        # what is connected, and when the phone last synced
+node vitals briefing      # the same briefing your agents get
+```
+
+`node vitals` lists the rest: keys, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `VITALS_URL` and `OWNER_KEY`.
+
 ## What your agent gets
 
 Three read-only tools:
@@ -121,7 +134,7 @@ Good to know:
 
 No Mac? Two ways to get data in without the app:
 
-- *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded.
+- *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded. `node vitals import export.zip` does the same from a terminal.
 - [`docs/shortcut.md`](docs/shortcut.md) describes a sync with the Shortcuts app. It works, but it takes some patience to build.
 
 ## Make it reachable
@@ -145,6 +158,7 @@ Open Vitals through that address and pair from there.
 docker build -t vitals .
 docker run -d --name vitals -p 4319:4319 -v vitals-data:/data vitals
 docker exec vitals cat /data/owner-key    # the key to sign in with
+docker exec vitals node vitals status     # or skip the web page and use the commands
 ```
 
 Keep `/data` on a persistent disk, and put HTTPS in front of it.
@@ -230,6 +244,7 @@ On a server without data the first one also sends a step count with a phone toke
 
 ```
 server.js            entry point
+vitals.js            the commands: the web page's functions for a terminal or a script
 src/ingest.js        reads what the app, the export and a Shortcut send
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/briefing.js      pillars, targets and today's focus
@@ -246,6 +261,7 @@ ios/Checks/          runs the app's sync code without an iPhone
 Verified:
 
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests.
+- **Commands**: the tests run them as separate processes against a server: pairing a phone, creating a key that an agent then reads with, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths, including the export import. The pairing QR code was read back by an independent decoder.
 - **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a phone's token a moment earlier, and is refused without a key, with a removed key, and with a phone's token.
 - **iPhone app, logic**: all of its Swift compiles with the Swift 6.0.3 and 6.4.3 compilers against stand-ins for Apple's frameworks. Its pairing and sync code was run against a live server: see `ios/Checks`.
