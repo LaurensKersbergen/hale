@@ -9,7 +9,7 @@ export function openapi(baseUrl) {
     info: {
       title: 'Vitals',
       version: '1.0.0',
-      description: "Read-only access to the owner's Apple Health data, limited to the proven longevity pillars.",
+      description: "The owner's health data, limited to four longevity pillars: sleep, cardio, strength and recovery.",
     },
     servers: [{ url: baseUrl }],
     components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } }, schemas: {} },
@@ -18,7 +18,7 @@ export function openapi(baseUrl) {
       '/api/briefing': {
         get: {
           operationId: 'getLongevityBriefing',
-          summary: 'Daily status of every longevity pillar against targets, with the actions that matter most today. Call this first.',
+          summary: 'Where the owner stands on the four longevity pillars (sleep, cardio, strength, recovery) against targets, with the actions that matter most today. Call this first.',
           parameters: [{ name: 'date', in: 'query', required: false, schema: { type: 'string' }, description: 'YYYY-MM-DD, defaults to today.' }],
           responses: ok('Briefing with focus actions, pillar status and a ready-to-read text version.'),
         },

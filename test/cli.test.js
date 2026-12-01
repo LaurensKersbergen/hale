@@ -71,7 +71,7 @@ test('a phone is paired and an agent connected without opening the web page', as
     assert.match(listed.out, /agent +Claude +active/);
     assert.match((await s.vitals(['status'])).out, /Phones +iPhone \(active/);
     assert.match((await s.vitals(['briefing'])).out, /^Longevity briefing for /);
-    assert.equal((await s.json(['briefing'])).pillars.length, 7);
+    assert.equal((await s.json(['briefing'])).pillars.length, 4);
 
     // Taking access away again.
     const removed = await s.vitals(['revoke', String(key.id)]);

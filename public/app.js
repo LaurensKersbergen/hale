@@ -95,7 +95,7 @@ async function load() {
   const [status, briefing, series, workouts] = await Promise.all([
     api('/api/status'),
     api('/api/briefing'),
-    api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,resting_hr,weight'),
+    api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,resting_hr'),
     api('/api/workouts?days=7'),
   ]);
   Object.assign(state, { status, briefing, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
@@ -383,26 +383,23 @@ const PILLARS = {
     sub: (f) => [`${nightLabel(f.last_night_date)} ${hm(f.last_night_min)}`, f.bedtime_avg && `bedtime ${f.bedtime_avg}${f.bedtime_sd_min != null ? ` ± ${f.bedtime_sd_min} min` : ''}`],
     chart: (s) => sparkline(seriesOf('sleep_min'), s),
   },
-  steps: {
-    value: (f) => (f.avg_7d != null ? [num(f.avg_7d), 'steps per day'] : [num(f.today), 'steps today']),
-    sub: (f) => [f.avg_7d != null && f.today != null && `Today ${num(f.today)}`, f.to_go_today > 0 ? `${num(f.to_go_today)} to go` : f.today != null && 'target reached today'],
-    chart: (s) => sparkline(seriesOf('steps'), s),
-  },
-  aerobic: {
-    value: (f) => [num(f.last_7d_min), 'min in 7 days'],
-    // After days without a sync, what is left to do this week is not known.
-    sub: (f) => (state.briefing.stopped ? [] : [`This week ${num(f.week_to_date_min)} min`, f.remaining_this_week_min > 0 ? `${num(f.remaining_this_week_min)} to go` : 'weekly target reached']),
-    chart: (s) => sparkline(rollingWeek('exercise_min'), s),
+  cardio: {
+    value: (f) =>
+      f.exercise_min_7d != null ? [num(f.exercise_min_7d), 'min in 7 days']
+      : f.steps_avg_7d != null ? [num(f.steps_avg_7d), 'steps per day']
+      : f.steps_today != null ? [num(f.steps_today), 'steps today']
+      : [num(f.vo2max, 1), 'VO₂max'],
+    sub: (f) => [
+      f.exercise_min_7d != null && f.steps_avg_7d != null && `${num(f.steps_avg_7d)} steps a day`,
+      (f.exercise_min_7d != null || f.steps_avg_7d != null || f.steps_today != null) && f.vo2max != null && `VO₂max ${num(f.vo2max, 1)}`,
+      f.exercise_min_7d == null && f.vo2max != null && f.steps_avg_7d == null && f.steps_today == null && (f.vo2max_change_pct != null ? `${signed(f.vo2max_change_pct, 1)}% vs 2–5 months ago` : 'Trend needs more history'),
+    ],
+    chart: (s) => (seriesOf('exercise_min').length > 1 ? sparkline(rollingWeek('exercise_min'), s) : sparkline(seriesOf('steps'), s)),
   },
   strength: {
     value: (f) => [String(f.last_7d_days), f.last_7d_days === 1 ? 'day in 7 days' : 'days in 7 days'],
     sub: (f) => [f.days_since_last == null ? 'No session on record' : f.days_since_last === 0 ? 'Trained today' : `Last session ${plural(f.days_since_last, 'day')} ago`],
     chart: (s) => weekDots(s),
-  },
-  fitness: {
-    value: (f) => [num(f.vo2max, 1), 'VO₂max'],
-    sub: (f) => [f.change_pct != null ? `${signed(f.change_pct, 1)}% vs 2–5 months ago` : 'Trend needs more history'],
-    chart: (s) => sparkline(seriesOf('vo2max', 90), s),
   },
   recovery: {
     value: (f) => (f.hrv_7d_ms != null ? [num(f.hrv_7d_ms), 'ms HRV'] : [num(f.resting_hr_7d), 'bpm resting']),
@@ -411,15 +408,6 @@ const PILLARS = {
       f.hrv_7d_ms != null && f.resting_hr_7d != null && `resting HR ${f.resting_hr_7d}${f.resting_hr_delta != null ? ` (${signed(Math.round(f.resting_hr_delta))})` : ''}`,
     ],
     chart: (s) => sparkline(seriesOf(seriesOf('hrv').length > 1 ? 'hrv' : 'resting_hr'), s),
-  },
-  body: {
-    value: (f) => (f.weight_kg != null ? [num(f.weight_kg, 1), 'kg'] : f.body_fat_pct != null ? [num(f.body_fat_pct, 1), '% body fat'] : [num(f.waist_cm, 1), 'cm waist']),
-    sub: (f) => [
-      f.weight_change_4w_kg != null && `${signed(f.weight_change_4w_kg, 1)} kg in 4 weeks`,
-      f.weight_kg != null && f.body_fat_pct != null && `${num(f.body_fat_pct, 1)}% body fat`,
-      f.weight_kg != null && f.waist_cm != null && `waist ${num(f.waist_cm, 1)} cm`,
-    ],
-    chart: (s) => sparkline(seriesOf('weight', 90), s),
   },
 };
 
@@ -528,9 +516,9 @@ function renderConnections() {
 
 const TARGETS = [
   ['sleep_hours', 'Sleep', 'hours per night', { step: 0.25, min: 5, max: 10 }],
-  ['steps', 'Daily movement', 'steps per day', { step: 500, min: 1000, max: 40000 }],
-  ['aerobic_min_week', 'Aerobic exercise', 'minutes per week', { step: 10, min: 30, max: 1500 }],
-  ['strength_days_week', 'Strength training', 'days per week', { step: 1, min: 1, max: 7 }],
+  ['aerobic_min_week', 'Cardio', 'exercise minutes per week', { step: 10, min: 30, max: 1500 }],
+  ['steps', 'Cardio', 'steps per day', { step: 500, min: 1000, max: 40000 }],
+  ['strength_days_week', 'Strength', 'days per week', { step: 1, min: 1, max: 7 }],
 ];
 
 // An import can take minutes and the page redraws itself in the meantime, so its progress and

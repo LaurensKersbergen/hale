@@ -42,7 +42,7 @@ const signed = (x, d = 0) => `${x >= 0 ? '+' : ''}${x.toFixed(d)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const SEVERITY = { off_track: 0, attention: 1, on_track: 2, info: 3, no_data: 4 };
-const FOCUS_ORDER = ['sleep', 'strength', 'aerobic', 'steps', 'fitness', 'recovery'];
+const FOCUS_ORDER = ['sleep', 'strength', 'cardio', 'recovery'];
 const LABEL = { on_track: 'OK', attention: 'ATTENTION', off_track: 'OFF TRACK', info: 'INFO', no_data: 'NO DATA' };
 
 export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
@@ -70,7 +70,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const daysLeft = 7 - weekdayIndex(asked);
   const monday = -weekdayIndex(asked);
 
-  const pillars = [sleep(), steps(), aerobic(), strength(), fitness(), recovery(), body()];
+  const pillars = [sleep(), cardio(), strength(), recovery()];
   if (stopped) for (const p of pillars) p.action = null;
 
   const open = pillars
@@ -162,14 +162,32 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     };
   }
 
+  // One pillar, three measures: the training itself, everyday movement, and what they add up to.
+  function cardio() {
+    const parts = [aerobic(), steps(), fitness()];
+    const known = parts.filter((x) => x.status !== 'no_data');
+    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: 'No exercise minutes, steps or VO2max received yet.' };
+    const bySeverity = [...known].sort((a, b) => SEVERITY[a.status] - SEVERITY[b.status]);
+    return {
+      id: 'cardio',
+      name: 'Cardio',
+      status: bySeverity[0].status,
+      summary: known.map((x) => x.summary).join('; '),
+      parts: Object.fromEntries(parts.map((x) => [x.id, x.status])),
+      facts: Object.assign({}, ...known.map((x) => x.facts)),
+      // The advice comes from the measure that is behind, not from one that is fine.
+      action: bySeverity.find((x) => x.action && (x.status === 'off_track' || x.status === 'attention'))?.action ?? null,
+    };
+  }
+
   function steps() {
-    const p = { id: 'steps', name: 'Daily movement' };
+    const p = { id: 'steps' };
     const week = nums('steps', -7, -1);
     // The last day the phone reported on is only part of a day.
     const todaySteps = behind ? null : (nums('steps', 0)[0] ?? null);
     if (week.length === 0 && todaySteps == null) return { ...p, status: 'no_data', summary: 'No step data for the last 7 days.' };
     if (week.length === 0) {
-      return { ...p, status: 'info', summary: `today so far ${Math.round(todaySteps)} steps (target ${targets.steps}); the 7-day average starts after one full day`, facts: { avg_7d: null, today: round(todaySteps), to_go_today: Math.max(0, Math.round(targets.steps - todaySteps)) }, action: null };
+      return { ...p, status: 'info', summary: `today so far ${Math.round(todaySteps)} steps (target ${targets.steps}), the 7-day average starts after one full day`, facts: { steps_avg_7d: null, steps_today: round(todaySteps), steps_to_go_today: Math.max(0, Math.round(targets.steps - todaySteps)) }, action: null };
     }
     const avg = mean(week);
     const status = avg >= targets.steps ? 'on_track' : avg >= targets.steps * 0.75 ? 'attention' : 'off_track';
@@ -177,17 +195,17 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     return {
       ...p,
       status,
-      summary: `7-day average ${Math.round(avg)} steps/day (target ${targets.steps})` + (todaySteps != null ? `; today so far ${Math.round(todaySteps)}` : ''),
-      facts: { avg_7d: round(avg), today: round(todaySteps), to_go_today: togo },
+      summary: `7-day average ${Math.round(avg)} steps/day (target ${targets.steps})` + (todaySteps != null ? `, today so far ${Math.round(todaySteps)}` : ''),
+      facts: { steps_avg_7d: round(avg), steps_today: round(todaySteps), steps_to_go_today: togo },
       action:
         togo > 0
-          ? `Movement: ${togo} steps to go today (about ${Math.ceil(togo / 100)} min of walking); 7-day average is ${Math.round(avg)}/${targets.steps}.`
+          ? `Cardio: ${togo} steps to go today (about ${Math.ceil(togo / 100)} min of walking); 7-day average is ${Math.round(avg)}/${targets.steps}.`
           : null,
     };
   }
 
   function aerobic() {
-    const p = { id: 'aerobic', name: 'Aerobic exercise' };
+    const p = { id: 'aerobic' };
     if (nums('exercise_min', -29).length === 0) return { ...p, status: 'no_data', summary: 'No exercise minutes in the last 30 days.' };
     const goal = targets.aerobic_min_week;
     const rolling = nums('exercise_min', -6).reduce((a, b) => a + b, 0);
@@ -197,17 +215,17 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     return {
       ...p,
       status,
-      summary: `${Math.round(rolling)} exercise min in ${last7} (target ${goal}/week)` + (stopped ? '' : `; this week so far ${Math.round(wtd)} min`),
-      facts: { last_7d_min: round(rolling), week_to_date_min: round(wtd), remaining_this_week_min: remaining, days_left_in_week: daysLeft },
+      summary: `${Math.round(rolling)} exercise min in ${last7} (target ${goal}/week)` + (stopped ? '' : `, this week so far ${Math.round(wtd)}`),
+      facts: { exercise_min_7d: round(rolling), exercise_min_this_week: round(wtd), exercise_min_to_go_this_week: remaining, days_left_in_week: daysLeft },
       action:
         remaining > 0
-          ? `Aerobic: ${remaining} exercise min to go this week (${plural(daysLeft, 'day')} left incl. today, about ${Math.ceil(remaining / daysLeft)} min/day).`
+          ? `Cardio: ${remaining} exercise min to go this week (${plural(daysLeft, 'day')} left incl. today, about ${Math.ceil(remaining / daysLeft)} min/day).`
           : null,
     };
   }
 
   function strength() {
-    const p = { id: 'strength', name: 'Strength training' };
+    const p = { id: 'strength', name: 'Strength' };
     if (!db.get('SELECT 1 AS x FROM workouts LIMIT 1')) {
       return { ...p, status: 'no_data', summary: 'No workouts received yet. They arrive with the next sync from the iPhone app.' };
     }
@@ -236,26 +254,26 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   }
 
   function fitness() {
-    const p = { id: 'fitness', name: 'Cardiorespiratory fitness' };
+    const p = { id: 'fitness' };
     const recent = vals('vo2max', -179);
     if (recent.length === 0) return { ...p, status: 'no_data', summary: 'No VO2max estimate in the last 180 days.' };
     const latest = recent[recent.length - 1];
     const now30 = mean(nums('vo2max', -29));
     const before = mean(nums('vo2max', -149, -60));
     if (now30 == null || before == null) {
-      return { ...p, status: 'info', summary: `VO2max ${latest.value.toFixed(1)} ml/kg/min (${latest.day}); not enough history for a trend yet`, facts: { vo2max: round(latest.value, 1), measured: latest.day } };
+      return { ...p, status: 'info', summary: `VO2max ${latest.value.toFixed(1)} ml/kg/min, no trend yet`, facts: { vo2max: round(latest.value, 1), vo2max_measured: latest.day, vo2max_change_pct: null } };
     }
     const pct = ((now30 - before) / before) * 100;
     const status = pct >= -3 ? 'on_track' : pct >= -7 ? 'attention' : 'off_track';
     return {
       ...p,
       status,
-      summary: `VO2max ${latest.value.toFixed(1)} ml/kg/min; 30-day average ${now30.toFixed(1)} vs ${before.toFixed(1)} two to five months ago (${signed(pct, 1)}%)`,
-      facts: { vo2max: round(latest.value, 1), measured: latest.day, avg_30d: round(now30, 1), avg_2_to_5_months_ago: round(before, 1), change_pct: round(pct, 1) },
+      summary: `VO2max ${latest.value.toFixed(1)} ml/kg/min (${signed(pct, 1)}% vs two to five months ago)`,
+      facts: { vo2max: round(latest.value, 1), vo2max_measured: latest.day, vo2max_avg_30d: round(now30, 1), vo2max_avg_2_to_5_months_ago: round(before, 1), vo2max_change_pct: round(pct, 1) },
       action:
         status === 'on_track'
           ? null
-          : `Fitness: VO2max is down ${Math.abs(pct).toFixed(1)}% versus two to five months ago. Protect one hard interval session and two easy aerobic sessions each week.`,
+          : `Cardio: VO2max is down ${Math.abs(pct).toFixed(1)}% versus two to five months ago. Protect one hard interval session and two easy aerobic sessions each week.`,
     };
   }
 
@@ -294,33 +312,6 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
             ? 'Recovery: slightly below your baseline. Train as planned but skip extra intensity today.'
             : null,
     };
-  }
-
-  function body() {
-    const p = { id: 'body', name: 'Body composition' };
-    const weights = vals('weight', -89);
-    const fat = vals('body_fat', -89).pop();
-    const waist = vals('waist', -179).pop();
-    if (weights.length === 0 && !fat && !waist) return { ...p, status: 'no_data', summary: 'No weight, body fat or waist measurement in the last 90 days.' };
-    const parts = [];
-    const facts = {};
-    if (weights.length) {
-      const week = nums('weight', -6);
-      const current = week.length ? mean(week) : weights[weights.length - 1].value;
-      const prior = mean(nums('weight', -34, -22));
-      facts.weight_kg = round(current, 1);
-      facts.weight_change_4w_kg = prior == null ? null : round(current - prior, 1);
-      parts.push(`weight ${current.toFixed(1)} kg` + (prior == null ? '' : ` (${signed(current - prior, 1)} kg vs about 4 weeks ago)`));
-    }
-    if (fat) {
-      facts.body_fat_pct = round(fat.value, 1);
-      parts.push(`body fat ${fat.value.toFixed(1)}% (${fat.day})`);
-    }
-    if (waist) {
-      facts.waist_cm = round(waist.value, 1);
-      parts.push(`waist ${waist.value.toFixed(1)} cm (${waist.day})`);
-    }
-    return { ...p, status: 'info', summary: parts.join('; '), facts, action: null };
   }
 }
 

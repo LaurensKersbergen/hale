@@ -6,8 +6,7 @@ import { addDays } from './time.js';
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 const INSTRUCTIONS =
-  "Read-only access to the user's own Apple Health data, limited to the proven longevity pillars: sleep, daily movement, " +
-  'aerobic exercise, strength training, cardiorespiratory fitness, recovery and body composition. ' +
+  "Read-only access to the user's own health data, limited to four longevity pillars: sleep, cardio, strength and recovery. " +
   'Start with get_longevity_briefing: it already compares the data with the user\'s targets and names what to focus on today. ' +
   'Use get_metrics or get_workouts only when the user asks for detail or a longer trend. ' +
   'Keep advice short, concrete and limited to these pillars. This is personal health data: do not store or share it elsewhere.';
@@ -17,7 +16,7 @@ export const TOOLS = [
     name: 'get_longevity_briefing',
     title: 'Longevity briefing',
     description:
-      'Daily status of every longevity pillar against the user\'s targets, with the one or two actions that matter most today. ' +
+      'Where the user stands on the four longevity pillars (sleep, cardio, strength, recovery) against their targets, with the one or two actions that matter most today. ' +
       'Call this first for any question about health, training, sleep, recovery or what to do today.',
     inputSchema: {
       type: 'object',
