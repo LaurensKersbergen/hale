@@ -1,10 +1,15 @@
 # Vitals
 
-Your Apple Health data in your own AI agents (Claude, ChatGPT, Grok, your own bots), without a subscription and without a company in the middle.
+Your four longevity pillars (sleep, cardio, strength and recovery) in every AI agent you use, from a server that is yours.
 
-Vitals is one small server with one database file, plus a tiny iPhone app. The phone sends measurements to your server; your agents read them over MCP or a plain HTTP API. It deliberately keeps only what matters for the proven pillars of a long, healthy life, and turns that into one or two things to do today.
+Vitals is one small server with one database file. Measurements come in from your iPhone or any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
 
-![The daily view: focus for today and the seven pillars](docs/today.png)
+It comes down to two links:
+
+- **An agent link** gives an agent your pillars, read-only. Paste it into Claude, ChatGPT, Grok or your own bot.
+- **A send link** lets a source deliver measurements, write-only. The iPhone app gets its own by scanning a code.
+
+![The daily view: focus for today and the four pillars](docs/today.png)
 
 ## Set up
 
@@ -18,15 +23,17 @@ npm start
 
 It prints a sign-in link. Open it.
 
-**2. Pair your iPhone**
+**2. Connect your iPhone**
 
-The page shows a code. Open the Vitals app on your iPhone, tap *Scan pairing code*, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
+The page shows a code. Open the Vitals app on your iPhone, scan it, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
 
 ![Pairing: scan the code with the iPhone app](docs/pair.png)
 
-**3. Connect your agent**
+**3. Give your agents the link**
 
-Pick Claude, ChatGPT or Grok, press *Create key*, and paste the link into the assistant. Then ask it: "How am I doing today?"
+Press *Create agent link* and paste the link where your agent asks for an MCP server or connector. Then ask it: "How am I doing today?"
+
+![One link for every agent](docs/agent-link.png)
 
 That is the whole setup. Two things decide how far it reaches:
 
@@ -40,40 +47,61 @@ Want to look around first? `npm run demo` fills the server with 120 days of samp
 Everything the page does is also a command, so a script or an agent can do the whole setup and nobody has to open a browser:
 
 ```bash
-node vitals pair          # shows the pairing code in the terminal and waits for the iPhone
-node vitals key Claude    # prints the link and the key for an agent
-node vitals status        # what is connected, and when the phone last synced
-node vitals briefing      # the same briefing your agents get
+node vitals pair            # shows the pairing code in the terminal and waits for the iPhone
+node vitals agent Claude    # prints an agent link
+node vitals source Garmin   # prints a send link for a source that is not the iPhone
+node vitals status          # what is connected, and when it last synced
+node vitals briefing        # the same briefing your agents get
 ```
 
-`node vitals` lists the rest: keys, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `VITALS_URL` and `OWNER_KEY`.
+`node vitals` lists the rest: links, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `VITALS_URL` and `OWNER_KEY`.
+
+## The four pillars
+
+| Pillar | What is measured | Default target |
+| --- | --- | --- |
+| Sleep | duration, deep sleep, REM, regularity of bedtime | 7 hours or more per night |
+| Cardio | exercise minutes, steps, and VO₂max and its trend | 150 minutes per week, 8,000 steps per day, VO₂max not declining |
+| Strength | days with a strength workout | 2 per week |
+| Recovery | HRV and resting heart rate against your own 60-day baseline | within your baseline |
+
+Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
+
+Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. Minute-by-minute heart rate, nutrition, mindfulness minutes and the rest of Apple Health are never read from your phone and never stored.
+
+Where the targets come from:
+
+- Sleep: 7 hours or more per night for adults (consensus of the American Academy of Sleep Medicine and the Sleep Research Society, 2015). Regularity counts separately: irregular sleep timing is associated with higher mortality independent of duration (Windred et al., *Sleep*, 2024).
+- Cardio, exercise minutes: 150 to 300 minutes of moderate activity a week (WHO guideline, 2020).
+- Cardio, steps: mortality risk falls until roughly 8,000 to 10,000 steps a day under 60 and 6,000 to 8,000 above (Paluch et al., *Lancet Public Health*, 2022).
+- Cardio, VO₂max: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
+- Strength: muscle-strengthening activity on at least 2 days a week (WHO guideline, 2020).
+- Recovery: the thresholds for HRV (10 and 20 percent below your baseline) and resting heart rate (3 and 6 beats above) are rules of thumb that flag a deviation from your own normal, not clinical limits.
+
+You can change the targets under *Settings*, or with `node vitals targets`.
 
 ## What your agent gets
-
-Three read-only tools:
-
-- `get_longevity_briefing`: where you stand on each pillar against your target, and the one or two actions that pay off most today.
-- `get_metrics`: daily values, or weekly and monthly averages, for trends and detailed questions.
-- `get_workouts`: your workouts.
 
 A briefing looks like this (sample data):
 
 ```
-Longevity briefing for Fri 2026-11-27 (last sync less than an hour ago)
+Longevity briefing for Tue 2026-12-01 (last sync less than an hour ago)
 
 FOCUS TODAY
-1. Sleep: 7-night average is 6h19 against a 7h target. Lights out by 22:40 tonight to get 7h before your usual 05:55 wake-up.
-2. Strength: plan 1 strength session before the week ends (3 days left incl. today); last one was 3 days ago.
+1. Strength: plan 2 strength sessions before the week ends (6 days left incl. today); last one was 7 days ago.
+2. Sleep: 7-night average is 6h18 against a 7h target. Lights out by 22:59 tonight to get 7h before your usual 06:14 wake-up.
 
 PILLARS
-[ATTENTION] Sleep: last night 6h34 (deep 1h19, REM 1h33); 7-night average 6h19 over 7 nights (target ≥7h); bedtime around 23:33 ±29 min
-[ATTENTION] Daily movement: 7-day average 7282 steps/day (target 8000); today so far 3070
-[ATTENTION] Aerobic exercise: 149 exercise min in the last 7 days (target 150/week); this week so far 90 min
-[ATTENTION] Strength training: 1 strength day in the last 7 days (target 2/week); last session 3 days ago
-[OK] Cardiorespiratory fitness: VO2max 46.2 ml/kg/min; 30-day average 45.9 vs 44.9 two to five months ago (+2.2%)
-[ATTENTION] Recovery: HRV 7-day average 56 ms (-15% vs 60-day baseline 65); resting HR 55 bpm (+2 vs baseline 53)
-[INFO] Body composition: weight 78.0 kg (-0.3 kg vs about 4 weeks ago); body fat 17.4% (2026-11-23)
+[ATTENTION] Sleep: last night 5h57 (deep 1h00, REM 1h08); 7-night average 6h18 over 7 nights (target ≥7h); bedtime around 23:50 ±25 min
+[ATTENTION] Cardio: 174 exercise min in the last 7 days (target 150/week), this week so far 47; 7-day average 7915 steps/day (target 8000), today so far 4390; VO2max 46.0 ml/kg/min (+2.2% vs two to five months ago)
+[OFF TRACK] Strength: 0 strength days in the last 7 days (target 2/week); last session 7 days ago
+[ATTENTION] Recovery: HRV 7-day average 57 ms (-12% vs 60-day baseline 65); resting HR 56 bpm (+3 vs baseline 52)
 ```
+
+The agent link serves it in two ways, so it works for agents with and without MCP:
+
+- **As an MCP server.** Three read-only tools: `get_longevity_briefing` (the text above), `get_metrics` (daily values, or weekly and monthly averages, for trends and detailed questions) and `get_workouts`.
+- **As plain text.** Anything that simply opens the link (a browser, `curl`, a scheduled script, an agent that can only fetch a web page) gets today's briefing as text.
 
 ### Every day
 
@@ -83,29 +111,30 @@ The briefing is written to be read once a day. If your assistant can run a promp
 
 Or open the web page: it shows the same focus and pillars.
 
-## The pillars
+## Where the measurements come from
 
-| Pillar | What is measured | Default target |
-| --- | --- | --- |
-| Sleep | duration, deep sleep, REM, regularity of bedtime | 7 hours or more per night |
-| Daily movement | steps | 8,000 per day |
-| Aerobic exercise | Apple exercise minutes | 150 per week |
-| Strength training | days with a strength workout | 2 per week |
-| Cardiorespiratory fitness | VO₂max and its trend | not declining |
-| Recovery | HRV and resting heart rate against your own 60-day baseline | within your baseline |
-| Body composition | weight, body fat, waist | trend only, no verdict |
+- **Apple Health, through the iPhone app.** The app reads what Health holds, which includes what an Apple Watch records and what other apps write into Health. Many wearables can do that through their own app; whether yours does is a setting in that app.
+- **A Health export.** *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded. `node vitals import export.zip` does the same from a terminal.
+- **Anything else, through a send link.** Under *Connections › Other source*, or with `node vitals source <name>`, you get a link that a script, an automation or another device can post measurements to:
 
-Minute-by-minute heart rate, nutrition, mindfulness minutes and the rest of Apple Health are never read from your phone and never stored.
+```bash
+curl -X POST https://<your-address>/ingest/<send-key> \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "samples": [
+      {"metric": "steps", "start": "2026-11-27T08:00:00+01:00", "end": "2026-11-27T09:00:00+01:00", "value": 1240, "source": "Garmin"},
+      {"metric": "sleep", "start": "2026-11-26T23:10:00+01:00", "end": "2026-11-27T00:40:00+01:00", "value": "deep", "source": "Oura"},
+      {"metric": "hrv", "start": "2026-11-27T06:30:00+01:00", "value": 62}
+    ],
+    "workouts": [
+      {"type": "Traditional Strength Training", "start": "2026-11-27T17:00:00+01:00", "end": "2026-11-27T17:50:00+01:00"}
+    ]
+  }'
+```
 
-Where the targets come from:
+The metrics are `sleep`, `steps`, `exercise_min`, `vo2max`, `hrv`, `resting_hr`, and optionally `weight`, `body_fat` and `waist`. The full format is in `https://<your-address>/openapi.json`, so an agent can write the script for you. The reply says what was received and warns about anything it skipped. Sending the same period again is safe.
 
-- Sleep: 7 hours or more per night for adults (consensus of the American Academy of Sleep Medicine and the Sleep Research Society, 2015). Regularity counts separately: irregular sleep timing is associated with higher mortality independent of duration (Windred et al., *Sleep*, 2024).
-- Steps: mortality risk falls until roughly 8,000 to 10,000 steps a day under 60 and 6,000 to 8,000 above (Paluch et al., *Lancet Public Health*, 2022).
-- Aerobic exercise and strength: 150 to 300 minutes of moderate activity a week and muscle-strengthening activity on at least 2 days (WHO guideline, 2020).
-- Fitness: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
-- Recovery: the thresholds for HRV (10 and 20 percent below your baseline) and resting heart rate (3 and 6 beats above) are rules of thumb that flag a deviation from your own normal, not clinical limits.
-
-You can change the targets under *Settings*.
+Vitals does not fetch from Garmin, Oura, Whoop or other services itself, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
 
 ## The iPhone app
 
@@ -132,10 +161,7 @@ Good to know:
 - If Xcode refuses to sign the app because of HealthKit background delivery, remove the `com.apple.developer.healthkit.background-delivery` line from `ios/project.yml` and run `xcodegen` again. The app then syncs each time you open it.
 - The app keeps its token in the iOS Keychain. The token can only send data; it cannot read anything back from your server.
 
-No Mac? Two ways to get data in without the app:
-
-- *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded. `node vitals import export.zip` does the same from a terminal.
-- [`docs/shortcut.md`](docs/shortcut.md) describes a sync with the Shortcuts app. It works, but it takes some patience to build.
+No Mac? [Where the measurements come from](#where-the-measurements-come-from) lists the ways in without the app.
 
 ## Make it reachable
 
@@ -165,13 +191,20 @@ Keep `/data` on a persistent disk, and put HTTPS in front of it.
 
 ## Connecting agents
 
-The *Connect agent* dialog fills these in for you.
+One agent link works everywhere. Create as many as you like, one per agent, so you can revoke them one by one.
 
 | For | What to enter |
 | --- | --- |
-| Claude, ChatGPT and other apps with a field for an MCP address | `https://<your-address>/mcp/<agent-key>`, no authentication |
+| Claude, ChatGPT and other apps with a field for an MCP address | the agent link, `https://<your-address>/mcp/<agent-key>`, with no authentication |
 | Grok API, your own bots, anything that can send a header | MCP address `https://<your-address>/mcp` with `Authorization: Bearer <agent-key>` |
-| Agents without MCP, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
+| Agents without MCP that can fetch a web page | the agent link; it answers with today's briefing as text |
+| Agents without MCP that take an API schema, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
+
+Where the field usually is. Menus move, and none of these apps has been tried against Vitals:
+
+- Claude: Settings › Connectors › Add custom connector.
+- ChatGPT: Settings › Connectors, turn on developer mode, then Create.
+- Grok and your own bots: add Vitals as a remote MCP server in the request.
 
 For a bot you build yourself, add Vitals as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
 
@@ -185,22 +218,23 @@ The server accepts the key with or without the word `Bearer` in front, so it doe
 The REST API is the same data without MCP:
 
 ```bash
-curl -H "Authorization: Bearer <agent-key>" https://<your-address>/api/briefing
+curl https://<your-address>/mcp/<agent-key>                                     # today's briefing as text
+curl -H "Authorization: Bearer <agent-key>" https://<your-address>/api/briefing   # the briefing as JSON
 curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/metrics?metrics=steps,sleep_min&days=30"
 curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts?days=30"
 ```
 
 ## Security
 
-- **Three kinds of access.** The owner key manages everything. The phone's token can only write. Agent keys can only read. A leaked agent key cannot change anything, and a leaked phone token cannot read anything.
+- **Three kinds of access.** The owner key manages everything. A send link can only write. An agent link can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
-- **Revoke per agent or phone** under *Connections*, without touching the others.
+- **Revoke per agent or source** under *Connections* or with `node vitals revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
 - **No third party.** Data lives in `data/vitals.db` on your machine. The server has no dependencies and makes no outgoing requests.
 - **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting sign-in attempts after eight wrong keys from one address, or a hundred in total, within 15 minutes. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **Delete everything** with one button under *Settings*.
 
-What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat an MCP link that contains a key like a password. Whatever an agent has read falls under that agent's privacy policy.
+What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat a link that contains a key like a password: whoever has an agent link can read your pillars until you revoke it, and a link you open in a browser stays in that browser's history. Whatever an agent has read falls under that agent's privacy policy.
 
 ## How the numbers are made
 
@@ -238,16 +272,16 @@ python scripts/mcp-check.py http://localhost:4319 <owner-key>   # the official M
 ios/Checks/run.sh http://localhost:4319 <owner-key>             # the app's pairing and sync code; needs Swift 6 and an empty server
 ```
 
-On a server without data the first one also sends a step count with a phone token, checks that the assistant reads it, and removes it again; a server that has data is only read. The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, running out of background time, and being revoked.
+On a server without data the first one also sends a step count with a send key, checks that the assistant reads it, and removes it again; a server that has data is only read. The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, running out of background time, and being revoked.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app with Xcode 16.4, 26.6 and 27.2.
 
 ```
 server.js            entry point
 vitals.js            the commands: the web page's functions for a terminal or a script
-src/ingest.js        reads what the app, the export and a Shortcut send
+src/ingest.js        reads what the app, the export and any other source send
 src/aggregate.js     daily values: de-duplication, summarising nights
-src/briefing.js      pillars, targets and today's focus
+src/briefing.js      the four pillars, targets and today's focus
 src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/auth.js          owner key, pairing codes, tokens
 src/app.js           routes and access control
@@ -260,10 +294,10 @@ ios/Checks/          runs the app's sync code without an iPhone
 
 Verified:
 
-- **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests.
-- **Commands**: the tests run them as separate processes against a server: pairing a phone, creating a key that an agent then reads with, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
-- **Web page**: the whole flow in a real browser at desktop and phone widths, including the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a phone's token a moment earlier, and is refused without a key, with a removed key, and with a phone's token.
+- **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read.
+- **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
+- **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. That run predates the change that lets the agent link also answer as plain text; since then the server's own tests cover it, including the stream request an MCP client opens on the same address, and the CI workflow runs the official client again once it has a repository to run in.
 - **iPhone app, logic**: all of its Swift compiles with the Swift 6.0.3 and 6.4.3 compilers against stand-ins for Apple's frameworks. Its pairing and sync code was run against a live server: see `ios/Checks`.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.
