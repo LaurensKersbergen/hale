@@ -221,76 +221,73 @@ function pairPanel({ onPaired } = {}) {
   };
 }
 
-// ------------------------------------------------------------ agent panel
+// ------------------------------------------------------------- link panel
 
-const AGENTS = [
-  {
-    id: 'claude',
-    name: 'Claude',
-    steps: ['In Claude, open Settings and go to Connectors.', 'Add a custom connector, name it Vitals and paste the link.', 'Ask Claude: “How am I doing today?”'],
-    fields: (b, t) => [copyField('Connector link', `${b}/mcp/${t}`, { secret: true })],
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT',
-    steps: ['In ChatGPT, open Settings, go to Connectors and turn on developer mode.', 'Create a connector, paste the link and choose “No authentication”.', 'Ask ChatGPT: “How am I doing today?”'],
-    fields: (b, t) => [copyField('Connector link', `${b}/mcp/${t}`, { secret: true })],
-  },
-  {
-    id: 'grok',
-    name: 'Grok',
-    steps: ['Add a remote MCP server to your Grok bot or xAI API request.', 'Use this server URL and authorization value.', 'Ask Grok: “How am I doing today?”'],
-    fields: (b, t) => [copyField('Server URL', `${b}/mcp`), copyField('Authorization', `Bearer ${t}`, { secret: true })],
-  },
-  {
-    id: 'other',
-    name: 'Other',
-    steps: ['Any MCP client works: use the link, or the server URL with the authorization header.', 'No MCP? Point your agent at the OpenAPI schema and use the same authorization.'],
-    fields: (b, t) => [
-      copyField('MCP link (key included)', `${b}/mcp/${t}`, { secret: true }),
-      copyField('MCP server URL', `${b}/mcp`),
-      copyField('Authorization', `Bearer ${t}`, { secret: true }),
-      copyField('OpenAPI schema', `${b}/openapi.json`),
+// One link per direction: an agent reads through its link, a source sends through its own.
+const LINKS = {
+  read: {
+    lead: 'One link gives an agent your four pillars, read-only. It works in Claude, ChatGPT, Grok and anything else that takes an MCP server.',
+    placeholder: 'Name, for example Claude',
+    name: 'Agent',
+    button: 'Create agent link',
+    after: (b, t) => [
+      copyField('Agent link', `${b}/mcp/${t}`, { secret: true }),
+      h('ol', { cls: 'steps' },
+        h('li', {}, 'Paste it where your agent asks for an MCP server or connector, and choose “no authentication”: the key is in the link.'),
+        h('li', {}, 'Ask it: “How am I doing today?”'),
+      ),
+      h('p', { cls: 'hint' }, 'Opened in a browser or fetched by a script, the same link shows today’s briefing as text. It can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
+      h('details', { cls: 'more' },
+        h('summary', {}, 'Where to paste it, and other ways to connect'),
+        h('div', { cls: 'more-body' },
+          h('ul', { cls: 'plain' },
+            h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
+            h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
+            h('li', {}, h('strong', {}, 'Grok and your own bots: '), 'add it as a remote MCP server, or use the address and header below.'),
+          ),
+          copyField('MCP address without the key', `${b}/mcp`),
+          copyField('Authorization header', `Bearer ${t}`, { secret: true }),
+          copyField('OpenAPI schema, for agents without MCP', `${b}/openapi.json`),
+        ),
+      ),
     ],
   },
-];
+  write: {
+    lead: 'Anything that can send JSON can add measurements: a script, an automation, another tracker. One link, and it can only send.',
+    placeholder: 'Name, for example Garmin script',
+    name: 'Source',
+    button: 'Create send link',
+    after: (b, t) => [
+      copyField('Send link', `${b}/ingest/${t}`, { secret: true }),
+      h('p', {}, 'POST measurements to it as JSON. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
+      h('p', { cls: 'hint' }, 'This link cannot read anything back. It is shown once, so copy it now. You can revoke it under Connections.'),
+    ],
+  },
+};
 
-function agentPanel({ onCreated } = {}) {
-  const tabs = h('div', { cls: 'segmented', role: 'tablist' });
+function linkPanel(scope, { onCreated } = {}) {
+  const def = LINKS[scope];
   const body = h('div', { cls: 'agent-body' });
-
-  function show(agent, token) {
-    tabs.replaceChildren(
-      ...AGENTS.map((a) => h('button', { type: 'button', role: 'tab', 'aria-selected': a === agent ? 'true' : 'false', cls: a === agent ? 'is-active' : '', onclick: () => show(a) }, a.name)),
-    );
-    const steps = h('ol', { cls: 'steps' }, agent.steps.map((s) => h('li', {}, s)));
-    const reach = state.status.reach !== 'public' && h('p', { cls: 'notice' }, 'Assistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet. The README shows a free way to add it; keys you create now keep working afterwards.');
-    if (token) {
-      body.replaceChildren(
-        ...[reach].filter(Boolean),
-        steps,
-        ...agent.fields(state.status.base_url, token),
-        h('p', { cls: 'hint' }, 'This key can only read. It is shown once, so copy it now; treat a link that contains it like a password. You can revoke it under Connections.'),
-      );
-      return;
+  const reach = scope === 'read' && state.status.reach !== 'public' && h('p', { cls: 'notice' }, 'Assistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet. The README shows a free way to add it; links you create now keep working afterwards.');
+  const name = h('input', { type: 'text', placeholder: def.placeholder, 'aria-label': 'Name', maxlength: 40, autocomplete: 'off' });
+  const create = h('button', { cls: 'btn btn-primary', type: 'submit' }, def.button);
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const form = h('form', { cls: 'inline-form' }, name, create);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    create.disabled = true;
+    error.textContent = '';
+    try {
+      const t = await api('/api/tokens', { method: 'POST', body: { name: name.value.trim() || def.name, scope } });
+      body.replaceChildren(...[reach].filter(Boolean), ...def.after(state.status.base_url, t.token));
+      onCreated?.(t);
+    } catch (err) {
+      create.disabled = false;
+      error.textContent = err.message;
     }
-    const create = h('button', { cls: 'btn btn-primary', type: 'button' }, agent.id === 'other' ? 'Create key' : `Create key for ${agent.name}`);
-    create.addEventListener('click', async () => {
-      create.disabled = true;
-      try {
-        const t = await api('/api/tokens', { method: 'POST', body: { name: agent.id === 'other' ? 'Agent' : agent.name, scope: 'read' } });
-        show(agent, t.token);
-        onCreated?.(t);
-      } catch (err) {
-        create.disabled = false;
-        body.append(h('p', { cls: 'error' }, err.message));
-      }
-    });
-    body.replaceChildren(...[reach].filter(Boolean), steps, h('div', { cls: 'actions' }, create));
-  }
-
-  show(AGENTS[0]);
-  return { el: h('div', { cls: 'agent' }, tabs, body) };
+  });
+  body.replaceChildren(...[reach].filter(Boolean), h('p', {}, def.lead), form, error);
+  return { el: h('div', { cls: 'agent' }, body) };
 }
 
 // -------------------------------------------------------------- onboarding
@@ -318,18 +315,18 @@ function renderOnboarding() {
     return h('main', { cls: 'onboarding' },
       dots,
       h('h1', {}, 'Connect your iPhone'),
-      h('p', { cls: 'lead' }, 'Vitals sends the few Apple Health measurements that matter for a long, healthy life to this server. Nothing else leaves your phone.'),
+      h('p', { cls: 'lead' }, 'Vitals sends the few Apple Health measurements behind your four pillars to this server. Nothing else leaves your phone.'),
       h('div', { cls: 'card' }, panel.el),
       h('div', { cls: 'onboarding-foot' }, skip, next),
     );
   }
 
   const done = h('button', { cls: 'btn btn-primary btn-large', type: 'button', onclick: finish }, 'Done');
-  const panel = agentPanel();
+  const panel = linkPanel('read');
   return h('main', { cls: 'onboarding' },
     dots,
-    h('h1', {}, 'Connect your agent'),
-    h('p', { cls: 'lead' }, 'Pick the assistant you use. It gets read-only access to your daily briefing and trends.'),
+    h('h1', {}, 'Give your agents the link'),
+    h('p', { cls: 'lead' }, 'Every agent you use reads the same four pillars: sleep, cardio, strength and recovery.'),
     h('div', { cls: 'card' }, panel.el),
     h('div', { cls: 'onboarding-foot' }, skip, done),
   );
@@ -389,11 +386,13 @@ const PILLARS = {
       : f.steps_avg_7d != null ? [num(f.steps_avg_7d), 'steps per day']
       : f.steps_today != null ? [num(f.steps_today), 'steps today']
       : [num(f.vo2max, 1), 'VO₂max'],
-    sub: (f) => [
-      f.exercise_min_7d != null && f.steps_avg_7d != null && `${num(f.steps_avg_7d)} steps a day`,
-      (f.exercise_min_7d != null || f.steps_avg_7d != null || f.steps_today != null) && f.vo2max != null && `VO₂max ${num(f.vo2max, 1)}`,
-      f.exercise_min_7d == null && f.vo2max != null && f.steps_avg_7d == null && f.steps_today == null && (f.vo2max_change_pct != null ? `${signed(f.vo2max_change_pct, 1)}% vs 2–5 months ago` : 'Trend needs more history'),
-    ],
+    sub: (f) => {
+      const steps = f.steps_avg_7d != null ? `${num(f.steps_avg_7d)} steps a day` : f.steps_today != null && `${num(f.steps_today)} steps today`;
+      const fitness = f.vo2max != null && `VO₂max ${num(f.vo2max, 1)}`;
+      if (f.exercise_min_7d != null) return [steps, fitness];
+      if (steps) return [fitness];
+      return [f.vo2max_change_pct != null ? `${signed(f.vo2max_change_pct, 1)}% vs 2–5 months ago` : 'Trend needs more history'];
+    },
     chart: (s) => (seriesOf('exercise_min').length > 1 ? sparkline(rollingWeek('exercise_min'), s) : sparkline(seriesOf('steps'), s)),
   },
   strength: {
@@ -499,16 +498,17 @@ function renderConnections() {
       },
     });
   });
-  const agentBtn = h('button', { cls: 'btn', type: 'button' }, 'Connect agent');
-  agentBtn.addEventListener('click', () => {
-    openDialog('Connect agent', agentPanel().el, { onClose: () => refresh(true) });
-  });
+  const linkBtn = (label, title, scope) => {
+    const btn = h('button', { cls: 'btn', type: 'button' }, label);
+    btn.addEventListener('click', () => openDialog(title, linkPanel(scope).el, { onClose: () => refresh(true) }));
+    return btn;
+  };
 
   const tokens = state.status.tokens;
   return h('main', { cls: 'page' },
     h('header', { cls: 'page-head' }, h('h1', {}, 'Connections')),
-    group('iPhone', 'Sends your health measurements to this server.', tokens.filter((t) => t.scope === 'write'), pairBtn, 'No iPhone paired yet.'),
-    group('Agents', 'Each agent has its own read-only key that you can revoke on its own.', tokens.filter((t) => t.scope === 'read'), agentBtn, 'No agent connected yet.'),
+    group('Sources', 'Where your measurements come from. A source can only send.', tokens.filter((t) => t.scope === 'write'), h('div', { cls: 'actions' }, linkBtn('Other source', 'Other source', 'write'), pairBtn), 'No source connected yet.'),
+    group('Agents', 'Who reads your pillars. A link can only read, and you can revoke each one on its own.', tokens.filter((t) => t.scope === 'read'), linkBtn('Agent link', 'Agent link', 'read'), 'No agent connected yet.'),
   );
 }
 
