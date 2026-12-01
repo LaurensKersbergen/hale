@@ -11,9 +11,10 @@ const USAGE = `Usage: node vitals <command>
 
   status                      where the server is, when it last synced, what it holds
   pair                        show the code that pairs an iPhone, and wait for it
-  key [name]                  create a read-only key for an agent
-  keys                        list paired phones and agent keys
-  revoke <id>                 remove a phone or a key
+  agent [name]                create the link an agent reads your pillars through
+  source [name]               create the link any other source sends measurements through
+  links                       list what is connected
+  revoke <id>                 remove a source or an agent
   briefing [YYYY-MM-DD]       print the briefing your agents get
   targets [name=value ...]    show or change the targets
   import <export.zip>         load an export from the Health app
@@ -105,8 +106,8 @@ const commands = {
       ['Server', `${s.base_url}, ${REACH[s.reach]}`],
       ['Last sync', ago(s.last_sync)],
       ['History', first ? `${plural(days, 'day')} since ${first}, ${plural(s.workouts.n, 'workout')}` : 'no health data yet'],
-      ['Phones', named('write').join(', ') || 'none paired: run "node vitals pair"'],
-      ['Agents', named('read').join(', ') || 'no keys: run "node vitals key <name>"'],
+      ['Sources', named('write').join(', ') || 'none: run "node vitals pair" for an iPhone'],
+      ['Agents', named('read').join(', ') || 'none: run "node vitals agent"'],
     ]));
   },
 
@@ -132,35 +133,44 @@ const commands = {
     fail('The code has expired. Run "node vitals pair" again.');
   },
 
-  async key() {
+  async agent() {
     const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Agent', scope: 'read' } });
     const s = await api('/api/status');
-    const links = { mcp_link: `${s.base_url}/mcp/${t.token}`, mcp_url: `${s.base_url}/mcp`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
+    const links = { link: `${s.base_url}/mcp/${t.token}`, mcp_url: `${s.base_url}/mcp`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
     if (asJson) return console.log(JSON.stringify({ ...t, ...links, reach: s.reach }));
-    console.log(`Key ${t.id} for ${t.name}. It can only read, and it is shown once.\n`);
+    console.log(`Agent link for ${t.name}. It can only read, and it is shown once.\n\n  ${links.link}\n`);
+    console.log('Paste it where your agent asks for an MCP server or connector, without authentication: the key is in the link.');
+    console.log('Opened in a browser or fetched by a script, the same link shows today\'s briefing as text.\n');
+    console.log('Other ways to connect:');
     console.log(table([
-      ['MCP link, key included', links.mcp_link],
-      ['MCP server URL', links.mcp_url],
-      ['Authorization', links.authorization],
+      ['MCP address without the key', links.mcp_url],
+      ['Authorization header', links.authorization],
       ['OpenAPI schema', links.openapi],
     ]));
-    console.log('\nClaude and ChatGPT: add a custom connector and paste the MCP link.');
-    console.log('Grok and other agents: use the server URL with the authorization value.');
-    if (s.reach !== 'public') console.log('\nAssistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet.\nThe README shows a free way to add it; this key keeps working afterwards.');
+    if (s.reach !== 'public') console.log('\nAssistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet.\nThe README shows a free way to add it; this link keeps working afterwards.');
   },
 
-  async keys() {
+  async source() {
+    const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Source', scope: 'write' } });
+    const s = await api('/api/status');
+    const links = { link: `${s.base_url}/ingest/${t.token}`, openapi: `${s.base_url}/openapi.json` };
+    if (asJson) return console.log(JSON.stringify({ ...t, ...links }));
+    console.log(`Send link for ${t.name}. It can only send, and it is shown once.\n\n  ${links.link}\n`);
+    console.log(`POST measurements to it as JSON. The format, with an example, is in ${links.openapi}`);
+  },
+
+  async links() {
     const { tokens } = await api('/api/status');
     if (asJson) return console.log(JSON.stringify(tokens));
     if (tokens.length === 0) return console.log('Nothing is connected yet.');
     for (const t of tokens) {
-      console.log(`  ${String(t.id).padStart(3)}   ${(t.scope === 'write' ? 'phone' : 'agent').padEnd(5)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`);
+      console.log(`  ${String(t.id).padStart(3)}   ${(t.scope === 'write' ? 'source' : 'agent').padEnd(6)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`);
     }
   },
 
   async revoke() {
     const found = (await api('/api/status')).tokens.find((t) => String(t.id) === rest[0]);
-    if (!found) fail(`Which one? Give a number from "node vitals keys"${rest[0] ? `; there is no ${rest[0]}` : ''}.`);
+    if (!found) fail(`Which one? Give a number from "node vitals links"${rest[0] ? `; there is no ${rest[0]}` : ''}.`);
     const result = await api(`/api/tokens/${found.id}`, { method: 'DELETE' });
     console.log(asJson ? JSON.stringify(result) : `Removed ${found.name}. It can no longer reach the server.`);
   },

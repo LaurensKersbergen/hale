@@ -40,7 +40,7 @@ test('a phone is paired and an agent connected without opening the web page', as
   try {
     const empty = await s.vitals(['status']);
     assert.match(empty.out, /no health data yet/);
-    assert.match(empty.out, /none paired: run "node vitals pair"/);
+    assert.match(empty.out, /none: run "node vitals pair" for an iPhone/);
 
     // What the terminal shows a person, and what a script gets.
     const shown = await s.vitals(['pair']);
@@ -54,22 +54,34 @@ test('a phone is paired and an agent connected without opening the web page', as
     const sent = await s.post('/ingest', { samples: [{ metric: 'steps', start: isoAgo(2), end: isoAgo(1), value: 4321, source: 'Apple Health' }] }, paired.token);
     assert.equal(sent.status, 200);
 
-    const key = await s.json(['key', 'Claude']);
-    assert.equal(key.name, 'Claude');
-    assert.equal(key.mcp_link, `${s.base}/mcp/${key.token}`);
-    assert.equal(key.authorization, `Bearer ${key.token}`);
-    const printed = await s.vitals(['key', 'My', 'bot']);
-    assert.match(printed.out, /for My bot\. It can only read, and it is shown once\./);
-    assert.match(printed.out, /MCP link, key included +http:\/\/127\.0\.0\.1:\d+\/mcp\/vt_r_/);
+    // Any other source gets a link of its own, and sends through it without a header.
+    const source = await s.json(['source', 'Garmin', 'script']);
+    assert.equal(source.name, 'Garmin script');
+    assert.equal(source.link, `${s.base}/ingest/${source.token}`);
+    const pushed = await fetch(source.link, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ samples: [{ metric: 'hrv', start: isoAgo(3), value: 58, source: 'Garmin' }] }) });
+    assert.deepEqual((await pushed.json()).received, { hrv: 1 });
+    assert.match((await s.vitals(['source'])).out, /^Send link for Source\. It can only send, and it is shown once\.\n\n  http:\/\/127\.0\.0\.1:\d+\/ingest\/vt_w_/);
 
-    // The agent reads what the phone sent, through the link the command printed.
-    const tools = await (await fetch(key.mcp_link, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['steps'], days: 2 } } }) })).json();
+    const key = await s.json(['agent', 'Claude']);
+    assert.equal(key.name, 'Claude');
+    assert.equal(key.link, `${s.base}/mcp/${key.token}`);
+    assert.equal(key.authorization, `Bearer ${key.token}`);
+    const printed = await s.vitals(['agent', 'My', 'bot']);
+    assert.match(printed.out, /^Agent link for My bot\. It can only read, and it is shown once\.\n\n  http:\/\/127\.0\.0\.1:\d+\/mcp\/vt_r_/);
+
+    // The agent reads what the sources sent, through the one link the command printed: as tools
+    // over MCP, and as text when the link is simply opened.
+    const opened = await (await fetch(key.link)).text();
+    assert.match(opened, /^Longevity briefing for /);
+    assert.match(opened, /\] Recovery: HRV 7-day average 58 ms/);
+    const tools = await (await fetch(key.link, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['steps'], days: 2 } } }) })).json();
     assert.match(tools.result.content[0].text, /4321/);
 
-    const listed = await s.vitals(['keys']);
-    assert.match(listed.out, /phone +iPhone/);
+    const listed = await s.vitals(['links']);
+    assert.match(listed.out, /source +iPhone/);
+    assert.match(listed.out, /source +Garmin script +active/);
     assert.match(listed.out, /agent +Claude +active/);
-    assert.match((await s.vitals(['status'])).out, /Phones +iPhone \(active/);
+    assert.match((await s.vitals(['status'])).out, /Sources +iPhone \(active/);
     assert.match((await s.vitals(['briefing'])).out, /^Longevity briefing for /);
     assert.equal((await s.json(['briefing'])).pillars.length, 4);
 
