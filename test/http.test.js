@@ -22,7 +22,8 @@ async function boot(options = {}) {
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
-    return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
+    const isJson = (res.headers.get('content-type') || '').startsWith('application/json');
+    return { status: res.status, headers: res.headers, text, json: text && isJson ? JSON.parse(text) : null };
   };
   const login = await call('/api/login', { method: 'POST', body: { key: OWNER_KEY } });
   const cookie = login.headers.get('set-cookie').split(';')[0];
@@ -61,7 +62,7 @@ test('nothing is readable or writable without credentials', async () => {
     assert.equal((await s.call('/api/briefing', { headers: { cookie: 'vitals_session=9999999999.forged' } })).status, 401);
     // Public endpoints expose no data.
     assert.equal((await s.call('/healthz')).status, 200);
-    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 3);
+    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 4);
   } finally {
     s.close();
   }
@@ -191,6 +192,15 @@ test('an agent that only has the OpenAPI description can call everything it desc
     const [[scheme]] = spec.security.map(Object.keys);
     assert.deepEqual(spec.components.securitySchemes[scheme], { type: 'http', scheme: 'bearer' });
 
+    // The one endpoint that receives: what the schema gives as an example is what the server takes.
+    const { post } = spec.paths['/ingest'];
+    assert.ok(post.summary.length <= 300);
+    const example = post.requestBody.content['application/json'].example;
+    const taken = await s.call('/ingest', { method: 'POST', body: example, headers: bearer(write) });
+    assert.deepEqual(taken.json.received, { steps: 1, sleep: 1, hrv: 1, workouts: 1 });
+    assert.deepEqual(taken.json.warnings, []);
+    delete spec.paths['/ingest'];
+
     const sample = { date: '2026-11-20', end: '2026-11-20', days: 30, metrics: 'steps,hrv' };
     const ids = [];
     for (const [path, { get }] of Object.entries(spec.paths)) {
@@ -311,7 +321,51 @@ test('an MCP client can initialize, list tools and call them', async () => {
     assert.equal((await rpc({ hello: 'world' })).json.error.code, -32600);
     const batch = await rpc([{ jsonrpc: '2.0', id: 9, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }]);
     assert.deepEqual(batch.json, [{ jsonrpc: '2.0', id: 9, result: {} }]);
-    assert.equal((await s.call('/mcp', { headers: bearer(read) })).status, 405);
+    // An MCP client that tries to open an event stream is told there is none.
+    assert.equal((await s.call('/mcp', { headers: { ...bearer(read), accept: 'text/event-stream' } })).status, 405);
+    assert.equal((await s.call(`/mcp/${read}`, { headers: { accept: 'application/json, text/event-stream' } })).status, 405);
+    assert.equal((await s.call(`/mcp/${read}`, { method: 'DELETE' })).status, 405);
+  } finally {
+    s.close();
+  }
+});
+
+test('one link per direction: an agent link that also reads as text, a send link for any source', async () => {
+  const s = await boot();
+  try {
+    const send = await s.token('write', 'Garmin script');
+    const read = await s.token('read', 'Agents');
+
+    // A source that cannot set a header posts to the link itself.
+    const sent = await s.call(`/ingest/${send}`, { method: 'POST', body: recentPayload() });
+    assert.equal(sent.status, 200);
+    assert.deepEqual(sent.json.received, { steps: 2, hrv: 1 });
+    assert.equal((await s.call(`/ingest/${read}`, { method: 'POST', body: recentPayload() })).status, 403);
+    assert.equal((await s.call(`/ingest/vt_w_${'A'.repeat(43)}`, { method: 'POST', body: recentPayload() })).status, 401);
+    assert.equal((await s.call(`/ingest/${send}`)).status, 404);
+
+    // Opening the agent link, as a browser, curl or a page-fetching agent does, gives the briefing as text.
+    const opened = await s.call(`/mcp/${read}`);
+    assert.equal(opened.status, 200);
+    assert.equal(opened.headers.get('content-type'), 'text/plain; charset=utf-8');
+    assert.equal(opened.headers.get('cache-control'), 'no-store');
+    assert.match(opened.text, /^Longevity briefing for .*\n\nFOCUS TODAY\n1\. /);
+    assert.match(opened.text, /\[INFO\] Cardio: today so far 900 steps/);
+    assert.equal(opened.text.split('\n').filter((l) => /^\[/.test(l)).length, 4);
+    assert.match((await s.call(`/mcp/${read}?date=2026-02-28`)).text, /^Longevity briefing for Sat 2026-02-28 /);
+    assert.equal((await s.call(`/mcp/${read}?date=nonsense`)).status, 400);
+    // The same with the key in a header, and the same tools over MCP on the same link.
+    assert.equal((await s.call('/mcp', { headers: bearer(read) })).text, opened.text);
+    const viaMcp = await s.call(`/mcp/${read}`, { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_longevity_briefing', arguments: {} } } });
+    assert.equal(`${viaMcp.json.result.content[0].text}\n`, opened.text);
+
+    // Reading stays closed to everything else.
+    assert.equal((await s.call('/mcp')).status, 401);
+    assert.equal((await s.call(`/mcp/${send}`)).status, 403);
+    assert.equal((await s.call(`/mcp/vt_r_${'A'.repeat(43)}`)).status, 401);
+    const { tokens } = (await s.owner('/api/status')).json;
+    await s.owner(`/api/tokens/${tokens.find((t) => t.scope === 'read').id}`, { method: 'DELETE' });
+    assert.equal((await s.call(`/mcp/${read}`)).status, 401);
   } finally {
     s.close();
   }
