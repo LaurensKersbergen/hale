@@ -197,17 +197,23 @@ test('the briefing judges each pillar against the targets and picks the focus', 
   assert.equal(b.weekday, 'Fri');
   assert.equal(b.stale, false);
   const status = Object.fromEntries(b.pillars.map((p) => [p.id, p.status]));
-  assert.deepEqual(Object.keys(status), ['sleep', 'steps', 'aerobic', 'strength', 'fitness', 'recovery', 'body']);
+  assert.deepEqual(Object.keys(status), ['sleep', 'cardio', 'strength', 'recovery']);
   // The demo data has a short, irregular last week with one strength day and a dip in HRV.
   assert.equal(status.sleep, 'attention');
   assert.equal(status.strength, 'attention');
-  assert.equal(status.fitness, 'on_track');
-  assert.equal(status.body, 'info');
+  // Cardio is one pillar with three measures; it is as far behind as the one that lags most,
+  // and that one, not a measure that is fine, supplies the advice.
+  const cardio = b.pillars.find((p) => p.id === 'cardio');
+  assert.deepEqual(cardio.parts, { aerobic: 'on_track', steps: 'attention', fitness: 'on_track' });
+  assert.equal(status.cardio, 'attention');
+  assert.match(cardio.action, /^Cardio: \d+ steps to go today/);
+  assert.match(cardio.summary, /^\d+ exercise min in the last 7 days \(target 150\/week\), this week so far \d+; 7-day average \d+ steps\/day \(target 8000\), today so far \d+; VO2max [\d.]+ ml\/kg\/min \(\+[\d.]+% vs two to five months ago\)$/);
+  assert.doesNotMatch(b.text, /weight|body fat/i);
   assert.ok(['attention', 'off_track'].includes(status.recovery));
   assert.ok(b.focus.length >= 1 && b.focus.length <= 2);
   assert.match(b.focus[0], /^Sleep: 7-night average/);
   assert.match(b.text, /FOCUS TODAY\n1\. /);
-  assert.match(b.text, /\[ATTENTION\] Strength training: 1 strength day in the last 7 days/);
+  assert.match(b.text, /\[ATTENTION\] Strength: 1 strength day in the last 7 days/);
 
   const strength = b.pillars.find((p) => p.id === 'strength');
   assert.equal(strength.facts.days_since_last, 3);
@@ -256,8 +262,8 @@ test('days the phone has not reported on are not read as days without sleep, ste
   assert.match(morning.text, /Note: nothing from today has been received yet; the numbers stop on Fri at 07:30\.\n/);
   // Friday, of which only the early morning is known, does not pull the step average down.
   assert.deepEqual(status(morning), status(fresh));
-  assert.equal(morning.pillars[1].facts.avg_7d, fresh.pillars[1].facts.avg_7d);
-  assert.equal(morning.pillars[1].facts.today, null);
+  assert.equal(morning.pillars[1].facts.steps_avg_7d, fresh.pillars[1].facts.steps_avg_7d);
+  assert.equal(morning.pillars[1].facts.steps_today, null);
   assert.equal(morning.focus.length, 2);
   assert.match(morning.focus[1], /Strength: plan 1 strength session before the week ends \(2 days left incl\. today\); last one was 4 days ago\./);
   // Looking back at an earlier day is not affected by how long ago the phone synced.
@@ -276,7 +282,7 @@ test('importing an older export does not make the days since look like days with
   assert.equal(b.as_of, '2026-11-22');
   assert.equal(b.stopped, true);
   assert.match(b.text, /^Longevity briefing for Fri 2026-11-27 \(last sync less than an hour ago\)\nWARNING: no data since Sun 2026-11-22\./);
-  assert.ok(b.pillars.find((p) => p.id === 'aerobic').facts.last_7d_min > 100);
+  assert.ok(b.pillars.find((p) => p.id === 'cardio').facts.exercise_min_7d > 100);
 
   // The phone then syncs from another time zone; importing the old export again changes nothing.
   ingest(db, { steps: '300', steps_start: '2026-11-27T06:00:00+00:00', steps_end: '2026-11-27T06:10:00+00:00' }, { now });
@@ -304,9 +310,10 @@ test('steps recorded only today are reported without a 7-day verdict', () => {
   const db = openDb(':memory:');
   const now = Date.parse('2026-11-27T11:00:00Z') / 1000;
   ingest(db, { steps: '1500', steps_start: '2026-11-27T08:00:00+01:00', steps_end: '2026-11-27T08:20:00+01:00' }, { now });
-  const steps = buildBriefing(db, { now }).pillars.find((p) => p.id === 'steps');
-  assert.equal(steps.status, 'info');
-  assert.equal(steps.facts.to_go_today, 6500);
+  const cardio = buildBriefing(db, { now }).pillars.find((p) => p.id === 'cardio');
+  assert.equal(cardio.status, 'info');
+  assert.deepEqual(cardio.parts, { aerobic: 'no_data', steps: 'info', fitness: 'no_data' });
+  assert.equal(cardio.facts.steps_to_go_today, 6500);
 });
 
 test('dates the phone formatted for people are still understood, with a warning', () => {

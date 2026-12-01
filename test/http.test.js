@@ -142,7 +142,7 @@ test('the phone token can only write and agent tokens can only read', async () =
 
     const briefing = await s.call('/api/briefing', { headers: bearer(read) });
     assert.equal(briefing.status, 200);
-    assert.equal(briefing.json.pillars.length, 7);
+    assert.equal(briefing.json.pillars.length, 4);
     assert.equal(briefing.json.stale, false);
     const metrics = await s.call('/api/metrics?metrics=steps,hrv&days=3', { headers: bearer(read) });
     assert.equal(metrics.json.rows.reduce((n, r) => n + (r.steps || 0), 0), 900);
@@ -277,7 +277,7 @@ test('an MCP client can initialize, list tools and call them', async () => {
     const viaPath = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_longevity_briefing', arguments: {} } }, `/mcp/${read}`, {});
     assert.equal(viaPath.json.result.isError, false);
     assert.match(viaPath.json.result.content[0].text, /^Longevity briefing for .*\n\nFOCUS TODAY/);
-    assert.match(viaPath.json.result.content[0].text, /Strength training: 1 strength day/);
+    assert.match(viaPath.json.result.content[0].text, /Strength: 1 strength day/);
 
     const metrics = await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['steps'], days: 3 } } });
     assert.match(metrics.json.result.content[0].text, /day,steps\n/);
