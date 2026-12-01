@@ -153,15 +153,24 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     // --- agents: MCP -------------------------------------------------------
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
     if (mcp) {
-      if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'POST' });
+      // The same link also answers anything that simply opens it (a browser, curl, an agent that
+      // fetches pages) with the briefing as text. MCP clients ask for an event stream here.
+      if (method === 'GET' && !/text\/event-stream/i.test(req.headers.accept || '')) {
+        need(identify(req, mcp[1]), 'read');
+        const text = buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }).text;
+        return send(res, 200, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
       need(identify(req, mcp[1]), 'read');
       const out = handleMcp(db, await readJson(req));
       return out == null ? send(res, 202, null) : send(res, 200, out);
     }
 
-    // --- phone: ingest -----------------------------------------------------
-    if (method === 'POST' && (path === '/ingest' || path === '/api/ingest')) {
-      const who = identify(req);
+    // --- sources: ingest ---------------------------------------------------
+    // Like the agent link, the key may be part of the address, for sources that cannot set a header.
+    const source = /^\/(?:api\/)?ingest(?:\/([^/]+))?\/?$/.exec(path);
+    if (method === 'POST' && source) {
+      const who = identify(req, source[1]);
       need(who, 'write');
       if (!who.token) sameOrigin(req);
       return send(res, 200, ingest(db, await readJson(req)));
