@@ -20,6 +20,8 @@ You need [Node.js](https://nodejs.org) 22.13 or newer. There are no dependencies
 **1. Start the server**
 
 ```bash
+git clone https://github.com/LaurensKersbergen/hale.git
+cd hale
 npm start
 ```
 
@@ -299,19 +301,20 @@ Verified:
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read. They also cover what was set up under the project's earlier name, Vitals: keys that start with `vt_` stay valid, and a data folder that holds `vitals.db` is carried over.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. That run predates two changes: the agent link also answering as plain text, and the rename from Vitals to Hale. After both, the same checks passed with SDK 1.30.0, through a copy of the script adapted to that version's names; `scripts/mcp-check.py` itself, written for SDK 2, has not been run since and runs again in CI.
-- **iPhone app, logic**: all of its Swift compiles with the Swift 6.0.3 and 6.4.3 compilers against stand-ins for Apple's frameworks. Its pairing and sync code was run against a live server: see `ios/Checks`. After the rename to Hale that run was repeated with Swift 6.4.3. The screens were not compiled again; in those files the rename changed only texts, comments and the name of the app's entry type, and all of them still parse.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. `scripts/mcp-check.py` passed in CI on GitHub against the current server.
+- **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
+- **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
-- **The iPhone app has not been built with Xcode or run on an iPhone.** The compiler never saw Apple's real frameworks, only stand-ins, so a build error is still possible, and the screens have never been seen on a device. `ios/build.sh` on a Mac, or the `app-build` job in CI, is the first real build; neither has run yet.
+- **The iPhone app has not been run, neither on an iPhone nor in the simulator.** It builds, but its screens have never been seen, and it has not read from a real Apple Health database.
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
-- `docker build` itself, and the CI workflow. Its Linux steps were run by hand with Node 22, Swift 6.4.3 and MCP client 2.3.0, the versions it uses; its Xcode step could not be.
+- `docker build` itself.
 
 ## License
 
