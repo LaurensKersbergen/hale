@@ -10,5 +10,5 @@ if ! command -v xcodegen >/dev/null; then
 fi
 
 xcodegen --quiet
-xcodebuild build -project Vitals.xcodeproj -target Vitals -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO -quiet
+xcodebuild build -project Hale.xcodeproj -target Hale -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO -quiet
 echo "The app builds."

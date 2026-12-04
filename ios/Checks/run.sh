@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compiles the app's pairing and sync code on Linux and runs it against a Vitals server.
+# Compiles the app's pairing and sync code on Linux and runs it against a Hale server.
 # Apple Health, the Keychain and UIKit are replaced by the in-memory stand-ins in Fakes/.
 #
 #   ios/Checks/run.sh <server url> <owner key>
@@ -14,9 +14,9 @@ for module in Combine Security HealthKit UIKit; do
   swiftc -suppress-warnings -swift-version 5 -parse-as-library -emit-library -static -emit-module \
     -module-name "$module" -emit-module-path "$out/$module.swiftmodule" -o "$out/lib$module.a" "$here/Fakes/$module.swift"
 done
-swiftc -swift-version 5 -parse-as-library -module-name Vitals -I "$out" -L "$out" \
+swiftc -swift-version 5 -parse-as-library -module-name Hale -I "$out" -L "$out" \
   -lHealthKit -lSecurity -lUIKit -lCombine \
-  "$here/../Vitals/Connection.swift" "$here/../Vitals/HealthReader.swift" "$here/../Vitals/AppModel.swift" \
+  "$here/../Hale/Connection.swift" "$here/../Hale/HealthReader.swift" "$here/../Hale/AppModel.swift" \
   "$here/Check.swift" -o "$out/check"
 
 # The scenario is written for one home time zone: it includes a weigh-in "abroad", in Los Angeles.

@@ -1,9 +1,9 @@
 // Fills the database with realistic sample data so the dashboard and the agent
 // tools can be tried before an iPhone is connected.
 //   npm run demo            -> writes into ./data (or DATA_DIR)
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { openDb } from '../src/db.js';
+import { dbFile, openDb } from '../src/db.js';
 import { ingest } from '../src/ingest.js';
 
 function rng(seed) {
@@ -100,7 +100,7 @@ export function demoPayload({ days = 120, now = Date.now(), tz = 60 } = {}) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dataDir = resolve(process.env.DATA_DIR || './data');
-  const db = openDb(join(dataDir, 'vitals.db'));
+  const db = openDb(dbFile(dataDir));
   const result = ingest(db, demoPayload());
   db.close();
   console.log(`Demo data written to ${dataDir}: ${result.message}`);

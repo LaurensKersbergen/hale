@@ -1,8 +1,10 @@
-# Vitals
+# Hale
 
 Your four longevity pillars (sleep, cardio, strength and recovery) in every AI agent you use, from a server that is yours.
 
-Vitals is one small server with one database file. Measurements come in from your iPhone or any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
+Hale is one small server with one database file. Measurements come in from your iPhone or any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
+
+The name is an old English word for healthy and strong, said mostly of people who stay that way as they age.
 
 It comes down to two links:
 
@@ -25,7 +27,7 @@ It prints a sign-in link. Open it.
 
 **2. Connect your iPhone**
 
-The page shows a code. Open the Vitals app on your iPhone, scan it, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
+The page shows a code. Open the Hale app on your iPhone, scan it, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
 
 ![Pairing: scan the code with the iPhone app](docs/pair.png)
 
@@ -47,14 +49,14 @@ Want to look around first? `npm run demo` fills the server with 120 days of samp
 Everything the page does is also a command, so a script or an agent can do the whole setup and nobody has to open a browser:
 
 ```bash
-node vitals pair            # shows the pairing code in the terminal and waits for the iPhone
-node vitals agent Claude    # prints an agent link
-node vitals source Garmin   # prints a send link for a source that is not the iPhone
-node vitals status          # what is connected, and when it last synced
-node vitals briefing        # the same briefing your agents get
+node hale pair            # shows the pairing code in the terminal and waits for the iPhone
+node hale agent Claude    # prints an agent link
+node hale source Garmin   # prints a send link for a source that is not the iPhone
+node hale status          # what is connected, and when it last synced
+node hale briefing        # the same briefing your agents get
 ```
 
-`node vitals` lists the rest: links, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `VITALS_URL` and `OWNER_KEY`.
+`node hale` lists the rest: links, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
 
 ## The four pillars
 
@@ -78,24 +80,24 @@ Where the targets come from:
 - Strength: muscle-strengthening activity on at least 2 days a week (WHO guideline, 2020).
 - Recovery: the thresholds for HRV (10 and 20 percent below your baseline) and resting heart rate (3 and 6 beats above) are rules of thumb that flag a deviation from your own normal, not clinical limits.
 
-You can change the targets under *Settings*, or with `node vitals targets`.
+You can change the targets under *Settings*, or with `node hale targets`.
 
 ## What your agent gets
 
 A briefing looks like this (sample data):
 
 ```
-Longevity briefing for Tue 2026-12-01 (last sync less than an hour ago)
+Longevity briefing for Fri 2026-12-04 (last sync less than an hour ago)
 
 FOCUS TODAY
-1. Strength: plan 2 strength sessions before the week ends (6 days left incl. today); last one was 7 days ago.
-2. Sleep: 7-night average is 6h18 against a 7h target. Lights out by 22:59 tonight to get 7h before your usual 06:14 wake-up.
+1. Sleep: 7-night average is 6h19 against a 7h target. Lights out by 22:40 tonight to get 7h before your usual 05:55 wake-up.
+2. Strength: plan 1 strength session before the week ends (3 days left incl. today); last one was 3 days ago.
 
 PILLARS
-[ATTENTION] Sleep: last night 5h57 (deep 1h00, REM 1h08); 7-night average 6h18 over 7 nights (target ≥7h); bedtime around 23:50 ±25 min
-[ATTENTION] Cardio: 174 exercise min in the last 7 days (target 150/week), this week so far 47; 7-day average 7915 steps/day (target 8000), today so far 4390; VO2max 46.0 ml/kg/min (+2.2% vs two to five months ago)
-[OFF TRACK] Strength: 0 strength days in the last 7 days (target 2/week); last session 7 days ago
-[ATTENTION] Recovery: HRV 7-day average 57 ms (-12% vs 60-day baseline 65); resting HR 56 bpm (+3 vs baseline 52)
+[ATTENTION] Sleep: last night 6h34 (deep 1h19, REM 1h33); 7-night average 6h19 over 7 nights (target ≥7h); bedtime around 23:33 ±29 min
+[ATTENTION] Cardio: 149 exercise min in the last 7 days (target 150/week), this week so far 90; 7-day average 7282 steps/day (target 8000), today so far 1655; VO2max 46.2 ml/kg/min (+2.2% vs two to five months ago)
+[ATTENTION] Strength: 1 strength day in the last 7 days (target 2/week); last session 3 days ago
+[ATTENTION] Recovery: HRV 7-day average 56 ms (-15% vs 60-day baseline 65); resting HR 55 bpm (+2 vs baseline 53)
 ```
 
 The agent link serves it in two ways, so it works for agents with and without MCP:
@@ -114,8 +116,8 @@ Or open the web page: it shows the same focus and pillars.
 ## Where the measurements come from
 
 - **Apple Health, through the iPhone app.** The app reads what Health holds, which includes what an Apple Watch records and what other apps write into Health. Many wearables can do that through their own app; whether yours does is a setting in that app.
-- **A Health export.** *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded. `node vitals import export.zip` does the same from a terminal.
-- **Anything else, through a send link.** Under *Connections › Other source*, or with `node vitals source <name>`, you get a link that a script, an automation or another device can post measurements to:
+- **A Health export.** *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded. `node hale import export.zip` does the same from a terminal.
+- **Anything else, through a send link.** Under *Connections › Other source*, or with `node hale source <name>`, you get a link that a script, an automation or another device can post measurements to:
 
 ```bash
 curl -X POST https://<your-address>/ingest/<send-key> \
@@ -134,7 +136,7 @@ curl -X POST https://<your-address>/ingest/<send-key> \
 
 The metrics are `sleep`, `steps`, `exercise_min`, `vo2max`, `hrv`, `resting_hr`, and optionally `weight`, `body_fat` and `waist`. The full format is in `https://<your-address>/openapi.json`, so an agent can write the script for you. The reply says what was received and warns about anything it skipped. Sending the same period again is safe.
 
-Vitals does not fetch from Garmin, Oura, Whoop or other services itself, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
+Hale does not fetch from Garmin, Oura, Whoop or other services itself, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
 
 ## The iPhone app
 
@@ -146,12 +148,12 @@ Build it once on a Mac with Xcode 16 or newer:
 brew install xcodegen
 cd ios
 xcodegen
-open Vitals.xcodeproj
+open Hale.xcodeproj
 ```
 
 To check that it compiles before you open Xcode, run `ios/build.sh`: it builds the app for the simulator without signing.
 
-In Xcode, select the *Vitals* target, choose your team under *Signing & Capabilities*, connect your iPhone and press Run. If Xcode says the bundle identifier is taken, change `dev.vitals.app` to something of your own.
+In Xcode, select the *Hale* target, choose your team under *Signing & Capabilities*, connect your iPhone and press Run. If Xcode says the bundle identifier is taken, change `dev.hale.app` to something of your own.
 
 Good to know:
 
@@ -176,15 +178,15 @@ npm start
 tailscale funnel --bg 4319    # gives a fixed address: https://<machine>.<tailnet>.ts.net
 ```
 
-Open Vitals through that address and pair from there.
+Open Hale through that address and pair from there.
 
 **At a host.** Anything that runs a Docker image with a disk works:
 
 ```bash
-docker build -t vitals .
-docker run -d --name vitals -p 4319:4319 -v vitals-data:/data vitals
-docker exec vitals cat /data/owner-key    # the key to sign in with
-docker exec vitals node vitals status     # or skip the web page and use the commands
+docker build -t hale .
+docker run -d --name hale -p 4319:4319 -v hale-data:/data hale
+docker exec hale cat /data/owner-key     # the key to sign in with
+docker exec hale node hale status        # or skip the web page and use the commands
 ```
 
 Keep `/data` on a persistent disk, and put HTTPS in front of it.
@@ -200,18 +202,18 @@ One agent link works everywhere. Create as many as you like, one per agent, so y
 | Agents without MCP that can fetch a web page | the agent link; it answers with today's briefing as text |
 | Agents without MCP that take an API schema, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
 
-Where the field usually is. Menus move, and none of these apps has been tried against Vitals:
+Where the field usually is. Menus move, and none of these apps has been tried against Hale:
 
 - Claude: Settings › Connectors › Add custom connector.
 - ChatGPT: Settings › Connectors, turn on developer mode, then Create.
-- Grok and your own bots: add Vitals as a remote MCP server in the request.
+- Grok and your own bots: add Hale as a remote MCP server in the request.
 
-For a bot you build yourself, add Vitals as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
+For a bot you build yourself, add Hale as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
 
 | API | Entry in `tools` |
 | --- | --- |
-| OpenAI Responses API | `{"type": "mcp", "server_label": "vitals", "server_url": "https://<your-address>/mcp", "authorization": "<agent-key>", "require_approval": "never"}` |
-| xAI SDK (Grok) | `mcp(server_url="https://<your-address>/mcp", server_label="vitals", authorization="<agent-key>")` |
+| OpenAI Responses API | `{"type": "mcp", "server_label": "hale", "server_url": "https://<your-address>/mcp", "authorization": "<agent-key>", "require_approval": "never"}` |
+| xAI SDK (Grok) | `mcp(server_url="https://<your-address>/mcp", server_label="hale", authorization="<agent-key>")` |
 
 The server accepts the key with or without the word `Bearer` in front, so it does not matter which of the two a platform sends.
 
@@ -228,9 +230,9 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 
 - **Three kinds of access.** The owner key manages everything. A send link can only write. An agent link can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
-- **Revoke per agent or source** under *Connections* or with `node vitals revoke`, without touching the others.
+- **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
-- **No third party.** Data lives in `data/vitals.db` on your machine. The server has no dependencies and makes no outgoing requests.
+- **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies and makes no outgoing requests.
 - **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting sign-in attempts after eight wrong keys from one address, or a hundred in total, within 15 minutes. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **Delete everything** with one button under *Settings*.
 
@@ -254,7 +256,7 @@ All optional.
 | --- | --- | --- |
 | `OWNER_KEY` | generated in `data/owner-key` | the key for the web page, at least 16 characters |
 | `PORT` | `4319` | port |
-| `DATA_DIR` | `./data` | folder with `vitals.db` and `owner-key` |
+| `DATA_DIR` | `./data` | folder with `hale.db` and `owner-key` |
 | `PUBLIC_URL` | taken from the request | the address the server is reachable on from outside |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
 
@@ -278,7 +280,7 @@ On a server without data the first one also sends a step count with a send key, 
 
 ```
 server.js            entry point
-vitals.js            the commands: the web page's functions for a terminal or a script
+hale.js              the commands: the web page's functions for a terminal or a script
 src/ingest.js        reads what the app, the export and any other source send
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/briefing.js      the four pillars, targets and today's focus
@@ -286,7 +288,7 @@ src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/auth.js          owner key, pairing codes, tokens
 src/app.js           routes and access control
 public/              the web page, the QR encoder and the export reader that runs in the browser
-ios/Vitals/          the iPhone app (SwiftUI, HealthKit)
+ios/Hale/            the iPhone app (SwiftUI, HealthKit)
 ios/Checks/          runs the app's sync code without an iPhone
 ```
 
@@ -294,7 +296,7 @@ ios/Checks/          runs the app's sync code without an iPhone
 
 Verified:
 
-- **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read.
+- **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read. They also cover what was set up under the project's earlier name, Vitals: keys that start with `vt_` stay valid, and a data folder that holds `vitals.db` is carried over.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
 - **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. That run predates the change that lets the agent link also answer as plain text; since then the server's own tests cover it, including the stream request an MCP client opens on the same address, and the CI workflow runs the official client again once it has a repository to run in.
@@ -309,6 +311,7 @@ Not verified, because it needs hardware and accounts the development environment
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
+- The iPhone app and the MCP client check since the project was renamed from Vitals to Hale. The rename changed the app's folder, type names, bundle identifier and pairing link (`hale://`), and the server name the client check expects. The Swift checks and the official MCP client were last run before it; the server tests, the commands and the web page were run after it.
 - `docker build` itself, and the CI workflow. Its Linux steps were run by hand with Node 22, Swift 6.4.3 and MCP client 2.3.0, the versions it uses; its Xcode step could not be.
 
 ## License

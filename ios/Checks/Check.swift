@@ -1,4 +1,4 @@
-// Runs the iPhone app's pairing and sync code against a real Vitals server.
+// Runs the iPhone app's pairing and sync code against a real Hale server.
 // Apple Health, the Keychain and UIKit are in-memory stand-ins; everything else is the app's own code.
 //
 // usage: check <server url> <owner key>
@@ -49,13 +49,13 @@ struct Check {
 
         print("Time zone of this run: \(TimeZone.current.identifier)")
         print("1. Reading what a person scans or types")
-        let scanned = PairingLink(text: " vitals://pair?s=https%3A%2F%2Fvitals.tail1a2b3.ts.net&c=ABCD2345\n")
-        expect(scanned?.server.absoluteString == "https://vitals.tail1a2b3.ts.net" && scanned?.code == "ABCD2345", "a scanned code gives server and code")
+        let scanned = PairingLink(text: " hale://pair?s=https%3A%2F%2Fhale.tail1a2b3.ts.net&c=ABCD2345\n")
+        expect(scanned?.server.absoluteString == "https://hale.tail1a2b3.ts.net" && scanned?.code == "ABCD2345", "a scanned code gives server and code")
         let typedLan = PairingLink(server: "192.168.1.20:4319/", code: "abcd-2345")
         expect(typedLan?.server.absoluteString == "http://192.168.1.20:4319" && typedLan?.code == "ABCD2345", "a typed home-network address becomes http, the code is tidied", "\(String(describing: typedLan))")
-        expect(PairingLink(server: "vitals.example.com", code: "ABCD 2345")?.server.absoluteString == "https://vitals.example.com", "a typed public address becomes https")
+        expect(PairingLink(server: "hale.example.com", code: "ABCD 2345")?.server.absoluteString == "https://hale.example.com", "a typed public address becomes https")
         expect(PairingLink(server: "mac-mini.local:4319", code: "x")?.server.scheme == "http", "a .local name becomes http")
-        expect(PairingLink(text: "https://example.com/?s=x&c=y") == nil && PairingLink(text: "vitals://pair?s=x") == nil && PairingLink(server: "", code: "x") == nil, "anything else is refused")
+        expect(PairingLink(text: "https://example.com/?s=x&c=y") == nil && PairingLink(text: "hale://pair?s=x") == nil && PairingLink(server: "", code: "x") == nil, "anything else is refused")
 
         print("2. Pairing that cannot work")
         await model.pair(PairingLink(server: base, code: "WRNG2345")!)
@@ -113,7 +113,7 @@ struct Check {
         await model.pair(link!)
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         expect(model.problem == nil, "no problem reported", "\(String(describing: model.problem))")
-        expect(model.connection?.token.hasPrefix("vt_w_") == true, "the phone holds a write-only token")
+        expect(model.connection?.token.hasPrefix("hale_w_") == true, "the phone holds a write-only token")
         expect(FakeKeychain.shared.count == 1 && FakeKeychain.shared.accessibility == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "the connection is in the Keychain, readable after first unlock, this device only")
         expect(ConnectionStore.load() == (model.connection), "the stored connection reads back identically")
         expect(model.hasSentData && model.lastSync != nil, "the app reports that data was sent")

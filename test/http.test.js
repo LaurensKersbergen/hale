@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { deflateRawSync } from 'node:zlib';
-import { openDb } from '../src/db.js';
+import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { dbFile, openDb } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { createApp, lanAddress, reachOf } from '../src/app.js';
 import { importFile, parseExport } from '../public/import.js';
@@ -55,11 +59,11 @@ test('nothing is readable or writable without credentials', async () => {
     }
     assert.equal((await s.call('/ingest', { method: 'POST', body: recentPayload() })).status, 401);
     assert.equal((await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status, 401);
-    assert.equal((await s.call('/mcp/vt_r_' + 'A'.repeat(43), { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status, 401);
+    assert.equal((await s.call('/mcp/hale_r_' + 'A'.repeat(43), { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status, 401);
     assert.equal((await s.call('/api/tokens', { method: 'POST', body: { scope: 'read' } })).status, 401);
     assert.equal((await s.call('/api/data', { method: 'DELETE' })).status, 401);
     assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'wrong' } })).status, 401);
-    assert.equal((await s.call('/api/briefing', { headers: { cookie: 'vitals_session=9999999999.forged' } })).status, 401);
+    assert.equal((await s.call('/api/briefing', { headers: { cookie: 'hale_session=9999999999.forged' } })).status, 401);
     // Public endpoints expose no data.
     assert.equal((await s.call('/healthz')).status, 200);
     assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 4);
@@ -123,8 +127,8 @@ test('the phone token can only write and agent tokens can only read', async () =
   try {
     const write = await s.token('write', 'iPhone');
     const read = await s.token('read', 'Claude');
-    assert.match(write, /^vt_w_/);
-    assert.match(read, /^vt_r_/);
+    assert.match(write, /^hale_w_/);
+    assert.match(read, /^hale_r_/);
 
     const synced = await s.call('/ingest', { method: 'POST', body: recentPayload(), headers: bearer(write) });
     assert.equal(synced.status, 200);
@@ -154,11 +158,42 @@ test('the phone token can only write and agent tokens can only read', async () =
     assert.ok(stored.every((hsh) => /^[0-9a-f]{64}$/.test(hsh) && !read.includes(hsh)));
     const list = (await s.owner('/api/status')).json.tokens;
     assert.deepEqual(list.map((t) => [t.name, t.scope]), [['iPhone', 'write'], ['Claude', 'read']]);
-    assert.ok(!JSON.stringify(list).includes('vt_'));
+    assert.ok(!JSON.stringify(list).includes('hale_'));
     await s.owner(`/api/tokens/${list[1].id}`, { method: 'DELETE' });
     assert.equal((await s.call('/api/briefing', { headers: bearer(read) })).status, 401);
   } finally {
     s.close();
+  }
+});
+
+test('what was set up before the project was called Hale keeps working', async () => {
+  // A key from then starts with vt_; only its hash is stored, so it is recognised by that alone.
+  const s = await boot();
+  try {
+    const old = `vt_r_${'a'.repeat(43)}`;
+    s.db.run('INSERT INTO tokens (name, scope, hash, created) VALUES (?, ?, ?, ?)', 'Claude', 'read', createHash('sha256').update(old).digest('hex'), 1);
+    assert.equal((await s.call(`/mcp/${old}`)).status, 200);
+    assert.equal((await s.call('/api/briefing', { headers: bearer(old) })).status, 200);
+    assert.equal((await s.call(`/mcp/vt_r_${'b'.repeat(43)}`)).status, 401);
+  } finally {
+    s.close();
+  }
+
+  // A data folder from then holds vitals.db; it is carried over with what is in it.
+  const dir = mkdtempSync(join(tmpdir(), 'hale-'));
+  try {
+    const before = openDb(join(dir, 'vitals.db'));
+    before.run('INSERT INTO tokens (name, scope, hash, created) VALUES (?, ?, ?, ?)', 'iPhone', 'write', 'x'.repeat(64), 1);
+    before.close();
+    const file = dbFile(dir);
+    assert.equal(file, join(dir, 'hale.db'));
+    assert.ok(existsSync(file) && !existsSync(join(dir, 'vitals.db')));
+    const after = openDb(file);
+    assert.deepEqual(after.all('SELECT name FROM tokens').map((r) => r.name), ['iPhone']);
+    after.close();
+    assert.equal(dbFile(dir), file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -180,7 +215,7 @@ test('the key is accepted however a platform writes the Authorization header', a
 });
 
 test('an agent that only has the OpenAPI description can call everything it describes', async () => {
-  const s = await boot({ publicUrl: 'https://vitals.example/' });
+  const s = await boot({ publicUrl: 'https://hale.example/' });
   try {
     const write = await s.token('write', 'iPhone');
     const read = await s.token('read', 'Agent');
@@ -188,7 +223,7 @@ test('an agent that only has the OpenAPI description can call everything it desc
 
     const spec = (await s.call('/openapi.json')).json;
     assert.equal(spec.openapi, '3.1.0');
-    assert.deepEqual(spec.servers, [{ url: 'https://vitals.example' }]);
+    assert.deepEqual(spec.servers, [{ url: 'https://hale.example' }]);
     const [[scheme]] = spec.security.map(Object.keys);
     assert.deepEqual(spec.components.securitySchemes[scheme], { type: 'http', scheme: 'bearer' });
 
@@ -273,7 +308,7 @@ test('an MCP client can initialize, list tools and call them', async () => {
     const init = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
     assert.equal(init.status, 200);
     assert.equal(init.json.result.protocolVersion, '2025-06-18');
-    assert.equal(init.json.result.serverInfo.name, 'vitals');
+    assert.equal(init.json.result.serverInfo.name, 'hale');
     assert.ok(init.json.result.capabilities.tools);
     assert.equal((await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } })).json.result.protocolVersion, '2025-11-25');
 
@@ -341,7 +376,7 @@ test('one link per direction: an agent link that also reads as text, a send link
     assert.equal(sent.status, 200);
     assert.deepEqual(sent.json.received, { steps: 2, hrv: 1 });
     assert.equal((await s.call(`/ingest/${read}`, { method: 'POST', body: recentPayload() })).status, 403);
-    assert.equal((await s.call(`/ingest/vt_w_${'A'.repeat(43)}`, { method: 'POST', body: recentPayload() })).status, 401);
+    assert.equal((await s.call(`/ingest/hale_w_${'A'.repeat(43)}`, { method: 'POST', body: recentPayload() })).status, 401);
     assert.equal((await s.call(`/ingest/${send}`)).status, 404);
 
     // Opening the agent link, as a browser, curl or a page-fetching agent does, gives the briefing as text.
@@ -362,7 +397,7 @@ test('one link per direction: an agent link that also reads as text, a send link
     // Reading stays closed to everything else.
     assert.equal((await s.call('/mcp')).status, 401);
     assert.equal((await s.call(`/mcp/${send}`)).status, 403);
-    assert.equal((await s.call(`/mcp/vt_r_${'A'.repeat(43)}`)).status, 401);
+    assert.equal((await s.call(`/mcp/hale_r_${'A'.repeat(43)}`)).status, 401);
     const { tokens } = (await s.owner('/api/status')).json;
     await s.owner(`/api/tokens/${tokens.find((t) => t.scope === 'read').id}`, { method: 'DELETE' });
     assert.equal((await s.call(`/mcp/${read}`)).status, 401);
@@ -514,13 +549,13 @@ test('the phone app pairs with a single-use code and receives a write-only token
     const reachable = lan ? `http://${lan}:${new URL(s.base).port}` : s.base;
     assert.equal(pairing.server, reachable);
     assert.equal(pairing.reach, lan ? 'network' : 'this-device');
-    assert.equal(pairing.link, `vitals://pair?s=${encodeURIComponent(reachable)}&c=${pairing.code}`);
+    assert.equal(pairing.link, `hale://pair?s=${encodeURIComponent(reachable)}&c=${pairing.code}`);
 
     // Typed by hand: lower case and a dash in the middle are fine.
     const typed = `${pairing.code.slice(0, 4)}-${pairing.code.slice(4)}`.toLowerCase();
     const paired = await s.call('/api/pair', { method: 'POST', body: { code: typed, name: "Laurens' iPhone" } });
     assert.equal(paired.status, 200);
-    assert.match(paired.json.token, /^vt_w_/);
+    assert.match(paired.json.token, /^hale_w_/);
     assert.equal(paired.json.server, s.base);
 
     const synced = await s.call('/ingest', { method: 'POST', body: recentPayload(), headers: bearer(paired.json.token) });
@@ -548,14 +583,14 @@ test('a pairing code expires after ten minutes', () => {
   const { code } = auth.createPairing(t0);
   assert.equal(auth.redeemPairing(code, 'x', t0 + 11 * 60_000).error, 'invalid');
   const again = auth.createPairing(t0);
-  assert.match(auth.redeemPairing(again.code, 'x', t0 + 9 * 60_000).token, /^vt_w_/);
+  assert.match(auth.redeemPairing(again.code, 'x', t0 + 9 * 60_000).token, /^hale_w_/);
 });
 
 test('pairing uses the public address when one is configured', async () => {
-  const s = await boot({ publicUrl: 'https://vitals.example.com/' });
+  const s = await boot({ publicUrl: 'https://hale.example.com/' });
   try {
-    const pairing = (await s.owner('/api/pairing', { method: 'POST', body: {}, headers: { origin: 'https://vitals.example.com' } })).json;
-    assert.equal(pairing.server, 'https://vitals.example.com');
+    const pairing = (await s.owner('/api/pairing', { method: 'POST', body: {}, headers: { origin: 'https://hale.example.com' } })).json;
+    assert.equal(pairing.server, 'https://hale.example.com');
     assert.equal(pairing.reach, 'public');
     assert.equal((await s.owner('/api/status')).json.reach, 'public');
   } finally {
@@ -570,7 +605,7 @@ test('addresses are classified by who can reach them', () => {
   assert.equal(reachOf('http://10.0.0.5:4319'), 'network');
   assert.equal(reachOf('http://mac-mini.local:4319'), 'network');
   assert.equal(reachOf('http://100.101.102.103:4319'), 'network');
-  assert.equal(reachOf('https://vitals.tail1a2b3.ts.net'), 'public');
+  assert.equal(reachOf('https://hale.tail1a2b3.ts.net'), 'public');
   assert.equal(reachOf('https://172.32.0.1'), 'public');
 
   const nic = (address, extra = {}) => ({ address, family: 'IPv4', internal: false, ...extra });

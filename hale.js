@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Everything the web page can do, from a terminal or a script: node vitals <command>
+// Everything the web page can do, from a terminal or a script: node hale <command>
 // It talks to a running server as the owner, over the same API the page uses.
 import { openAsBlob, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -7,7 +7,7 @@ import { importFile } from './public/import.js';
 import { qrMatrix } from './public/qr.js';
 import { qrBlock } from './src/terminal-qr.js';
 
-const USAGE = `Usage: node vitals <command>
+const USAGE = `Usage: node hale <command>
 
   status                      where the server is, when it last synced, what it holds
   pair                        show the code that pairs an iPhone, and wait for it
@@ -22,13 +22,13 @@ const USAGE = `Usage: node vitals <command>
 
   --json                      print the server's answer as JSON, for scripts and agents
 
-The server is looked for on this computer. For one elsewhere, set VITALS_URL and OWNER_KEY.`;
+The server is looked for on this computer. For one elsewhere, set HALE_URL and OWNER_KEY.`;
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const [command, ...rest] = args.filter((a) => !a.startsWith('--'));
 const asJson = flags.has('--json');
-const base = (process.env.VITALS_URL || `http://127.0.0.1:${process.env.PORT || 4319}`).replace(/\/+$/, '');
+const base = (process.env.HALE_URL || `http://127.0.0.1:${process.env.PORT || 4319}`).replace(/\/+$/, '');
 
 function fail(message) {
   if (asJson) console.log(JSON.stringify({ ok: false, error: message }));
@@ -57,7 +57,7 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    return fail(`No Vitals server answers at ${base}. Start it with "npm start", or set VITALS_URL.`);
+    return fail(`No Hale server answers at ${base}. Start it with "npm start", or set HALE_URL.`);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) fail(data.error || `The server answered with status ${res.status}.`);
@@ -106,8 +106,8 @@ const commands = {
       ['Server', `${s.base_url}, ${REACH[s.reach]}`],
       ['Last sync', ago(s.last_sync)],
       ['History', first ? `${plural(days, 'day')} since ${first}, ${plural(s.workouts.n, 'workout')}` : 'no health data yet'],
-      ['Sources', named('write').join(', ') || 'none: run "node vitals pair" for an iPhone'],
-      ['Agents', named('read').join(', ') || 'none: run "node vitals agent"'],
+      ['Sources', named('write').join(', ') || 'none: run "node hale pair" for an iPhone'],
+      ['Agents', named('read').join(', ') || 'none: run "node hale agent"'],
     ]));
   },
 
@@ -117,9 +117,9 @@ const commands = {
     if (asJson) return console.log(JSON.stringify(p));
     const matrix = process.stdout.isTTY ? qrMatrix(p.link) : null;
     if (matrix) console.log(`\n${qrBlock(matrix)}\n`);
-    console.log('Open the Vitals app on your iPhone and scan this code, or enter it by hand:\n');
+    console.log('Open the Hale app on your iPhone and scan this code, or enter it by hand:\n');
     console.log(table([['Server', p.server.replace(/^https?:\/\//, '')], ['Code', `${p.code.slice(0, 4)}-${p.code.slice(4)}`], ['Link', p.link]]));
-    if (p.reach === 'this-device') console.log('\nThis address only works on this computer. Set VITALS_URL to an address your iPhone can reach.');
+    if (p.reach === 'this-device') console.log('\nThis address only works on this computer. Set HALE_URL to an address your iPhone can reach.');
     if (p.reach === 'network') console.log('\nThis is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.');
     if (!process.stdout.isTTY) return;
 
@@ -130,7 +130,7 @@ const commands = {
       const phone = (await api('/api/status')).tokens.find((t) => t.scope === 'write' && !before.has(t.id));
       if (phone) return console.log(`Paired with ${phone.name}. Its history arrives within a minute or two.`);
     }
-    fail('The code has expired. Run "node vitals pair" again.');
+    fail('The code has expired. Run "node hale pair" again.');
   },
 
   async agent() {
@@ -170,7 +170,7 @@ const commands = {
 
   async revoke() {
     const found = (await api('/api/status')).tokens.find((t) => String(t.id) === rest[0]);
-    if (!found) fail(`Which one? Give a number from "node vitals links"${rest[0] ? `; there is no ${rest[0]}` : ''}.`);
+    if (!found) fail(`Which one? Give a number from "node hale links"${rest[0] ? `; there is no ${rest[0]}` : ''}.`);
     const result = await api(`/api/tokens/${found.id}`, { method: 'DELETE' });
     console.log(asJson ? JSON.stringify(result) : `Removed ${found.name}. It can no longer reach the server.`);
   },
@@ -223,7 +223,7 @@ const commands = {
   },
 
   async erase() {
-    if (!flags.has('--yes')) fail('This deletes all stored health data; connections and targets are kept. To go ahead: node vitals erase --yes');
+    if (!flags.has('--yes')) fail('This deletes all stored health data; connections and targets are kept. To go ahead: node hale erase --yes');
     const result = await api('/api/data', { method: 'DELETE' });
     console.log(asJson ? JSON.stringify(result) : 'All health data is deleted. Pair the phone again to have it send its history once more.');
   },

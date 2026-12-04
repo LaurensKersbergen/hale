@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { qrMatrix, qrPath } from '../public/qr.js';
 
-const LINK = 'vitals://pair?s=https%3A%2F%2Fvitals.tail1a2b3.ts.net&c=ABCD2345';
+const LINK = 'hale://pair?s=https%3A%2F%2Fhale.tail1a2b3.ts.net&c=ABCD2345';
 const FINDER = ['1111111', '1000001', '1011101', '1011101', '1011101', '1000001', '1111111'];
 const rows = (m) => m.map((r) => r.map((d) => (d ? 1 : 0)).join(''));
 
@@ -44,9 +44,11 @@ test('both copies of the format information are a valid level-L code word', () =
 });
 
 test('a pairing link encodes to the symbol that an independent decoder read back', () => {
-  // This exact matrix was decoded to LINK by a separately written decoder (own Galois field tables,
-  // own module map). The hash pins that verified output so a regression cannot go unnoticed.
-  const digest = createHash('sha256').update(rows(qrMatrix(LINK)).join('\n')).digest('hex');
+  // This exact matrix was decoded back to this text by a separately written decoder (own Galois
+  // field tables, own module map). The hash pins that verified output so a regression cannot go
+  // unnoticed. The text is a link from before the project was called Hale; it stays as it was read.
+  const verified = 'vitals://pair?s=https%3A%2F%2Fvitals.tail1a2b3.ts.net&c=ABCD2345';
+  const digest = createHash('sha256').update(rows(qrMatrix(verified)).join('\n')).digest('hex');
   assert.equal(digest, '4ba202352a2e3635d75d375b4f6522ecd089b2b9c04f3975fffc05b3691f7098');
 });
 

@@ -7,7 +7,7 @@ struct Connection: Codable, Equatable {
     let token: String
 }
 
-enum VitalsError: LocalizedError, Equatable {
+enum HaleError: LocalizedError, Equatable {
     case message(String)
     /// The server no longer accepts this phone's token.
     case revoked
@@ -26,7 +26,7 @@ enum ConnectionStore {
     private static var base: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "dev.vitals.connection",
+            kSecAttrService as String: "dev.hale.connection",
             kSecAttrAccount as String: "server",
         ]
     }
@@ -48,7 +48,7 @@ enum ConnectionStore {
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
-            throw VitalsError.message("The connection could not be saved in the Keychain (error \(status)).")
+            throw HaleError.message("The connection could not be saved in the Keychain (error \(status)).")
         }
     }
 
@@ -57,13 +57,13 @@ enum ConnectionStore {
     }
 }
 
-/// What the QR code on the server's pairing screen contains: vitals://pair?s=<server>&c=<code>
+/// What the QR code on the server's pairing screen contains: hale://pair?s=<server>&c=<code>
 struct PairingLink: Equatable {
     let server: URL
     let code: String
 
     init?(url: URL) {
-        guard url.scheme?.lowercased() == "vitals",
+        guard url.scheme?.lowercased() == "hale",
               url.host?.lowercased() == "pair",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let address = items.first(where: { $0.name == "s" })?.value,
@@ -77,7 +77,7 @@ struct PairingLink: Equatable {
         self.init(url: url)
     }
 
-    /// Accepts what a person types: "vitals.example.com", "192.168.1.20:4319", "abcd-2345".
+    /// Accepts what a person types: "hale.example.com", "192.168.1.20:4319", "abcd-2345".
     init?(server address: String, code: String) {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         while text.hasSuffix("/") { text.removeLast() }
@@ -129,7 +129,7 @@ enum Server {
         let body = try JSONSerialization.data(withJSONObject: ["code": link.code, "name": deviceName])
         let (data, status) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil, session: patient)
         guard status == 200, let reply = try? JSONDecoder().decode(PairReply.self, from: data) else {
-            throw VitalsError.message(message(from: data) ?? "The server did not accept this code (status \(status)).")
+            throw HaleError.message(message(from: data) ?? "The server did not accept this code (status \(status)).")
         }
         return Connection(server: link.server, token: reply.token)
     }
@@ -137,9 +137,9 @@ enum Server {
     static func send(_ batch: Batch, over connection: Connection) async throws {
         let body = try JSONEncoder().encode(batch)
         let (data, status) = try await post(connection.server.appendingPathComponent("ingest"), body: body, token: connection.token)
-        if status == 401 || status == 403 { throw VitalsError.revoked }
+        if status == 401 || status == 403 { throw HaleError.revoked }
         guard status == 200 else {
-            throw VitalsError.message(message(from: data) ?? "The server refused the data (status \(status)).")
+            throw HaleError.message(message(from: data) ?? "The server refused the data (status \(status)).")
         }
     }
 
@@ -158,9 +158,9 @@ enum Server {
         } catch {
             // Plain HTTP is only used for a server on the home network.
             let atHome = url.scheme == "http"
-                ? " It is on your home network: use the same Wi-Fi, and allow Vitals under Settings › Privacy & Security › Local Network."
+                ? " It is on your home network: use the same Wi-Fi, and allow Hale under Settings › Privacy & Security › Local Network."
                 : ""
-            throw VitalsError.message("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)")
+            throw HaleError.message("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)")
         }
     }
 

@@ -80,13 +80,13 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   // When the body signals poor recovery, pushing training volume is the wrong advice.
   const focusPillars = rec.status === 'off_track' ? open.filter((p) => p.id === 'recovery' || p.id === 'sleep') : open;
   const focus = stopped
-    ? [`No data since ${weekdayName(day)} ${day}. Open the Vitals app on the iPhone to sync; until then there is nothing to steer on today.`]
+    ? [`No data since ${weekdayName(day)} ${day}. Open the Hale app on the iPhone to sync; until then there is nothing to steer on today.`]
     : focusPillars.slice(0, 2).map((p) => p.action);
   if (focus.length === 0) {
     focus.push(
       pillars.some((p) => p.status === 'on_track')
         ? 'All tracked pillars are on track. Keep the routine; no change needed today.'
-        : 'Not enough data yet to steer on. Open the Vitals app on the iPhone to sync.',
+        : 'Not enough data yet to steer on. Open the Hale app on the iPhone to sync.',
     );
   }
 
@@ -322,9 +322,9 @@ function renderText(b) {
       ? 'never synced'
       : `last sync ${hours < 1 ? 'less than an hour' : hours < 48 ? `${Math.round(hours)}h` : `${Math.round(hours / 24)} days`} ago`;
   const out = [`Longevity briefing for ${b.weekday} ${b.date} (${sync})`];
-  if (b.last_sync == null) out.push('WARNING: no data yet. Ask the user to open the Vitals app on their iPhone to sync.');
+  if (b.last_sync == null) out.push('WARNING: no data yet. Ask the user to open the Hale app on their iPhone to sync.');
   else if (b.stopped) {
-    out.push(`WARNING: no data since ${weekdayName(b.as_of)} ${b.as_of}. The numbers below describe that day, not today. Ask the user to open the Vitals app on their iPhone to sync.`);
+    out.push(`WARNING: no data since ${weekdayName(b.as_of)} ${b.as_of}. The numbers below describe that day, not today. Ask the user to open the Hale app on their iPhone to sync.`);
   } else if (b.note) out.push(`Note: ${b.note}`);
   out.push('', 'FOCUS TODAY');
   b.focus.forEach((f, i) => out.push(`${i + 1}. ${f}`));

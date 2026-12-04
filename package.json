@@ -1,5 +1,5 @@
 {
-  "name": "vitals",
+  "name": "hale",
   "version": "1.0.0",
   "description": "Your four longevity pillars (sleep, cardio, strength, recovery) in every AI agent you use, from your own server.",
   "type": "module",

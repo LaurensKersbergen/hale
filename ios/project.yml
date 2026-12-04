@@ -1,6 +1,6 @@
 # Xcode project definition for XcodeGen (https://github.com/yonaskolb/XcodeGen).
-# Run `xcodegen` in this folder, then open Vitals.xcodeproj.
-name: Vitals
+# Run `xcodegen` in this folder, then open Hale.xcodeproj.
+name: Hale
 options:
   deploymentTarget:
     iOS: "17.0"
@@ -11,15 +11,15 @@ settings:
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
 targets:
-  Vitals:
+  Hale:
     type: application
     platform: iOS
     sources:
-      - Vitals
+      - Hale
     settings:
       base:
         # Bundle identifiers are unique worldwide: change this one if Xcode says it is taken.
-        PRODUCT_BUNDLE_IDENTIFIER: dev.vitals.app
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hale.app
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -27,22 +27,22 @@ targets:
     info:
       path: Support/Info.plist
       properties:
-        CFBundleDisplayName: Vitals
+        CFBundleDisplayName: Hale
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
-          - CFBundleURLName: dev.vitals.pair
+          - CFBundleURLName: dev.hale.pair
             CFBundleURLSchemes:
-              - vitals
-        NSHealthShareUsageDescription: Vitals reads sleep, steps, exercise minutes, workouts, resting heart rate, heart rate variability, VO2 max and body measurements, and sends them to the server you paired with. Nothing is sent anywhere else.
-        NSCameraUsageDescription: The camera reads the pairing code shown by your Vitals server.
-        NSLocalNetworkUsageDescription: Vitals sends your health data to your own server when it runs on your home network.
+              - hale
+        NSHealthShareUsageDescription: Hale reads sleep, steps, exercise minutes, workouts, resting heart rate, heart rate variability, VO2 max and body measurements, and sends them to the server you paired with. Nothing is sent anywhere else.
+        NSCameraUsageDescription: The camera reads the pairing code shown by your Hale server.
+        NSLocalNetworkUsageDescription: Hale sends your health data to your own server when it runs on your home network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     entitlements:
-      path: Support/Vitals.entitlements
+      path: Support/Hale.entitlements
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.background-delivery: true

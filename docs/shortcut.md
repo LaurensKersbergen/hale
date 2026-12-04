@@ -4,7 +4,7 @@ The iPhone app in [`ios/`](../ios) is the easy way to sync. This page is for whe
 
 ## 1. Get a send link
 
-In Vitals, open *Connections › Other source*, name it "Shortcut" and copy the send link. Or run `node vitals source Shortcut`. The link can only send data.
+In Hale, open *Connections › Other source*, name it "Shortcut" and copy the send link. Or run `node hale source Shortcut`. The link can only send data.
 
 ## 2. Build the shortcut
 

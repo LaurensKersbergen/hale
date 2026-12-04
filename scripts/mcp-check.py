@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connects to a Vitals server with the official MCP client, the way an assistant does.
+"""Connects to a Hale server with the official MCP client, the way an assistant does.
 
     pip install "mcp>=2"
     python scripts/mcp-check.py <server url> <owner key>
@@ -33,7 +33,7 @@ async def use(url, headers=None, sent=False):
     async with streamable_http_client(url, http_client=http) as streams:
         async with ClientSession(streams[0], streams[1]) as session:
             init = await session.initialize()
-            expect(init.server_info.name == "vitals", f"handshake, protocol {init.protocol_version}")
+            expect(init.server_info.name == "hale", f"handshake, protocol {init.protocol_version}")
             await session.send_ping()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
             expect(tools == ["get_longevity_briefing", "get_metrics", "get_workouts"], "three tools are offered", tools)
@@ -102,7 +102,7 @@ async def main():
         expect(not result.is_error, f"automatic version negotiation settles on {client.protocol_version}")
     print("Access control")
     await refused("no key is refused", f"{base}/mcp")
-    await refused("an unknown key is refused", f"{base}/mcp", {"Authorization": "Bearer vt_r_" + "x" * 40})
+    await refused("an unknown key is refused", f"{base}/mcp", {"Authorization": "Bearer hale_r_" + "x" * 40})
     await refused("a phone token cannot read", f"{base}/mcp", {"Authorization": f"Bearer {phone['token']}"})
     for made in (agent, phone):
         api("DELETE", f"/api/tokens/{made['id']}")

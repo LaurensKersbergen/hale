@@ -120,9 +120,9 @@ final class AppModel: ObservableObject {
                 problem = nil
                 lastSync = Date()
                 defaults.set(lastSync, forKey: Key.lastSync)
-            } catch VitalsError.revoked {
+            } catch HaleError.revoked {
                 disconnect()
-                problem = VitalsError.revoked.localizedDescription
+                problem = HaleError.revoked.localizedDescription
                 return
             } catch let error as HKError where error.code == .errorDatabaseInaccessible {
                 // The phone is locked: Health is encrypted until it is unlocked again.
@@ -138,7 +138,7 @@ final class AppModel: ObservableObject {
     /// When iOS says the time is up it has to be given back: an app that holds on to it is
     /// terminated, while one that lets go is suspended and carries on the next time it runs.
     private func beginBackgroundTime() {
-        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Vitals sync") { [weak self] in
+        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Hale sync") { [weak self] in
             // iOS calls this on the main thread.
             MainActor.assumeIsolated {
                 guard let self else { return }

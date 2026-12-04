@@ -94,7 +94,7 @@ function handleMessage(db, msg) {
       return reply({
         protocolVersion: PROTOCOL_VERSIONS.includes(wanted) ? wanted : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'vitals', title: 'Vitals (Apple Health)', version: '1.0.0' },
+        serverInfo: { name: 'hale', title: 'Hale (Apple Health)', version: '1.0.0' },
         instructions: INSTRUCTIONS,
       });
     }

@@ -20,7 +20,7 @@ jobs:
       - run: npm test
       - name: Start a server
         run: |
-          DATA_DIR="$RUNNER_TEMP/vitals" npm start &
+          DATA_DIR="$RUNNER_TEMP/hale" npm start &
           curl --silent --output /dev/null --retry 10 --retry-connrefused "$SERVER"
       - run: pip install mcp==2.3.0
       - run: python scripts/mcp-check.py "$SERVER" "$OWNER_KEY"
@@ -35,7 +35,7 @@ jobs:
           node-version: 22
       - name: Start a server
         run: |
-          DATA_DIR="$RUNNER_TEMP/vitals" npm start &
+          DATA_DIR="$RUNNER_TEMP/hale" npm start &
           curl --silent --output /dev/null --retry 10 --retry-connrefused "$SERVER"
       - run: ios/Checks/run.sh "$SERVER" "$OWNER_KEY"
 
