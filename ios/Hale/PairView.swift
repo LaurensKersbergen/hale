@@ -15,7 +15,7 @@ struct PairView: View {
             Spacer()
 
             Mark(size: 72)
-            Text("Vitals")
+            Text("Hale")
                 .font(.largeTitle.weight(.semibold))
                 .padding(.top, 20)
             Text("Sends the few Apple Health measurements that matter for a long, healthy life to your own server. Nothing else leaves this iPhone.")
@@ -56,7 +56,7 @@ struct PairView: View {
             .disabled(model.isPairing)
             .padding(.top, 16)
 
-            Text("Open your Vitals server in a browser and choose Pair iPhone to see the code.")
+            Text("Open your Hale server in a browser and choose Pair iPhone to see the code.")
                 .font(.footnote)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -112,7 +112,7 @@ private struct ScanSheet: View {
                     ContentUnavailableView(
                         "The camera is not available",
                         systemImage: "camera",
-                        description: Text("Allow camera access for Vitals in Settings, or enter the code by hand.")
+                        description: Text("Allow camera access for Hale in Settings, or enter the code by hand.")
                     )
                 }
             }
@@ -190,7 +190,7 @@ private struct ManualSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Server", text: $server, prompt: Text("vitals.example.com"))
+                    TextField("Server", text: $server, prompt: Text("hale.example.com"))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)

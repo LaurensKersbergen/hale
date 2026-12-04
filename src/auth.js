@@ -11,7 +11,8 @@ const LOGIN_MAX_FAILURES = 8;
 const LOGIN_MAX_FAILURES_TOTAL = 100;
 // No 0/O, 1/I/L or U, so a code can be read aloud and typed without doubt.
 const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
-const TOKEN_RE = /^vt_(r|w)_[A-Za-z0-9_-]{43}$/;
+// Keys made before the project was called Hale start with vt_ and stay valid.
+const TOKEN_RE = /^(?:hale|vt)_(r|w)_[A-Za-z0-9_-]{43}$/;
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const safeEqual = (a, b) => {
@@ -36,7 +37,7 @@ export function loadOwnerKey(dataDir, env = process.env) {
 }
 
 export function createAuth(db, ownerKey) {
-  const sessionSecret = createHmac('sha256', ownerKey).update('vitals-session-v1').digest();
+  const sessionSecret = createHmac('sha256', ownerKey).update('hale-session-v1').digest();
   const sign = (payload) => createHmac('sha256', sessionSecret).update(payload).digest('base64url');
   const failures = new Map();
   let recentFailures = [];
@@ -96,7 +97,7 @@ export function createAuth(db, ownerKey) {
     // Tokens are shown once; only their hash is stored.
     createToken(name, scope) {
       if (scope !== 'read' && scope !== 'write') throw new Error('scope must be "read" or "write"');
-      const token = `vt_${scope === 'read' ? 'r' : 'w'}_${randomBytes(32).toString('base64url')}`;
+      const token = `hale_${scope === 'read' ? 'r' : 'w'}_${randomBytes(32).toString('base64url')}`;
       const cleanName = String(name || '').trim().slice(0, 40) || (scope === 'read' ? 'agent' : 'iPhone');
       const info = db.run('INSERT INTO tokens (name, scope, hash, created) VALUES (?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000));
       return { id: Number(info.lastInsertRowid), name: cleanName, scope, token };

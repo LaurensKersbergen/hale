@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS samples (
@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 ) WITHOUT ROWID;
 `;
+
+// Where the database lives in a data folder. A folder from before the project was
+// called Hale holds vitals.db; it is carried over once, together with its journal.
+export function dbFile(dataDir) {
+  const file = join(dataDir, 'hale.db');
+  const old = join(dataDir, 'vitals.db');
+  if (!existsSync(file) && existsSync(old)) {
+    for (const ext of ['-wal', '-shm', '']) if (existsSync(old + ext)) renameSync(old + ext, file + ext);
+  }
+  return file;
+}
 
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });

@@ -7,7 +7,7 @@ export function openapi(baseUrl) {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'Vitals',
+      title: 'Hale',
       version: '1.0.0',
       description: "The owner's health data, limited to four longevity pillars: sleep, cardio, strength and recovery.",
     },

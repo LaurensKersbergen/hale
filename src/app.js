@@ -104,7 +104,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
     const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
     const token = auth.checkToken(pathToken || bearer);
-    const cookie = /(?:^|;\s*)vitals_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+    const cookie = /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
     return { owner: auth.validSession(cookie), token };
   };
 
@@ -112,7 +112,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     if (kind === 'owner' && who.owner) return;
     if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) return;
     if (who.token) throw new HttpError(403, `This token has "${who.token.scope}" access; this endpoint needs "${kind}".`);
-    throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="vitals"' });
+    throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
   };
 
   // Cookie-authenticated writes must come from this site itself.
@@ -220,10 +220,10 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
       if (result.error) throw new HttpError(401, 'Wrong owner key.');
       const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `vitals_session=${result.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${result.maxAge}${secure}` });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': `hale_session=${result.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${result.maxAge}${secure}` });
     }
     if (method === 'POST' && path === '/api/logout') {
-      return send(res, 200, { ok: true }, { 'Set-Cookie': 'vitals_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
     }
 
     // --- owner: management -------------------------------------------------
@@ -249,7 +249,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       if (method === 'POST' && path === '/api/pairing') {
         const { code, expires_in } = auth.createPairing();
         const server = phoneUrl(req);
-        return send(res, 201, { code, expires_in, server, reach: reachOf(server), link: `vitals://pair?s=${encodeURIComponent(server)}&c=${code}` });
+        return send(res, 201, { code, expires_in, server, reach: reachOf(server), link: `hale://pair?s=${encodeURIComponent(server)}&c=${code}` });
       }
       if (method === 'POST' && path === '/api/tokens') {
         const { name, scope } = await readJson(req);
@@ -282,7 +282,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message }, err.headers);
       if (err instanceof IngestError || err instanceof RangeError) return send(res, 400, { ok: false, error: err.message });
       // Never log the URL: MCP paths can contain a token.
-      console.error(`[error] ${req.method} ${new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/vt_[rw]_[\w-]+/, 'vt_***')}:`, dev ? err : err.message);
+      console.error(`[error] ${req.method} ${new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[rw]_[\w-]+/, 'hale_***')}:`, dev ? err : err.message);
       send(res, 500, { ok: false, error: 'Internal error.' });
     }
   };

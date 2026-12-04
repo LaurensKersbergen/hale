@@ -124,10 +124,10 @@ function renderLogin(message) {
   root.replaceChildren(
     h('main', { cls: 'login' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
-      h('h1', {}, 'Vitals'),
+      h('h1', {}, 'Hale'),
       h('p', { cls: 'muted' }, 'Your Apple Health data, for your own agents.'),
       form,
-      h('p', { cls: 'hint' }, 'The sign-in link is shown in the terminal where Vitals started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
+      h('p', { cls: 'hint' }, 'The sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
     ),
   );
   input.focus();
@@ -136,7 +136,7 @@ function renderLogin(message) {
 // ---------------------------------------------------------- pairing panel
 
 const REACH_NOTE = {
-  'this-device': 'This address only works on this computer. Open Vitals through an address your iPhone can reach, then pair again.',
+  'this-device': 'This address only works on this computer. Open Hale through an address your iPhone can reach, then pair again.',
   network: 'This is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.',
 };
 
@@ -147,7 +147,7 @@ function pairPanel({ onPaired } = {}) {
   const codeLine = h('code', { cls: 'pair-code' });
   const statusLine = h('div', { cls: 'live', 'aria-live': 'polite' });
   const reachLine = h('p', { cls: 'hint' });
-  const openLink = h('a', { cls: 'btn only-touch' }, 'Open in the Vitals app');
+  const openLink = h('a', { cls: 'btn only-touch' }, 'Open in the Hale app');
   let paired = null;
   let timers = [];
 
@@ -159,7 +159,7 @@ function pairPanel({ onPaired } = {}) {
       const matrix = qrMatrix(p.link);
       if (matrix) {
         const { d, size } = qrPath(matrix);
-        qrBox.replaceChildren(h('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Pairing code for the Vitals iPhone app' }, h('path', { d })));
+        qrBox.replaceChildren(h('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Pairing code for the Hale iPhone app' }, h('path', { d })));
       } else {
         qrBox.replaceChildren(h('p', { cls: 'muted small' }, 'This server address is too long for a code. Type the details in the app instead.'));
       }
@@ -199,7 +199,7 @@ function pairPanel({ onPaired } = {}) {
     qrBox,
     h('div', { cls: 'pair-text' },
       h('ol', { cls: 'steps' },
-        h('li', {}, h('strong', {}, 'Install Vitals on your iPhone.'), ' ',
+        h('li', {}, h('strong', {}, 'Install Hale on your iPhone.'), ' ',
           appUrl ? h('a', { href: appUrl, target: '_blank', rel: 'noopener' }, 'Get the app') : h('span', { cls: 'muted' }, 'Build it once from the ios folder; the README shows how.')),
         h('li', {}, h('strong', {}, 'Point your iPhone camera at the code.'), ' ', h('span', { cls: 'muted' }, 'Tap the link that appears and allow access to Health.')),
       ),
@@ -295,7 +295,7 @@ function linkPanel(scope, { onCreated } = {}) {
 function renderOnboarding() {
   const ob = state.onboarding;
   const finish = async () => {
-    localStorage.setItem('vitals-onboarded', '1');
+    localStorage.setItem('hale-onboarded', '1');
     state.onboarding = null;
     history.replaceState(null, '', '#/');
     await load().catch(() => {});
@@ -315,7 +315,7 @@ function renderOnboarding() {
     return h('main', { cls: 'onboarding' },
       dots,
       h('h1', {}, 'Connect your iPhone'),
-      h('p', { cls: 'lead' }, 'Vitals sends the few Apple Health measurements behind your four pillars to this server. Nothing else leaves your phone.'),
+      h('p', { cls: 'lead' }, 'Hale sends the few Apple Health measurements behind your four pillars to this server. Nothing else leaves your phone.'),
       h('div', { cls: 'card' }, panel.el),
       h('div', { cls: 'onboarding-foot' }, skip, next),
     );
@@ -456,7 +456,7 @@ function renderToday() {
 
   return h('main', { cls: 'page' },
     head,
-    behind && h('p', { cls: 'notice' }, `No data since ${asOf}. Open Vitals on your iPhone to sync.`),
+    behind && h('p', { cls: 'notice' }, `No data since ${asOf}. Open Hale on your iPhone to sync.`),
     !behind && h('section', {}, h('h2', { cls: 'section-title' }, 'Focus today'), h('ol', { cls: 'focus' }, focus)),
     h('section', {}, h('h2', { cls: 'section-title' }, behind ? `Pillars on ${asOf}` : 'Pillars'), h('ul', { cls: 'list' }, rows)),
     h('details', { cls: 'agent-view' }, h('summary', {}, 'What your agent sees'), h('pre', {}, b.text)),
@@ -619,7 +619,7 @@ function render() {
   cleanup?.();
   cleanup = null;
   if (state.onboarding) {
-    root.replaceChildren(h('div', { cls: 'shell shell-bare' }, h('div', { cls: 'brand brand-center' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Vitals'), renderOnboarding()));
+    root.replaceChildren(h('div', { cls: 'shell shell-bare' }, h('div', { cls: 'brand brand-center' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Hale'), renderOnboarding()));
     return;
   }
   const current = route();
@@ -629,7 +629,7 @@ function render() {
   root.replaceChildren(
     h('div', { cls: 'shell' },
       h('header', { cls: 'top' },
-        h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Vitals'),
+        h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Hale'),
         h('nav', { 'aria-label': 'Main' }, link('today', 'Today'), link('connections', 'Connections'), link('settings', 'Settings')),
       ),
       insecure && h('p', { cls: 'notice notice-bar' }, 'This address is public but not served over HTTPS, so keys and health data travel unprotected. Put HTTPS in front of the server.'),
@@ -660,7 +660,7 @@ async function start() {
   } catch (err) {
     return renderLogin(err.status === 401 ? '' : 'The server cannot be reached. Try again in a moment.');
   }
-  if (!hasData() && state.status.tokens.length === 0 && !localStorage.getItem('vitals-onboarded')) state.onboarding = { step: 1 };
+  if (!hasData() && state.status.tokens.length === 0 && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
   render();
 }
 

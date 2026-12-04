@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 @main
-struct VitalsApp: App {
+struct HaleApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {

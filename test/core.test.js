@@ -243,7 +243,7 @@ test('days the phone has not reported on are not read as days without sleep, ste
   assert.ok(later.pillars.every((p) => p.action == null));
   assert.deepEqual(status(later), status(fresh));
   assert.equal(later.focus.length, 1);
-  assert.match(later.focus[0], /No data since Fri 2026-11-27\. Open the Vitals app on the iPhone to sync/);
+  assert.match(later.focus[0], /No data since Fri 2026-11-27\. Open the Hale app on the iPhone to sync/);
   assert.match(later.text, /^Longevity briefing for Tue 2026-12-01 \(last sync 4 days ago\)\nWARNING: no data since Fri 2026-11-27\. The numbers below describe that day, not today\./);
   assert.doesNotMatch(later.text, /last night|today so far|this week|to go/);
   assert.match(later.text, /Sleep: night of 2026-11-27 /);
@@ -301,8 +301,8 @@ test('an empty database yields a briefing that asks for a sync', () => {
   assert.ok(b.pillars.every((p) => p.status === 'no_data'));
   assert.equal(b.stale, true);
   assert.match(b.text, /never synced/);
-  assert.match(b.focus[0], /Open the Vitals app on the iPhone to sync/);
-  assert.match(b.text, /Ask the user to open the Vitals app/);
+  assert.match(b.focus[0], /Open the Hale app on the iPhone to sync/);
+  assert.match(b.text, /Ask the user to open the Hale app/);
   assert.doesNotMatch(b.text, /automation|Shortcut/i);
 });
 

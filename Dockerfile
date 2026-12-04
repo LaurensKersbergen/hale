@@ -1,6 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json server.js vitals.js ./
+COPY package.json server.js hale.js ./
 COPY src ./src
 COPY public ./public
 ENV NODE_ENV=production DATA_DIR=/data PORT=4319

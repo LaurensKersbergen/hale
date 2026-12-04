@@ -90,7 +90,7 @@ actor HealthReader {
     }
 
     func authorize() async throws {
-        guard isAvailable else { throw VitalsError.message("Apple Health is not available on this device.") }
+        guard isAvailable else { throw HaleError.message("Apple Health is not available on this device.") }
         try await store.requestAuthorization(toShare: [], read: Set(sampleTypes.map { $0 as HKObjectType }))
     }
 
