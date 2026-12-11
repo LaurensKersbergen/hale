@@ -1,5 +1,6 @@
 import { METRICS, DAILY_METRICS } from './metrics.js';
 import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
+import { preference } from './priorities.js';
 
 export const MAX_DAYS = 1100;
 
@@ -29,8 +30,34 @@ export function requestedDay(db, value, name, now) {
 }
 
 // [{ day, value }] for one metric, inclusive range, oldest first.
-export function series(db, metric, from, to) {
-  return db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
+// For a few vitals a provider's own day value is as good as one Hale would work out, and
+// some providers send nothing else. Those fill the days Hale has no value of its own for.
+const PROVIDER_FILLS = new Set(['resting_hr', 'hrv_rmssd']);
+
+// Only the briefing asks for the fill: a table of day values stays what Hale computed, and
+// what a provider computed is read as such (computed_by: provider).
+export function series(db, metric, from, to, { fill = false } = {}) {
+  const own = db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
+  if (!fill || !PROVIDER_FILLS.has(metric)) return own;
+  const theirs = db.all(
+    `SELECT p.day, p.value, so.provider, so.device_type FROM provider_daily p LEFT JOIN sources so ON so.id = p.source_id
+     WHERE p.metric = ? AND p.day >= ? AND p.day <= ? ORDER BY p.day, p.updated DESC`,
+    metric, from, to,
+  );
+  if (theirs.length === 0) return own;
+  const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
+  const ownDays = new Set(own.map((r) => r.day));
+  const byDay = new Map(own.map((r) => [r.day, r]));
+  const rankOfDay = new Map();
+  for (const r of theirs) {
+    if (ownDays.has(r.day)) continue;
+    const rank = preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' });
+    if (!rankOfDay.has(r.day) || rank < rankOfDay.get(r.day)) {
+      rankOfDay.set(r.day, rank);
+      byDay.set(r.day, { day: r.day, value: r.value });
+    }
+  }
+  return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
 }
 
 // Two apps often save the same session: the app of the watch and Strava, for one. Sessions

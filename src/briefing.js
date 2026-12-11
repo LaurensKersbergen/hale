@@ -1,3 +1,4 @@
+import { getProfile } from './intensity.js';
 import { requestedDay, series, today as todayOf } from './query.js';
 import { addDays, dayDiff, hhmm, hm, localDay, weekdayIndex, weekdayName } from './time.js';
 
@@ -64,7 +65,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const stopped = behind && stale;
   const last7 = behind ? `the 7 days up to ${day}` : 'the last 7 days';
   const targets = getTargets(db);
-  const vals = (metric, fromOffset, toOffset = 0, base = day) => series(db, metric, addDays(base, fromOffset), addDays(base, toOffset));
+  const vals = (metric, fromOffset, toOffset = 0, base = day) => series(db, metric, addDays(base, fromOffset), addDays(base, toOffset), { fill: true });
   const nums = (metric, fromOffset, toOffset = 0, base = day) => vals(metric, fromOffset, toOffset, base).map((r) => r.value);
   // The week that is running now, whatever day the numbers stop.
   const daysLeft = 7 - weekdayIndex(asked);
@@ -166,13 +167,15 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   function cardio() {
     const parts = [aerobic(), steps(), fitness()];
     const known = parts.filter((x) => x.status !== 'no_data');
-    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: 'No exercise minutes, steps or VO2max received yet.' };
+    // Heart rate that cannot be judged yet is worth a line: it is one setting away from counting.
+    const hint = parts[0].hint ?? null;
+    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: hint ?? 'No exercise minutes, steps or VO2max received yet.' };
     const bySeverity = [...known].sort((a, b) => SEVERITY[a.status] - SEVERITY[b.status]);
     return {
       id: 'cardio',
       name: 'Cardio',
       status: bySeverity[0].status,
-      summary: known.map((x) => x.summary).join('; '),
+      summary: [...known.map((x) => x.summary), ...(hint ? [hint] : [])].join('; '),
       parts: Object.fromEntries(parts.map((x) => [x.id, x.status])),
       facts: Object.assign({}, ...known.map((x) => x.facts)),
       // The advice comes from the measure that is behind, not from one that is fine.
@@ -206,17 +209,43 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
 
   function aerobic() {
     const p = { id: 'aerobic' };
-    if (nums('exercise_min', -29).length === 0) return { ...p, status: 'no_data', summary: 'No exercise minutes in the last 30 days.' };
+    // Two ways to count the same thing: the device's own exercise minutes, or minutes Hale
+    // counts from heart rate, which mean the same on every device. Heart rate is used when
+    // the user asked for it, or when no device minutes arrived this week: a wearable without
+    // them, or the week after changing to one. Looking back further would keep counting on a
+    // device that is in a drawer.
+    const wanted = getProfile(db).exercise_minutes_from;
+    const hasDevice = nums('exercise_min', -29).length > 0;
+    const hasHeart = nums('intensity_min', -29).length > 0;
+    const fromHeart = hasHeart && (wanted === 'heart_rate' || (wanted === 'auto' && nums('exercise_min', -6).length === 0));
+    if (!fromHeart && !hasDevice) {
+      // Heart rate arrives but cannot be judged without a maximum to compare it with.
+      const waiting = !hasHeart && wanted !== 'device' && db.get("SELECT 1 AS x FROM samples WHERE metric = 'heart_rate' AND day >= ? LIMIT 1", addDays(day, -29));
+      return {
+        ...p,
+        status: 'no_data',
+        summary: 'No exercise minutes in the last 30 days.',
+        ...(waiting ? { hint: 'no exercise minutes yet: heart rate arrives, and with a birth year or a maximum heart rate (node hale profile) active minutes are counted from it' } : {}),
+      };
+    }
+    const minutes = fromHeart ? 'intensity_min' : 'exercise_min';
+    const what = fromHeart ? 'active min (from heart rate)' : 'exercise min';
     const goal = targets.aerobic_min_week;
-    const rolling = nums('exercise_min', -6).reduce((a, b) => a + b, 0);
-    const wtd = nums('exercise_min', monday, 0, asked).reduce((a, b) => a + b, 0);
+    const rolling = nums(minutes, -6).reduce((a, b) => a + b, 0);
+    const wtd = nums(minutes, monday, 0, asked).reduce((a, b) => a + b, 0);
     const status = rolling >= goal ? 'on_track' : rolling >= goal * 0.6 ? 'attention' : 'off_track';
     const remaining = Math.max(0, Math.round(goal - wtd));
     return {
       ...p,
       status,
-      summary: `${Math.round(rolling)} exercise min in ${last7} (target ${goal}/week)` + (stopped ? '' : `, this week so far ${Math.round(wtd)}`),
-      facts: { exercise_min_7d: round(rolling), exercise_min_this_week: round(wtd), exercise_min_to_go_this_week: remaining, days_left_in_week: daysLeft },
+      summary: `${Math.round(rolling)} ${what} in ${last7} (target ${goal}/week)` + (stopped ? '' : `, this week so far ${Math.round(wtd)}`),
+      facts: {
+        exercise_min_7d: round(rolling),
+        exercise_min_this_week: round(wtd),
+        exercise_min_to_go_this_week: remaining,
+        days_left_in_week: daysLeft,
+        ...(fromHeart ? { exercise_min_from: 'heart_rate' } : {}),
+      },
       action:
         remaining > 0
           ? `Cardio: ${remaining} exercise min to go this week (${plural(daysLeft, 'day')} left incl. today, about ${Math.ceil(remaining / daysLeft)} min/day).`
@@ -279,10 +308,16 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
 
   function recovery() {
     const p = { id: 'recovery', name: 'Recovery' };
-    const hrv = mean(nums('hrv', -6));
+    // HRV comes in two kinds that cannot be compared, SDNN and RMSSD; which one a person has
+    // depends on the device. The pillar follows the kind this week's readings are of, and
+    // compares it with the baseline of that same kind only.
+    const rmssd = nums('hrv_rmssd', -6).length > nums('hrv', -6).length;
+    const kind = rmssd ? 'hrv_rmssd' : 'hrv';
+    const other = rmssd ? 'hrv' : 'hrv_rmssd';
+    const hrv = mean(nums(kind, -6));
     const rhr = mean(nums('resting_hr', -6));
     if (hrv == null && rhr == null) return { ...p, status: 'no_data', summary: 'No HRV or resting heart rate in the last 7 days.' };
-    const hrvBaseVals = nums('hrv', -66, -7);
+    const hrvBaseVals = nums(kind, -66, -7);
     const rhrBaseVals = nums('resting_hr', -66, -7);
     const hrvBase = hrvBaseVals.length >= 14 ? mean(hrvBaseVals) : null;
     const rhrBase = rhrBaseVals.length >= 14 ? mean(rhrBaseVals) : null;
@@ -290,7 +325,10 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const rhrDelta = rhr != null && rhrBase ? rhr - rhrBase : null;
 
     const parts = [];
-    if (hrv != null) parts.push(`HRV 7-day average ${Math.round(hrv)} ms` + (hrvPct != null ? ` (${signed(hrvPct)}% vs 60-day baseline ${Math.round(hrvBase)})` : ''));
+    if (hrv != null) parts.push(`HRV${rmssd ? ' (RMSSD)' : ''} 7-day average ${Math.round(hrv)} ms` + (hrvPct != null ? ` (${signed(hrvPct)}% vs 60-day baseline ${Math.round(hrvBase)})` : ''));
+    // The baseline of the other kind says nothing about these numbers.
+    const restarted = hrv != null && hrvBase == null && nums(other, -66, -7).length >= 14;
+    if (restarted) parts.push(`HRV now arrives as ${rmssd ? 'RMSSD' : 'SDNN'}, which cannot be compared with the earlier ${rmssd ? 'SDNN' : 'RMSSD'}, so its baseline starts again (${hrvBaseVals.length} of 14 days)`);
     if (rhr != null) parts.push(`resting HR ${Math.round(rhr)} bpm` + (rhrDelta != null ? ` (${signed(rhrDelta)} vs baseline ${Math.round(rhrBase)})` : ''));
 
     let status = 'info';
@@ -304,7 +342,15 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       ...p,
       status,
       summary: parts.join('; '),
-      facts: { hrv_7d_ms: round(hrv), hrv_baseline_ms: round(hrvBase), hrv_change_pct: round(hrvPct), resting_hr_7d: round(rhr), resting_hr_baseline: round(rhrBase), resting_hr_delta: round(rhrDelta, 1) },
+      facts: {
+        hrv_7d_ms: round(hrv),
+        hrv_baseline_ms: round(hrvBase),
+        hrv_change_pct: round(hrvPct),
+        resting_hr_7d: round(rhr),
+        resting_hr_baseline: round(rhrBase),
+        resting_hr_delta: round(rhrDelta, 1),
+        ...(rmssd ? { hrv_kind: 'rmssd' } : {}),
+      },
       action:
         status === 'off_track'
           ? 'Recovery: HRV and/or resting heart rate are well off your baseline. Keep today easy (walking, mobility) and prioritise sleep tonight.'
