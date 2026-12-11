@@ -22,7 +22,7 @@ export function openapi(baseUrl) {
     info: {
       title: 'Hale',
       version: '1.0.0',
-      description: "The owner's health data: a briefing on four longevity pillars (sleep, cardio, strength, recovery) and the archive of every reading behind it.",
+      description: "The owner's health data: a briefing on four longevity pillars (sleep, cardio, strength, recovery) and the archive of every reading behind it. Every path under /api/ also answers under /api/v1/. On a server with several people, a key reaches the data of the person who made it and nobody else's.",
     },
     servers: [{ url: baseUrl }],
     components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } }, schemas: {} },

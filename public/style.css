@@ -353,3 +353,14 @@ table.values thead th { position: sticky; top: 0; background: var(--surface); fo
 }
 
 .setting > .setting-main { flex: 1 1 180px; }
+
+/* Joining, and the People part of Settings */
+.btn-danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
+.btn-danger:hover { background: color-mix(in srgb, var(--bad) 88%, var(--text)); }
+.login-wide { max-width: 440px; display: grid; gap: 14px; justify-items: center; }
+.login-wide h1 { margin: 0; }
+.login-wide .field { width: 100%; text-align: left; }
+.login-wide .notice { text-align: left; }
+.login .check { justify-content: center; }
+.hint .link { font-size: inherit; text-decoration: underline; }
+.login-wide .field-box code { white-space: normal; overflow-wrap: anywhere; }

@@ -12,6 +12,7 @@ import { newKey } from './src/secrets.js';
 import providersCli from './cli/providers.js';
 import readCli from './cli/read.js';
 import replayCli from './cli/replay.js';
+import usersCli from './cli/users.js';
 
 const USAGE = `Usage: node hale <command>
 
@@ -38,7 +39,8 @@ const USAGE = `Usage: node hale <command>
 
   --json                      print the server's answer as JSON, for scripts and agents
 
-The server is looked for on this computer. For one elsewhere, set HALE_URL and OWNER_KEY.`;
+The server is looked for on this computer. For one elsewhere, set HALE_URL and OWNER_KEY.
+On a server you joined with an invitation, set HALE_URL and HALE_KEY (your own key).`;
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
@@ -53,6 +55,8 @@ function fail(message) {
 }
 
 function ownerKey() {
+  // Someone who joined a server with an invitation signs in with their own key.
+  if (process.env.HALE_KEY) return process.env.HALE_KEY;
   if (process.env.OWNER_KEY) return process.env.OWNER_KEY;
   const file = join(resolve(process.env.DATA_DIR || './data'), 'owner-key');
   try {
@@ -345,7 +349,7 @@ const commands = {
 
 // Each part of Hale outside the core brings its own commands.
 let moreUsage = '';
-for (const part of [readCli, providersCli, replayCli]) {
+for (const part of [readCli, providersCli, replayCli, usersCli]) {
   const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base });
   Object.assign(commands, added.commands);
   moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';

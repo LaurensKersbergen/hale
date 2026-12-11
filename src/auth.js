@@ -1,21 +1,23 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { createFailureGate } from './ratelimit.js';
 
-const SESSION_DAYS = 30;
-const PAIRING_TTL_MS = 10 * 60_000;
-const PAIRING_MAX_FAILURES = 10;
+export const SESSION_DAYS = 30;
+export const PAIRING_TTL_MS = 10 * 60_000;
+export const PAIRING_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const LOGIN_MAX_FAILURES = 8;
 // A client can claim any address in X-Forwarded-For, so wrong keys are also counted together.
 const LOGIN_MAX_FAILURES_TOTAL = 100;
 // No 0/O, 1/I/L or U, so a code can be read aloud and typed without doubt.
-const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+export const PAIRING_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 // Keys made before the project was called Hale start with vt_ and stay valid.
-const TOKEN_RE = /^(?:hale|vt)_(r|w)_[A-Za-z0-9_-]{43}$/;
+export const TOKEN_RE = /^(?:hale|vt)_(r|w)_[A-Za-z0-9_-]{43}$/;
 
-const sha256 = (s) => createHash('sha256').update(s).digest('hex');
-const safeEqual = (a, b) => {
+export const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+// Compares in the same time whatever the two values are.
+export const safeEqual = (a, b) => {
   const x = createHash('sha256').update(a).digest();
   const y = createHash('sha256').update(b).digest();
   return timingSafeEqual(x, y);
@@ -39,10 +41,12 @@ export function loadOwnerKey(dataDir, env = process.env) {
 export function createAuth(db, ownerKey) {
   const sessionSecret = createHmac('sha256', ownerKey).update('hale-session-v1').digest();
   const sign = (payload) => createHmac('sha256', sessionSecret).update(payload).digest('base64url');
-  const failures = new Map();
-  let recentFailures = [];
+  const gate = createFailureGate({ max: LOGIN_MAX_FAILURES, maxTotal: LOGIN_MAX_FAILURES_TOTAL, windowMs: LOGIN_WINDOW_MS });
   let pairing = null;
-  let pairingFailures = [];
+  const pairingGate = createFailureGate({ max: PAIRING_MAX_FAILURES, windowMs: PAIRING_TTL_MS });
+  // Sessions that were signed out before they ran out: hash -> the time they would have ended.
+  // Kept in memory; a server with several people keeps them in its own database.
+  const ended = new Map();
 
   return {
     // A short-lived, single-use code that the phone app trades for its own
@@ -54,36 +58,38 @@ export function createAuth(db, ownerKey) {
       return { code, expires_in: PAIRING_TTL_MS / 1000 };
     },
 
-    redeemPairing(code, name, now = Date.now()) {
-      pairingFailures = pairingFailures.filter((t) => now - t < PAIRING_TTL_MS);
-      if (pairingFailures.length >= PAIRING_MAX_FAILURES) {
-        pairing = null;
-        return { error: 'throttled' };
-      }
-      const given = String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    // An address with too many wrong codes is refused before the code is looked at. Wrong
+    // codes are counted per address, and other people's wrong guesses never take the code away.
+    redeemPairing(code, name, now = Date.now(), client = 'unknown') {
+      if (pairingGate.blocked(client, now)) return { error: 'throttled' };
+      const given = (typeof code === 'string' ? code : '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (!pairing || now > pairing.expires || !safeEqual(given, pairing.code)) {
-        pairingFailures.push(now);
+        if (pairingGate.wait(client, now)) return { error: 'throttled' };
+        pairingGate.fail(client, now);
         return { error: 'invalid' };
       }
       pairing = null;
       return this.createToken(name || 'iPhone', 'write');
     },
 
-    // Returns a session cookie value or an error. Throttled per client address and in total.
+    // Returns a session cookie value or an error. Wrong keys are counted per client address
+    // and in total. An address over its own limit is refused before the key is compared, also
+    // with the right key. The total only refuses wrong keys: what other addresses did never
+    // keeps the right key out.
     login(key, clientId, now = Date.now()) {
-      recentFailures = recentFailures.filter((t) => now - t < LOGIN_WINDOW_MS);
-      if (recentFailures.length >= LOGIN_MAX_FAILURES_TOTAL) return { error: 'throttled' };
-      const f = failures.get(clientId);
-      if (f && f.count >= LOGIN_MAX_FAILURES && now - f.first < LOGIN_WINDOW_MS) return { error: 'throttled' };
+      const own = gate.blocked(clientId, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       if (typeof key === 'string' && safeEqual(key, ownerKey)) {
-        failures.delete(clientId);
-        const exp = String(Math.floor(now / 1000) + SESSION_DAYS * 86400);
-        return { session: `${exp}.${sign(exp)}`, maxAge: SESSION_DAYS * 86400 };
+        gate.pass(clientId);
+        // A session is named by the second it ends. One that was signed out a moment ago
+        // must not come back, so a new one then ends a second later.
+        let exp = Math.floor(now / 1000) + SESSION_DAYS * 86400;
+        while (ended.has(sha256(`${exp}.${sign(String(exp))}`))) exp++;
+        return { session: `${exp}.${sign(String(exp))}`, maxAge: SESSION_DAYS * 86400 };
       }
-      recentFailures.push(now);
-      if (!f || now - f.first >= LOGIN_WINDOW_MS) failures.set(clientId, { count: 1, first: now });
-      else f.count++;
-      if (failures.size > 10_000) failures.clear();
+      const wait = gate.wait(clientId, now);
+      if (wait) return { error: 'throttled', retryAfter: wait };
+      gate.fail(clientId, now);
       return { error: 'invalid' };
     },
 
@@ -91,14 +97,22 @@ export function createAuth(db, ownerKey) {
       if (typeof value !== 'string') return false;
       const [exp, mac] = value.split('.');
       if (!exp || !mac || !/^\d+$/.test(exp)) return false;
-      return safeEqual(mac, sign(exp)) && Number(exp) * 1000 > now;
+      return safeEqual(mac, sign(exp)) && Number(exp) * 1000 > now && !ended.has(sha256(value));
+    },
+
+    // Signing out ends the session here too, not only in the browser.
+    endSession(value, now = Date.now()) {
+      if (!this.validSession(value, now)) return false;
+      for (const [hash, exp] of ended) if (exp * 1000 <= now) ended.delete(hash);
+      ended.set(sha256(value), Number(value.split('.')[0]));
+      return true;
     },
 
     // Tokens are shown once; only their hash is stored.
     createToken(name, scope) {
       if (scope !== 'read' && scope !== 'write') throw new Error('scope must be "read" or "write"');
       const token = `hale_${scope === 'read' ? 'r' : 'w'}_${randomBytes(32).toString('base64url')}`;
-      const cleanName = String(name || '').trim().slice(0, 40) || (scope === 'read' ? 'agent' : 'iPhone');
+      const cleanName = (typeof name === 'string' ? name : '').trim().slice(0, 40) || (scope === 'read' ? 'agent' : 'iPhone');
       const info = db.run('INSERT INTO tokens (name, scope, hash, created) VALUES (?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000));
       return { id: Number(info.lastInsertRowid), name: cleanName, scope, token };
     },
@@ -109,6 +123,10 @@ export function createAuth(db, ownerKey) {
 
     revokeToken(id) {
       return db.run('DELETE FROM tokens WHERE id = ?', id).changes > 0;
+    },
+
+    revokeAllTokens() {
+      return Number(db.run('DELETE FROM tokens').changes);
     },
 
     // Returns { id, name, scope } for a valid token, otherwise null.

@@ -10,11 +10,12 @@ const RETENTION_LATE_AFTER = 3 * 86400;
 
 // How the server is doing, for its owner: what a dashboard would show, as one answer, with
 // the things that need attention spelled out. Counts and times only, never a health value.
-export function healthReport({ db, dataDir, file, version, now = Date.now() / 1000 }) {
+// owner limits the jobs to one person's; disk: false leaves the disk of the server out.
+export function healthReport({ db, dataDir, file, version, now = Date.now() / 1000, owner = null, disk: withDisk = true }) {
   const problems = [];
 
   let disk = null;
-  try {
+  if (withDisk) try {
     const s = statfsSync(dataDir);
     const total = s.blocks * s.bsize;
     const free = s.bavail * s.bsize;
@@ -53,7 +54,7 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
     if (c.status === 'reconnect') problems.push(`The connection to ${c.provider} needs a new sign-in.`);
   }
 
-  const jobs = listJobs();
+  const jobs = listJobs(owner);
   for (const j of jobs) if (j.status === 'failed') problems.push(`The job "${j.name}" failed: ${j.error}`);
 
   // How long readings are kept, and when that was last acted on.
