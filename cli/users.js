@@ -4,8 +4,9 @@
 // Return the lines for the usage text and the commands by name.
 //
 // Here: the people on a server that several people use. The holder of the owner key is the
-// admin: they see who is there, invite and remove. None of these commands shows what a
-// person stores, because the server has no way to ask for that.
+// admin: they see who is there, invite and remove, and make a reset code for someone who
+// lost their key. None of these commands shows what a person stores, because the server has
+// no way to ask for that.
 export default function commands(h) {
   const day = (epoch) => new Date(epoch * 1000).toISOString().slice(0, 10);
 
@@ -22,7 +23,8 @@ export default function commands(h) {
   return {
     usage: `  users                       who is on this server: name, role, joined, last delivery, size
   invite                      make an invitation code for one person (works once, for 7 days)
-  new-key <name|id> --yes     a new key for a member who lost theirs; the old one stops working
+  reset-code <name|id> --yes  a one-time code for a member who lost their key; they trade it
+                              for a new key on the sign-in page, within 24 hours
   remove-user <name|id> --yes remove a person and everything stored for them`,
     commands: {
       async users() {
@@ -35,6 +37,10 @@ export default function commands(h) {
           console.log(`  ${String(u.id).padStart(3)}   ${u.name.padEnd(width)}   ${u.role.padEnd(6)}   ${day(u.created)}   ${h.ago(u.last_delivery).padEnd(14)}   ${h.size(u.bytes)}`);
         }
         if (open.length) console.log(`\n${h.plural(open.length, 'invitation')} not used yet.`);
+        for (const u of users) {
+          if (u.reset?.state === 'open') console.log(`Reset code for ${u.name}: open, not used yet.`);
+          if (u.reset?.state === 'used') console.log(`Reset code for ${u.name}: used on ${day(u.reset.at)}.`);
+        }
       },
 
       async invite() {
@@ -45,17 +51,20 @@ export default function commands(h) {
         console.log('\nThey open the link, choose a name and get a key of their own. You will see that they joined, not what they store.');
       },
 
-      async 'new-key'() {
+      // You never get a key of theirs. You get a code; the server makes the new key and
+      // shows it to whoever redeems the code.
+      async 'reset-code'() {
         const wanted = h.rest.join(' ').trim();
-        if (!wanted) h.fail('Usage: node hale new-key <name|id> --yes\nnode hale users lists the people.');
+        if (!wanted) h.fail('Usage: node hale reset-code <name|id> --yes\nnode hale users lists the people.');
         const person = await pick(wanted);
         if (person.role === 'admin') h.fail('The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
-        if (!h.flags.has('--yes')) h.fail(`This replaces the key of ${person.name}: their current key stops working and they are signed out everywhere. Their data and connections stay. To go ahead: node hale new-key ${wanted} --yes`);
-        const made = await h.api('/api/admin/users/key', { method: 'POST', body: { id: person.id } });
+        if (!h.flags.has('--yes')) h.fail(`This makes a code that replaces the key of ${person.name} once someone redeems it. Until then nothing changes for them. Whoever redeems it gets their new key, so give it to them and to nobody else. To go ahead: node hale reset-code ${wanted} --yes`);
+        const made = await h.api('/api/admin/users/reset', { method: 'POST', body: { id: person.id } });
         if (h.asJson) return console.log(JSON.stringify(made));
-        console.log(`New key for ${made.name}. It is shown only now, and the old one no longer works.\n`);
-        console.log(h.table([['Key', made.key]]));
-        console.log('\nGive it to them and to nobody else. Whoever holds it can sign in as them, so keep no copy.');
+        console.log(`Reset code for ${made.name}. It works once, for 24 hours, and is shown only now.\n`);
+        console.log(h.table([['Code', made.code]]));
+        console.log(`\n${made.name} opens the sign-in page, chooses "I lost my key" and enters the code. The server then shows them a new key, and their old key and sign-ins stop working. Their data and connections stay.`);
+        console.log(`\nThe code is not a key, and you never see theirs. But whoever redeems the code gets the new key. If you redeemed it yourself you would be signed in as ${made.name}. They would notice: their key stops working, and their page says from then on that the key was replaced, and when.`);
       },
 
       async 'remove-user'() {

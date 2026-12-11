@@ -9,7 +9,7 @@ One service, one volume. `railway.json` in this repository sets the build, the h
 3. **Region**: pick an EU region in the service settings, before the first deploy.
 4. **Volume**: right-click the service › *Attach volume*, mount path `/data`. Without one the deploy fails and its log says why: nothing Hale stores would survive the next deploy.
 5. **Variable**: `OWNER_KEY`, a random value of 32 characters or more (`node hale rotate` prints one). It is your sign-in key. A short one or a placeholder stops the start. Add `TRUST_PROXY=1` as well: see [Behind Railway's proxy](#behind-railways-proxy-trust_proxy).
-6. **Networking** › *Generate domain*. Hale picks the address up from `RAILWAY_PUBLIC_DOMAIN`; set `PUBLIC_URL` only for a domain of your own.
+6. **Networking** › *Generate domain*. Hale picks the address up from `RAILWAY_PUBLIC_DOMAIN`. If you use a domain of your own, set `PUBLIC_URL` to it, for example `https://hale.example.com`. Hale needs one of the two: without a public address agents cannot sign in, and the log says so at start.
 7. Open the address, sign in with `OWNER_KEY`, pair the phone.
 
 Two things you do not have to set:
@@ -29,7 +29,7 @@ node hale health      # version, disk, deliveries, and what needs attention
 
 Railway puts a proxy in front of the service, so every request reaches Hale from the proxy's address. Wrong sign-in keys and wrong invitation codes are counted per address. Without help, everyone would share one count, and eight wrong keys from a stranger would get your own typing mistake refused for 15 minutes. The right key always signs in.
 
-Set the variable `TRUST_PROXY=1`. Hale then takes the caller's address from the last entry of `X-Forwarded-For`, which is the one the proxy wrote. Set it only when a proxy really is in front: on a server that is reached directly, anyone can write that header and pick a fresh address for every guess. Hale ignores the header unless the variable is `1`. Either way no more than a hundred wrong keys are accepted in 15 minutes in total.
+Set the variable `TRUST_PROXY=1`. Hale then takes the caller's address from the last entry of `X-Forwarded-For`, which is the one the proxy wrote, and believes `X-Forwarded-Proto`. Set it only when a proxy really is in front: on a server that is reached directly, anyone can write that header and pick a fresh address for every guess. Hale ignores the header unless the variable is `1`. Either way no more than a hundred wrong keys are accepted in 15 minutes in total.
 
 ## Releasing
 

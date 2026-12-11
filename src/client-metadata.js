@@ -15,17 +15,25 @@ const CACHE_MIN = 60;
 const CACHE_MAX = 86400;
 const CACHE_ENTRIES = 200;
 
+// The blocks of the IANA IPv4 Special-Purpose Address Registry, and multicast (224.0.0.0/4,
+// which has a registry of its own). A few of them can be reached from anywhere (the AS112
+// and relay anycast blocks); no client keeps its metadata document there, so they are not
+// counted as public either.
 function publicIPv4(address) {
   const [a, b, c] = address.split('.').map(Number);
-  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-  if (a === 100 && b >= 64 && b <= 127) return false;
-  if (a === 169 && b === 254) return false;
-  if (a === 172 && b >= 16 && b <= 31) return false;
-  if (a === 192 && b === 168) return false;
-  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
-  if (a === 198 && (b === 18 || b === 19)) return false;
-  if (a === 198 && b === 51 && c === 100) return false;
-  if (a === 203 && b === 0 && c === 113) return false;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false; // this network, private, loopback, multicast, reserved, broadcast
+  if (a === 100 && b >= 64 && b <= 127) return false; // 100.64.0.0/10 shared address space
+  if (a === 169 && b === 254) return false; // link local
+  if (a === 172 && b >= 16 && b <= 31) return false; // private
+  if (a === 192 && b === 168) return false; // private
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false; // 192.0.0.0/24 protocol assignments, 192.0.2.0/24 documentation
+  if (a === 192 && b === 31 && c === 196) return false; // AS112
+  if (a === 192 && b === 52 && c === 193) return false; // AMT
+  if (a === 192 && b === 88 && c === 99) return false; // 6to4 relay anycast, deprecated
+  if (a === 192 && b === 175 && c === 48) return false; // AS112 direct delegation
+  if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking
+  if (a === 198 && b === 51 && c === 100) return false; // documentation
+  if (a === 203 && b === 0 && c === 113) return false; // documentation
   return true;
 }
 
@@ -53,8 +61,13 @@ export function isPublicAddress(address) {
   if (g.slice(0, 5).every((n) => n === 0) && (g[5] === 0xffff || g[5] === 0)) return g[5] === 0xffff && publicIPv4(v4);
   if (g[0] === 0x64 && g[1] === 0xff9b) return false;
   if ((g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00) return false;
-  if (g[0] === 0x2002 || (g[0] === 0x2001 && (g[1] === 0 || g[1] === 0xdb8))) return false;
-  // Only global unicast, 2000::/3.
+  // Inside 2000::/3, the blocks of the IANA IPv6 Special-Purpose Address Registry: 6to4,
+  // 2001::/23 (Teredo, benchmarking, ORCHID and the other protocol assignments),
+  // documentation (2001:db8::/32 and 3fff::/20) and AS112 (2620:4f:8000::/48).
+  if (g[0] === 0x2002 || (g[0] === 0x2001 && (g[1] < 0x200 || g[1] === 0xdb8))) return false;
+  if (g[0] === 0x3fff && g[1] < 0x1000) return false;
+  if (g[0] === 0x2620 && g[1] === 0x4f && g[2] === 0x8000) return false;
+  // Only global unicast, 2000::/3. Everything else in the registry lies outside it.
   return (g[0] & 0xe000) === 0x2000;
 }
 
@@ -150,14 +163,18 @@ export function fetchDocument(url, { lookup = dnsLookup, request = https.request
 // Looks clients up by the address of their document, and remembers each answer for as long
 // as the document allows (between a minute and a day).
 //   resolve(id) -> { id, name, redirectUris } or throws an Error with a short reason
+// An error about the address itself has "local" set. Every other error says something about
+// what the other server answered, and is not for a caller nobody knows.
+//   beforeFetch  called when the document really has to be fetched; may throw to stop that
 export function createDocumentClients({ fetch = fetchDocument } = {}) {
   const cache = new Map();
   return {
-    async resolve(id, now = Date.now()) {
+    async resolve(id, now = Date.now(), { beforeFetch = () => {} } = {}) {
       const url = clientIdUrl(id);
-      if (!url) throw new Error('This client id is not an address a client metadata document can be at: it needs https, a path, and no port, fragment or sign-in part.');
+      if (!url) throw Object.assign(new Error('This client id is not an address a client metadata document can be at: it needs https, a path, and no port, fragment or sign-in part.'), { local: true });
       const hit = cache.get(id);
       if (hit && hit.until > now) return hit.client;
+      beforeFetch();
       const { document, maxAge } = await fetch(url);
       if (!document || typeof document !== 'object' || document.client_id !== id) throw new Error('The client metadata document names another client id than its own address.');
       if (typeof document.client_name !== 'string' || !document.client_name.trim()) throw new Error('The client metadata document has no client_name.');
