@@ -98,6 +98,9 @@ async function bootSeveral({ dataDir = mkdtempSync(join(tmpdir(), 'hale-oauth-')
   const base = `http://127.0.0.1:${server.address().port}`;
   const c = client(base);
   const admin = await c.signIn(OWNER_KEY);
+  // The admin agrees to the storing of their own health data, as the page asks of them once
+  // someone else is on the server. Without it the server stores and shows nothing for them.
+  assert.equal((await admin('/api/consent', { method: 'POST', body: { consent: true } })).status, 200);
   const member = async (name) => {
     const invitation = (await admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
     const joined = await c.call('/api/join', { method: 'POST', body: { code: invitation.code, name, consent: true } });

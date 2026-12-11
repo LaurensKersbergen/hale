@@ -4,7 +4,7 @@
 
 Last changed: [DECISION: date this statement takes effect]
 
-Version: draft-1
+Version: draft-2
 
 This statement covers the hosted Hale service at [DECISION: address of the hosted service] and the Hale iPhone app when it is paired with that service.
 
@@ -42,10 +42,10 @@ This list was made from the code of version 3.0. It names what the server keeps,
 | Readings from Apple Health | What the iPhone app sends, limited to the kinds you allow in iOS. The app can ask for about 120 kinds of measurements, plus sleep, mindful minutes, workouts, meals and the cycle log. That includes activity, heart, body measurements, breathing, walking and running, hearing, and nutrition. It also includes kinds that say a lot about a person, when your Health app holds them: blood glucose, blood pressure, insulin delivery, inhaler use, atrial fibrillation burden, basal body temperature, blood alcohol, alcoholic drinks and falls. The cycle log is what Apple Health files under cycle tracking: menstrual flow, bleeding between periods, ovulation and progesterone test results, cervical mucus, contraceptive, pregnancy, pregnancy test results, lactation, and the notices about irregular, infrequent or prolonged periods. |
 | What the app does not ask for | Clinical records, sexual activity records, medications, symptoms, ECG recordings, and the route of a workout. Cycle tracking, pregnancy and basal body temperature are asked for, as the row above says. |
 | With each reading | The time, the time zone offset it was taken in, the unit, the id Apple Health gave it, and what measured it: the name of the device or app, its model, maker, software version and app id. A device name can hold a first name, such as "Anna's Apple Watch". |
-| Readings from Fitbit, only when you connect it | Fetched from your Google account through the Google Health API: steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. |
+| Readings from Fitbit, only when you connect it | Fetched from your Google account through the Google Health API: steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. Each fetch is also kept in its original form, as the row *The payload as it arrived* says. |
 | Readings from another source | Whatever a script or device of yours posts with a send link. |
 | Day values | Totals and averages per day that Hale works out from your readings, and day values and scores that a provider worked out itself. |
-| The payload as it arrived | Each delivery from the app or a send link is also kept in its original form, compressed, so it can be read again later. This can be switched off under *Settings › Keep original payloads*. A file you upload by hand is not copied. |
+| The payload as it arrived | Each delivery from the app or a send link, and each fetch from Fitbit, is also kept in its original form, compressed, so it can be read again later. A file you upload by hand is not copied. A payload holds every record in it as it was sent. A record you delete at the source later is removed from your readings, but it stays inside the stored payload until that payload goes. A payload goes when the period under *Settings › How long to keep readings* has passed, when you forget its source, or when you delete all health data. To remove the stored payloads now and keep your readings: *Settings › Keep original payloads › Turn off*, and choose to remove the payloads stored so far. Turning it off without that only stops new payloads from being kept. |
 | The delivery log | One line per delivery or fetch: which source delivered, when, what started it (for example new data on the phone, or the app being opened), how many records, and an error if it failed. |
 
 ### Settings and account
@@ -62,7 +62,7 @@ This list was made from the code of version 3.0. It names what the server keeps,
 
 | What | Detail |
 | --- | --- |
-| Session cookie | One cookie, `hale_session`, keeps you signed in on the web page for 30 days. It is needed for the page to work. There are no other cookies. |
+| Cookies | Two, both set by the server itself and both needed for the page to work. `hale_session` keeps you signed in on the web page for 30 days, or until you sign out. `hale_connect` is set only when you connect Fitbit: it ties the sign-in at Google to the browser that started it, holds a random value, lasts 10 minutes at most, and is removed when the sign-in is done or refused. Scripts on the page cannot read either one. There are no other cookies. |
 | Server log | The server writes counts, names of sources and durations. By default it logs only requests that take more than two seconds: method, the first part of the path, status and time. The code never writes a key or a health value to the log, and it masks keys in paths. |
 | Network addresses | After a wrong sign-in the server remembers the address it came from for 15 minutes, in memory only, to stop guessing. It is not written to disk. The host may keep its own request logs with network addresses: [DECISION: what the host logs and for how long]. |
 
@@ -78,7 +78,7 @@ No analytics. No advertising identifiers. No third-party scripts on the web page
 
 We store your data for one purpose: to keep it for you and show it to you and to the agents and tools you connect.
 
-- **Health data:** your explicit consent (GDPR article 9(2)(a), with article 6(1)(a)). You give it when you create your account and again in iOS when you choose what the app may read. [DECISION: where in sign-up the consent is asked and how it is recorded] In version 3.0 the join screen asks for it with a box that is not ticked for you, and the server refuses to make an account without it. The server stores the moment you agreed and the version of this statement.
+- **Health data:** your explicit consent (GDPR article 9(2)(a), with article 6(1)(a)). You give it when you create your account and again in iOS when you choose what the app may read. [DECISION: where in sign-up the consent is asked and how it is recorded] In version 3.0 the join screen asks for it with a box that is not ticked for you, and the server refuses to make an account without it. The server stores the moment you agreed and the version of this statement. Someone who had an account before consent was asked is asked once, after signing in. Until they agree the server stores nothing new for them, fetches nothing for them, and shows nothing to them or to their agents; a phone that sends is refused and keeps its data. They can still take their data out, remove it, and remove their account. The hosted service lets nobody join while this statement is a draft with open decisions.
 - **Account, keys, logs and the sign-in guard:** [DECISION: basis to confirm with the lawyer, for example performance of the agreement with you (article 6(1)(b)) and our legitimate interest in keeping the service secure (article 6(1)(f))]
 
 You can take back your consent at any time. It is as easy as giving it: remove your account under *Settings*. Taking it back does not undo what happened before.
@@ -132,11 +132,11 @@ We do not sell your data. We do not share it with advertisers or data brokers. W
 | Right | How, in Hale |
 | --- | --- |
 | See and take out your data (articles 15 and 20) | *Settings › Export everything* gives you your health data, the delivery log and your settings as one file of JSON lines, readable without Hale. Tick *Include the original payloads* to get those as well. Keys and credentials are left out. Your name and the record of your consent are not in the file; the page shows both under *Settings › Session*. |
-| Remove everything (article 17) | *Settings › Remove my account* removes your database file, your keys and your account. It asks for your key once more. Removed rows are overwritten in the file, not only marked as free. |
-| Remove only the health data | *Settings › Delete all health data* removes every reading, the stored payloads and the delivery log. It keeps your account, targets, profile and connections. |
+| Remove everything (article 17) | *Settings › Remove my account* removes your database file, your keys and your account. It asks for your key once more. Removed rows are overwritten in the file, not only marked as free, and the log file the database keeps next to it is emptied after a removal. |
+| Remove only the health data | *Settings › Delete all health data* removes every reading, the stored payloads and the delivery log. It keeps your account, the record of your consent, targets, profile and connections. |
 | Remove what one source sent | *Sources*, then *Forget* next to the source. |
 | Limit how long data is kept | *Settings › How long to keep readings*. |
-| Correct something (article 16) | Hale shows what your devices measured and has no editor for readings. Correct or delete it at the source. A reading you delete in Apple Health is removed from the server at the next sync, when it was sent as a single reading. You can change your profile and targets under *Settings*. For anything else, write to us. |
+| Correct something (article 16) | Hale shows what your devices measured and has no editor for readings. Correct or delete it at the source. A reading you delete in Apple Health is removed from your readings on the server at the next sync, when it was sent as a single reading. The stored payload it arrived in still holds it: the row *The payload as it arrived* above says until when, and how to remove the payloads now. You can change your profile and targets under *Settings*. For anything else, write to us. |
 | Stop an agent or a source | *Connections › Revoke*. On the iPhone: *Disconnect*. |
 | Take back consent (article 7(3)) | Remove your account. To stop new data only, disconnect your sources. |
 | Restrict or object (articles 18 and 21) | Write to [DECISION: contact address]. |

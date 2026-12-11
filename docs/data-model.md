@@ -18,7 +18,7 @@ One SQLite file per person. The admin's file is `data/hale.db`; everyone who joi
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
 | `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type` (`*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
 | `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `window_start`, `window_end`, `error`, `raw_id` |
-| `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`). Parsing can be redone from it |
+| `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`): deliveries from a phone or a send link, and fetches from Fitbit. Parsing can be redone from it. A record the source deleted later is removed from `samples`, `workouts` and `events`, and stays inside the payload it arrived in until that payload goes |
 | `connections` | An account at a provider that Hale fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
 | `tokens`, `settings` | Keys of agents and sources (hashed), and settings. `key_in_link` (`on` unless set to `off`) says whether a key may be part of a link, an agent link or a send link |
 | `oauth_grants` | An agent this person approved through OAuth sign-in: `client_id`, `client_name` (what the app called itself), `resource` (the MCP address its tokens are for), `scope` (`read`), `created`, `last_used` |
@@ -122,7 +122,9 @@ Both are `events`. The iPhone app sends a food entry that Apple Health groups as
 
 ## Removing data
 
-Every database is opened with `PRAGMA secure_delete = ON`: a removed row is overwritten with zeros in the file. Before an upgrade changes a database, a copy is put next to it as `hale.db.before-upgrade`. The server removes that copy after 14 days (at the daily round and whenever the database is opened), and `GET /api/health` reports it as `upgrade_copy` (`bytes`, `made`, `remove_after`) while it exists.
+Every database, `system.db` included, is opened with `PRAGMA secure_delete = ON`: a removed row is overwritten with zeros in the file. After every removal the write-ahead log next to the file is folded in and emptied (`wal_checkpoint(TRUNCATE)`), so the removed rows are not left there either: after deleting all health data, forgetting a source, a retention run, a delivery that deletes records, removing stored payloads, disconnecting Fitbit, and in `system.db` after removing a person, an invitation, a reset code, a session or a key. A download that is still reading holds this up; the server tries again until the download is done, for at most ten minutes, then writes a warning to the log, and `GET /api/health` says so (`removal`, and a line in `problems`). Before an upgrade changes a database, a copy is put next to it as `hale.db.before-upgrade`, and the database records the time (`upgraded_at` in `settings`). The server removes that copy once both that time and the date on the file are 14 days old (at the daily round and whenever the database is opened), and `GET /api/health` reports it as `upgrade_copy` (`bytes`, `made`, `remove_after`) while it exists.
+
+A stored payload keeps every record as it was sent, also one that the source deleted later (see `raw` above). `PUT /api/raw-storage` with `{ "enabled": false, "remove": true }` removes all stored payloads at once and keeps the readings; the delivery log stays, without its pointers to the payloads, and nothing can be replayed after that. *Settings › Keep original payloads › Turn off* offers the same. Without `remove` it only stops new payloads from being kept.
 
 On an install of one person without `system.db`, the record of consent is the setting `consent` (`{ at, version }`) in that person's own file.
 

@@ -23,14 +23,14 @@ const OWNER_KEY = 'test-owner-key-0123456789';
 const iso = (d) => new Date(d).toISOString().slice(0, 19) + '+00:00';
 const bearer = (t) => ({ authorization: `Bearer ${t}` });
 // What /api/me says about who is signed in. Next to it there is the record of consent and
-// nothing else; that record has tests of its own in consent.test.js.
+// nothing else; that record has tests of its own in launch.test.js.
 const nameAndRole = ({ name, role, ...rest }) => {
   assert.deepEqual(Object.keys(rest), ['consent']);
   return { name, role };
 };
 
 // A server with several people, on a data folder of its own.
-async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), app = {}, accounts: accountOptions = {} } = {}) {
+async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), app = {}, accounts: accountOptions = {}, adminConsent = true } = {}) {
   const accounts = openAccounts({ dataDir, ownerKey: OWNER_KEY, ...accountOptions });
   const secrets = createSecrets({ current: 'm'.repeat(40) });
   const server = createServer(createApp({ accounts, secrets, dataDir, trustProxy: false, ...app }));
@@ -57,6 +57,9 @@ async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), a
     return as;
   };
   const admin = await signIn(OWNER_KEY);
+  // The admin agrees to the storing of their own health data, as the page asks of them once
+  // someone else is on the server. Without it the server stores and shows nothing for them.
+  if (adminConsent) assert.equal((await admin('/api/consent', { method: 'POST', body: { consent: true } })).status, 200);
   // Invites and joins a member. Answers their key, their id and a way to call as them.
   const member = async (name) => {
     const invitation = (await admin('/api/admin/invitations', { method: 'POST', body: {} })).json;

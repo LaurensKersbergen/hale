@@ -329,6 +329,8 @@ export async function disconnect({ db, secrets, fetch = globalThis.fetch }) {
     revoked = res.ok;
   } catch {}
   db.run('DELETE FROM connections WHERE provider = ?', PROVIDER);
+  // The account name and the stored tokens must not stay behind in the write-ahead log.
+  db.foldLog();
   return { ok: true, revoked };
 }
 

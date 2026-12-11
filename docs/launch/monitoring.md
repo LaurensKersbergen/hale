@@ -39,7 +39,7 @@ All through the environment.
 | --- | --- |
 | `HALE_URL` | The address of the server. Required. |
 | `OWNER_KEY` | Optional. With it, the script also asks `/api/health`. |
-| `ALERT_URL` | Optional. On a problem, the line is sent there as a `POST` with a plain text body. |
+| `ALERT_URL` | Optional. On a problem, the line is sent there as a `POST` with a plain text body. The script hands the address to curl on standard input, so it does not show in the process list. |
 | `WATCH_TIMEOUT` | Seconds to wait for each answer. Default 20. |
 
 `ALERT_URL` fits any service that takes a plain text `POST` and turns it into a push message or a chat message. A service that wants JSON needs a small relay in between.

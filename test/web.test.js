@@ -27,7 +27,10 @@ const chrome = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/c
 let browser = null;
 if (!skip) {
   try {
-    browser = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), args: ['--no-sandbox'] });
+    // The tests do not call the internet, and neither does the browser they drive. Left to
+    // itself Chrome asks accounts.google.com about a signed-in account when it starts. With
+    // these two flags it goes through no proxy and can find no host but this computer.
+    browser = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), args: ['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] });
   } catch (err) {
     skip = `No browser could be started: ${String(err.message).split('\n')[0]}`;
   }
@@ -539,3 +542,59 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
 });
 
 test.after(() => browser?.close());
+
+test('consent for health data comes first: before the page, and before an agent is approved', { skip: skip || false }, async (t) => {
+  // Run as a service: the one person here is asked too, and has not answered yet.
+  const db = openDb(':memory:');
+  const auth = createAuth(db, KEY);
+  const send = auth.createToken('iPhone', 'write').token;
+  const server = createServer(createApp({ db, auth, hosted: true }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    server.close();
+  });
+  const failed = [];
+  page.on('response', (res) => res.status() >= 400 && res.status() !== 401 && failed.push(`${res.status()} ${new URL(res.url()).pathname}`));
+  page.on('pageerror', (e) => failed.push(String(e)));
+
+  const redirect = `${base}/healthz`;
+  const registered = await (await fetch(`${base}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Reader', redirect_uris: [redirect] }) })).json();
+  const query = new URLSearchParams({ response_type: 'code', client_id: registered.client_id, redirect_uri: redirect, state: 's', code_challenge: createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url'), code_challenge_method: 'S256', resource: `${base}/mcp` });
+
+  await t.test('an agent asks: the person signs in and is asked for consent, not for approval', async () => {
+    await page.goto(`${base}/oauth/authorize?${query}`);
+    await page.fill('#owner-key', KEY);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('#data-consent');
+    assert.equal(await page.locator('#consent-approve').count(), 0, 'no agent is approved before consent');
+    assert.match(await page.locator('main').innerText(), /Deleting all health data under Settings removes the data, and keeps the record that you agreed/);
+    // The server holds off meanwhile: a phone is refused and nothing is stored.
+    const refused = await fetch(`${base}/ingest`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${send}` }, body: JSON.stringify({ samples: [{ metric: 'steps', start: new Date(Date.now() - 7200_000).toISOString(), end: new Date(Date.now() - 3600_000).toISOString(), value: 100 }] }) });
+    assert.equal(refused.status, 403);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM samples').n, 0);
+  });
+
+  await t.test('after agreeing, the approval screen for the agent follows', async () => {
+    await page.check('#data-consent');
+    await page.locator('#consent-continue').click();
+    await page.waitForSelector('#consent-approve');
+    assert.equal(await page.locator('#consent-client').innerText(), 'Reader');
+    assert.equal((await (await page.request.get(`${base}/api/me`)).json()).consent.needed, false);
+  });
+
+  await t.test('without an agent waiting, the page itself follows the consent screen', async () => {
+    db.run("DELETE FROM settings WHERE key = 'consent'");
+    await page.goto(`${base}/`);
+    await page.waitForSelector('#data-consent');
+    assert.equal(await page.locator('.shell').count(), 0);
+    await page.check('#data-consent');
+    await page.locator('#consent-continue').click();
+    await page.waitForSelector('.shell, .onboarding');
+  });
+
+  await t.test('the page asked the server for nothing it refuses', () => assert.deepEqual(failed, []));
+});
