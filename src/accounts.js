@@ -14,6 +14,7 @@ import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { PAIRING_ALPHABET, PAIRING_MAX_FAILURES, PAIRING_TTL_MS, SESSION_DAYS, TOKEN_RE, createAuth, safeEqual, sha256 } from './auth.js';
 import { dbFile, openDb } from './db.js';
+import { ACCESS_RE, REFRESH_RE, createClients, createGrants } from './oauth.js';
 import { createFailureGate } from './ratelimit.js';
 
 const INVITATION_DAYS = 7;
@@ -145,7 +146,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         return done;
       },
       revokeAllTokens() {
-        run("DELETE FROM token_index WHERE user_id = ? AND kind = 'token'", user.id);
+        // Only the keys: what an agent got by signing in is listed here too, and ends elsewhere.
+        for (const row of db.all('SELECT hash FROM tokens')) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', row.hash, user.id);
         return base.revokeAllTokens();
       },
       checkToken: (token) => base.checkToken(token),
@@ -159,6 +161,17 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         return { code, expires_in: PAIRING_TTL_MS / 1000 };
       },
     };
+  }
+
+  // One person's agents that signed in through OAuth, with the index kept in step. A token
+  // leaves the index when it ends, so the index does not grow with every hour an agent works.
+  function grantsFor(user, db) {
+    return createGrants(db, {
+      index: (hash, expires) => run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'token', ?) ON CONFLICT(hash) DO NOTHING", hash, user.id, expires * 1000),
+      unindex(hashes) {
+        for (const hash of hashes) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', hash, user.id);
+      },
+    });
   }
 
   function shut(entry) {
@@ -184,7 +197,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     let entry = open.get(user.id);
     if (!entry) {
       const db = openDb(fileOf(user));
-      entry = { db, auth: authFor(user, db), refs: 0, pinned: user.role === 'admin', doomed: null };
+      entry = { db, auth: authFor(user, db), grants: grantsFor(user, db), refs: 0, pinned: user.role === 'admin', doomed: null };
       open.set(user.id, entry);
       if (onOpen) onOpen(db, user);
     } else {
@@ -197,6 +210,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     return {
       db: entry.db,
       auth: entry.auth,
+      grants: entry.grants,
       user,
       release() {
         if (!held) return;
@@ -218,6 +232,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const handle = acquire(user);
       try {
         for (const row of handle.db.all('SELECT hash FROM tokens')) index(row.hash, user.id);
+        for (const row of handle.grants.hashes()) run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'token', ?) ON CONFLICT(hash) DO NOTHING", row.hash, user.id, row.expires * 1000);
       } finally {
         handle.release();
       }
@@ -241,6 +256,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   const api = {
     multi: true,
     systemFile,
+    // OAuth clients that registered themselves are known to the server, not to one person.
+    clients: createClients({ get, all, run }),
 
     // A session cookie value for the right key, otherwise an error. The admin's session is
     // the same as on an install of one person, so it survives the upgrade.
@@ -275,16 +292,20 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // Who a request is from. An agent key or send key comes first; a session counts next to
     // it only when it is the same person's.
-    //   { owner, token, user, db, auth, release }; db is null when nobody was recognised.
-    identify({ token, cookie }) {
-      const none = { owner: false, token: null, user: null, db: null, auth: null, release() {} };
+    //   { owner, token, user, db, auth, grants, release }; db is null when nobody was recognised.
+    // resource is set only where an OAuth access token may be used. Such a token is found the
+    // same way as a key: the index says whose file to look in, and that file decides.
+    identify({ token, cookie, resource = null }) {
+      const none = { owner: false, token: null, user: null, db: null, auth: null, grants: null, release() {} };
       const session = api.sessionUser(cookie);
-      if (typeof token === 'string' && TOKEN_RE.test(token)) {
+      const isKey = typeof token === 'string' && TOKEN_RE.test(token);
+      const isAccess = !isKey && resource != null && typeof token === 'string' && ACCESS_RE.test(token);
+      if (isKey || isAccess) {
         const row = get("SELECT user_id FROM token_index WHERE hash = ? AND kind = 'token'", sha256(token));
         const user = row ? userById(row.user_id) : null;
         if (user) {
           const handle = acquire(user);
-          const found = handle.auth.checkToken(token);
+          const found = isKey ? handle.auth.checkToken(token) : handle.grants.checkAccess(token, resource);
           if (found) return { ...handle, owner: session?.id === user.id, token: found };
           handle.release();
         }
@@ -320,6 +341,15 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // Google sends the browser back to. Null for someone who is not here (any more).
     acquireById(id) {
       const user = id == null ? null : userById(id);
+      return user ? acquire(user) : null;
+    },
+
+    // The database of the person an OAuth token belongs to, for the addresses where a client
+    // trades in or hands back a token. Null when the token points at nobody who is here.
+    acquireByToken(token) {
+      if (typeof token !== 'string' || !(REFRESH_RE.test(token) || ACCESS_RE.test(token))) return null;
+      const row = get("SELECT user_id FROM token_index WHERE hash = ? AND kind = 'token'", sha256(token));
+      const user = row ? userById(row.user_id) : null;
       return user ? acquire(user) : null;
     },
 
@@ -428,6 +458,19 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // True when key is this member's own key.
     ownKey(user, key) {
       return Boolean(user?.key_hash) && typeof key === 'string' && safeEqual(sha256(key), user.key_hash);
+    },
+
+    // A new key for a member who lost theirs. The old key stops working, and so does every
+    // session made with it, because a session is signed over the hash of the key. Their
+    // file is not opened: the agents and sources they connected keep working.
+    //   { id, name, key } | false (no such person) | 'admin' (the admin's key is OWNER_KEY)
+    newKey(id) {
+      const user = userById(Number(id));
+      if (!user) return false;
+      if (user.role === 'admin') return 'admin';
+      const key = `hale_u_${randomBytes(32).toString('base64url')}`;
+      run('UPDATE users SET key_hash = ? WHERE id = ?', sha256(key), user.id);
+      return { id: user.id, name: user.name, key };
     },
 
     // Removes a person: their file, their keys and codes, and what pointed at them. The row

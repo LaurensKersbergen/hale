@@ -9,9 +9,20 @@
 export default function commands(h) {
   const day = (epoch) => new Date(epoch * 1000).toISOString().slice(0, 10);
 
+  // The one person a name or an id stands for.
+  async function pick(wanted) {
+    const { users } = await h.api('/api/admin/users');
+    const byName = users.filter((u) => u.name.toLowerCase() === wanted.toLowerCase());
+    const found = byName.length ? byName : users.filter((u) => String(u.id) === wanted);
+    if (found.length === 0) h.fail(`There is nobody called "${wanted}". node hale users lists the people.`);
+    if (found.length > 1) h.fail(`More than one person is called "${wanted}". Give the id instead: ${found.map((u) => u.id).join(', ')}.`);
+    return found[0];
+  }
+
   return {
     usage: `  users                       who is on this server: name, role, joined, last delivery, size
   invite                      make an invitation code for one person (works once, for 7 days)
+  new-key <name|id> --yes     a new key for a member who lost theirs; the old one stops working
   remove-user <name|id> --yes remove a person and everything stored for them`,
     commands: {
       async users() {
@@ -34,15 +45,23 @@ export default function commands(h) {
         console.log('\nThey open the link, choose a name and get a key of their own. You will see that they joined, not what they store.');
       },
 
+      async 'new-key'() {
+        const wanted = h.rest.join(' ').trim();
+        if (!wanted) h.fail('Usage: node hale new-key <name|id> --yes\nnode hale users lists the people.');
+        const person = await pick(wanted);
+        if (person.role === 'admin') h.fail('The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
+        if (!h.flags.has('--yes')) h.fail(`This replaces the key of ${person.name}: their current key stops working and they are signed out everywhere. Their data and connections stay. To go ahead: node hale new-key ${wanted} --yes`);
+        const made = await h.api('/api/admin/users/key', { method: 'POST', body: { id: person.id } });
+        if (h.asJson) return console.log(JSON.stringify(made));
+        console.log(`New key for ${made.name}. It is shown only now, and the old one no longer works.\n`);
+        console.log(h.table([['Key', made.key]]));
+        console.log('\nGive it to them and to nobody else. Whoever holds it can sign in as them, so keep no copy.');
+      },
+
       async 'remove-user'() {
         const wanted = h.rest.join(' ').trim();
         if (!wanted) h.fail('Usage: node hale remove-user <name|id> --yes\nnode hale users lists the people.');
-        const { users } = await h.api('/api/admin/users');
-        const byName = users.filter((u) => u.name.toLowerCase() === wanted.toLowerCase());
-        const found = byName.length ? byName : users.filter((u) => String(u.id) === wanted);
-        if (found.length === 0) h.fail(`There is nobody called "${wanted}". node hale users lists the people.`);
-        if (found.length > 1) h.fail(`More than one person is called "${wanted}". Give the id instead: ${found.map((u) => u.id).join(', ')}.`);
-        const [person] = found;
+        const person = await pick(wanted);
         if (person.role === 'admin') h.fail('The admin cannot be removed.');
         if (!h.flags.has('--yes')) h.fail(`This deletes the account of ${person.name} and everything stored for them. It cannot be undone. To go ahead: node hale remove-user ${wanted} --yes`);
         const done = await h.api('/api/admin/users', { method: 'DELETE', body: { id: person.id } });

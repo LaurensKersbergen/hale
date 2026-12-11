@@ -1,0 +1,238 @@
+// What OAuth sign-in for agents stores, and the rules it checks. No HTTP in here: the
+// addresses are in routes/oauth.js.
+//
+// A grant is one agent that one person approved. It lives in that person's own database,
+// next to their other keys, so it reaches their file and no other. Its tokens are kept as
+// hashes. An access token works for an hour. A refresh token works once: trading it in gives
+// a new pair, and a refresh token that shows up a second time ends the whole grant.
+import { createHash, randomBytes } from 'node:crypto';
+import { safeEqual, sha256 } from './auth.js';
+
+export const ACCESS_TTL = 3600;
+export const REFRESH_TTL = 60 * 86400;
+export const CODE_TTL = 60;
+export const SCOPE = 'read';
+export const ACCESS_RE = /^hale_at_[A-Za-z0-9_-]{43}$/;
+export const REFRESH_RE = /^hale_rt_[A-Za-z0-9_-]{43}$/;
+const CLIENT_ID_RE = /^hale_c_[A-Za-z0-9_-]{22}$/;
+// RFC 7636: 43 to 128 characters from a small alphabet, for the verifier and the challenge.
+const PKCE_RE = /^[A-Za-z0-9._~-]{43,128}$/;
+const MAX_CLIENTS = 1000;
+const MAX_REDIRECT_URIS = 20;
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+const parse = (value) => {
+  try {
+    return typeof value === 'string' && value.length <= 2000 ? new URL(value) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const isLoopbackRedirect = (uri) => {
+  const url = parse(uri);
+  return Boolean(url) && url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname);
+};
+
+// A redirect address is HTTPS, or plain HTTP to this same computer. Nothing else: not a
+// fragment, not a name and password, not a scheme a browser would run.
+export function validRedirectUri(uri) {
+  const url = parse(uri);
+  if (!url || url.hash || uri.includes('#') || url.username || url.password) return false;
+  return url.protocol === 'https:' || isLoopbackRedirect(uri);
+}
+
+// The address has to be one the client registered, character for character. One exception,
+// from OAuth 2.1: an app on this same computer may use any port, because it takes whichever
+// port is free at that moment.
+export function redirectAllowed(registered, given) {
+  if (typeof given !== 'string' || !validRedirectUri(given)) return false;
+  if (registered.includes(given)) return true;
+  if (!isLoopbackRedirect(given)) return false;
+  const portless = (uri) => {
+    const url = new URL(uri);
+    return `${url.hostname}|${url.pathname}|${url.search}`;
+  };
+  return registered.some((uri) => isLoopbackRedirect(uri) && portless(uri) === portless(given));
+}
+
+// The name of what a token is for, written one way: no fragment, no query, no slash at the
+// end. Null for anything that is not such an address.
+export function canonicalResource(value) {
+  const url = parse(value);
+  if (!url || !/^https?:$/.test(url.protocol) || url.hash || url.search || url.username || url.password) return null;
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+export const validChallenge = (value) => typeof value === 'string' && PKCE_RE.test(value);
+
+// True when the verifier is the one the challenge was made from (S256).
+export function pkceMatches(verifier, challenge) {
+  if (typeof verifier !== 'string' || !PKCE_RE.test(verifier)) return false;
+  return safeEqual(createHash('sha256').update(verifier).digest('base64url'), challenge);
+}
+
+const cleanName = (name) => String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+// What a client says about itself, checked. Used for a registration and for a client
+// metadata document alike.
+//   { name, redirectUris } | { error, description }
+export function readClientMetadata(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_client_metadata', description: 'The client metadata must be a JSON object.' };
+  const uris = body.redirect_uris;
+  if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_REDIRECT_URIS) return { error: 'invalid_redirect_uri', description: `redirect_uris must list 1 to ${MAX_REDIRECT_URIS} addresses.` };
+  if (!uris.every(validRedirectUri)) return { error: 'invalid_redirect_uri', description: 'Every redirect address must use https, or http to localhost, 127.0.0.1 or [::1], and have no fragment.' };
+  if (body.grant_types !== undefined && !(Array.isArray(body.grant_types) && body.grant_types.includes('authorization_code'))) return { error: 'invalid_client_metadata', description: 'grant_types must include authorization_code.' };
+  if (body.response_types !== undefined && !(Array.isArray(body.response_types) && body.response_types.includes('code'))) return { error: 'invalid_client_metadata', description: 'response_types must include code.' };
+  return { name: cleanName(body.client_name) || 'An app without a name', redirectUris: [...uris] };
+}
+
+// --- clients that registered themselves -----------------------------------------------------
+// One list for the whole server: in system.db when several people share it, otherwise in the
+// one database there is. q is { get, all, run } on that database. A client is not a secret
+// and gives no access; a person still has to approve it.
+export function createClients(q) {
+  q.run(`CREATE TABLE IF NOT EXISTS oauth_clients (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT, -- the order they registered in
+    client_id     TEXT NOT NULL UNIQUE,
+    name          TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,              -- JSON list
+    created       INTEGER NOT NULL,
+    approved      INTEGER NOT NULL DEFAULT 0  -- 1 once a signed-in person approved it
+  )`);
+  return {
+    register({ name, redirectUris }, now = Date.now()) {
+      // Registering is open to anyone, so the list has a limit. What goes first is the oldest
+      // client nobody ever approved.
+      const count = q.get('SELECT COUNT(*) AS n FROM oauth_clients').n;
+      if (count >= MAX_CLIENTS) q.run('DELETE FROM oauth_clients WHERE seq IN (SELECT seq FROM oauth_clients WHERE approved = 0 ORDER BY seq LIMIT ?)', count - MAX_CLIENTS + 1);
+      const id = `hale_c_${randomBytes(16).toString('base64url')}`;
+      const created = Math.floor(now / 1000);
+      q.run('INSERT INTO oauth_clients (client_id, name, redirect_uris, created) VALUES (?, ?, ?, ?)', id, name, JSON.stringify(redirectUris), created);
+      return { id, name, redirectUris, created };
+    },
+    get(id) {
+      if (typeof id !== 'string' || !CLIENT_ID_RE.test(id)) return null;
+      const row = q.get('SELECT client_id, name, redirect_uris FROM oauth_clients WHERE client_id = ?', id);
+      return row ? { id: row.client_id, name: row.name, redirectUris: JSON.parse(row.redirect_uris) } : null;
+    },
+    approved(id) {
+      q.run('UPDATE oauth_clients SET approved = 1 WHERE client_id = ?', id);
+    },
+    count: () => q.get('SELECT COUNT(*) AS n FROM oauth_clients').n,
+  };
+}
+
+// --- grants of one person ---------------------------------------------------------------------
+// db is that person's database. index and unindex keep the list in step that tells a server
+// with several people which file a token belongs to.
+export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) {
+  const seconds = (ms) => Math.floor(ms / 1000);
+
+  const drop = (where, ...params) => {
+    const hashes = db.all(`SELECT hash FROM oauth_tokens WHERE ${where}`, ...params).map((row) => row.hash);
+    if (hashes.length === 0) return 0;
+    db.run(`DELETE FROM oauth_tokens WHERE ${where}`, ...params);
+    unindex(hashes);
+    return hashes.length;
+  };
+
+  function endGrant(id) {
+    drop('grant_id = ?', id);
+    return db.run('DELETE FROM oauth_grants WHERE id = ?', id).changes > 0;
+  }
+
+  // Tokens past their time go, and so does a grant that has no token left to use.
+  function prune(now) {
+    drop('expires <= ?', seconds(now));
+    for (const row of db.all('SELECT id FROM oauth_grants WHERE id NOT IN (SELECT grant_id FROM oauth_tokens WHERE spent IS NULL)')) endGrant(row.id);
+  }
+
+  function mint(grantId, now) {
+    const access = `hale_at_${randomBytes(32).toString('base64url')}`;
+    const refresh = `hale_rt_${randomBytes(32).toString('base64url')}`;
+    const at = seconds(now);
+    for (const [token, kind, ttl] of [[access, 'access', ACCESS_TTL], [refresh, 'refresh', REFRESH_TTL]]) {
+      db.run('INSERT INTO oauth_tokens (hash, grant_id, kind, expires) VALUES (?, ?, ?, ?)', sha256(token), grantId, kind, at + ttl);
+      index(sha256(token), at + ttl);
+    }
+    return { grant: grantId, access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope: SCOPE };
+  }
+
+  const find = (token, kind) => db.get('SELECT t.hash, t.grant_id, t.expires, t.spent, g.client_id, g.client_name, g.resource, g.last_used FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.hash = ? AND t.kind = ?', sha256(token), kind);
+
+  return {
+    // A person approved a client: the grant and its first pair of tokens.
+    issue({ clientId, clientName, resource }, now = Date.now()) {
+      return db.tx(() => {
+        prune(now);
+        const id = Number(db.run('INSERT INTO oauth_grants (client_id, client_name, resource, scope, created) VALUES (?, ?, ?, ?, ?)', clientId, clientName, resource, SCOPE, seconds(now)).lastInsertRowid);
+        return mint(id, now);
+      });
+    },
+
+    // { id, name, scope } for an access token that is valid and was made for this resource,
+    // otherwise null. A token made for another address is not accepted here.
+    checkAccess(token, resource, now = Date.now()) {
+      if (typeof token !== 'string' || !ACCESS_RE.test(token) || typeof resource !== 'string') return null;
+      const row = find(token, 'access');
+      if (!row || row.expires <= seconds(now) || !safeEqual(row.resource, resource)) return null;
+      if (!row.last_used || seconds(now) - row.last_used > 60) db.run('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
+      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id };
+    },
+
+    // Trades a refresh token for a new pair. The old one is spent; seeing it again means two
+    // parties hold it, so the grant ends for both.
+    //   tokens | { error: 'invalid_grant' | 'invalid_target' }
+    refresh(token, { clientId, resource = null }, now = Date.now()) {
+      if (typeof token !== 'string' || !REFRESH_RE.test(token)) return { error: 'invalid_grant' };
+      return db.tx(() => {
+        const row = find(token, 'refresh');
+        if (!row) return { error: 'invalid_grant' };
+        if (typeof clientId !== 'string' || !safeEqual(row.client_id, clientId)) return { error: 'invalid_grant' };
+        if (row.spent != null) {
+          endGrant(row.grant_id);
+          return { error: 'invalid_grant', reused: true };
+        }
+        if (row.expires <= seconds(now)) {
+          prune(now);
+          return { error: 'invalid_grant' };
+        }
+        if (resource != null && !safeEqual(row.resource, resource)) return { error: 'invalid_target' };
+        db.run('UPDATE oauth_tokens SET spent = ? WHERE hash = ?', seconds(now), row.hash);
+        drop("grant_id = ? AND kind = 'access'", row.grant_id);
+        db.run('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
+        return mint(row.grant_id, now);
+      });
+    },
+
+    // RFC 7009. A refresh token takes its whole grant with it, an access token only itself.
+    // A client can only revoke its own tokens.
+    revokeToken(token, clientId) {
+      if (typeof token !== 'string') return false;
+      const kind = REFRESH_RE.test(token) ? 'refresh' : ACCESS_RE.test(token) ? 'access' : null;
+      const row = kind && find(token, kind);
+      if (!row || typeof clientId !== 'string' || !safeEqual(row.client_id, clientId)) return false;
+      return db.tx(() => (kind === 'refresh' ? endGrant(row.grant_id) : drop('hash = ?', row.hash) > 0));
+    },
+
+    // Ends the grant a code was traded for, when that code turns up a second time.
+    end: (id) => db.tx(() => endGrant(Number(id))),
+
+    list(now = Date.now()) {
+      db.tx(() => prune(now));
+      return db.all('SELECT id, client_name AS name, client_id, created, last_used FROM oauth_grants ORDER BY id');
+    },
+
+    revokeAll() {
+      return db.tx(() => {
+        drop('1 = 1');
+        return Number(db.run('DELETE FROM oauth_grants').changes);
+      });
+    },
+
+    // Every stored hash with its end time, for the list of which file a token is in.
+    hashes: () => db.all('SELECT hash, expires FROM oauth_tokens'),
+  };
+}

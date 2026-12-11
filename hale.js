@@ -18,10 +18,12 @@ const USAGE = `Usage: node hale <command>
 
   status                      where the server is, when it last synced, what it holds
   pair                        show the code that pairs an iPhone, and wait for it
-  agent [name]                create the link an agent reads your pillars through
+  agent [name]                show the address an agent signs in at; with a name, create a
+                              key for an agent that cannot sign in (the older way)
+  key-links [on|off]          show or set whether a key may be part of a link
   source [name]               create the link any other source sends measurements through
   links                       list what is connected
-  revoke <id>                 remove a source or an agent
+  revoke <id>                 remove a source or an agent (the id from "links")
   briefing [YYYY-MM-DD]       print the briefing your agents get
   targets [name=value ...]    show or change the targets
   import <export.zip>         load an export from the Health app
@@ -173,20 +175,50 @@ const commands = {
   },
 
   async agent() {
+    let s = await api('/api/status');
+    const cloud = '\nAssistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet.\nThe README shows a free way to add it; this link keeps working afterwards.';
+    // Without a name: the address an agent signs in at. No key is made.
+    if (rest.length === 0 && !asJson) {
+      console.log(`MCP address for an agent that can sign in:\n\n  ${s.base_url}/mcp\n`);
+      console.log('Paste it where your agent asks for an MCP server or connector. It opens the web page, where you sign in and approve it.');
+      console.log('It can only read, and you end it under Connections or with "node hale revoke".\n');
+      console.log('For an agent that cannot sign in, the older way is a key: node hale agent <name>');
+      if (s.reach !== 'public') console.log(cloud);
+      return;
+    }
     const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Agent', scope: 'read' } });
-    const s = await api('/api/status');
-    const links = { link: `${s.base_url}/mcp/${t.token}`, mcp_url: `${s.base_url}/mcp`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
-    if (asJson) return console.log(JSON.stringify({ ...t, ...links, reach: s.reach }));
-    console.log(`Agent link for ${t.name}. It can only read, and it is shown once.\n\n  ${links.link}\n`);
-    console.log('Paste it where your agent asks for an MCP server or connector, without authentication: the key is in the link.');
-    console.log('Opened in a browser or fetched by a script, the same link shows today\'s briefing as text.\n');
+    s = await api('/api/status');
+    const inLink = s.key_in_link !== 'off';
+    const links = { ...(inLink ? { link: `${s.base_url}/mcp/${t.token}` } : {}), mcp_url: `${s.base_url}/mcp`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
+    if (asJson) return console.log(JSON.stringify({ ...t, ...links, reach: s.reach, key_in_link: s.key_in_link }));
+    if (inLink) {
+      console.log(`Agent link for ${t.name}. It can only read, and it is shown once.\n\n  ${links.link}\n`);
+      console.log('Paste it where your agent asks for an MCP server or connector, without authentication: the key is in the link.');
+      console.log('This is the older way: the key is part of the address, so it shows up in the request logs of whoever hosts this server.');
+      console.log('Opened in a browser or fetched by a script, the same link shows today\'s briefing as text.\n');
+    } else {
+      console.log(`Agent key for ${t.name}. It can only read, and it is shown once.`);
+      console.log('Links with a key in them are turned off, so it works in an Authorization header only.\n');
+    }
     console.log('Other ways to connect:');
     console.log(table([
       ['MCP address without the key', links.mcp_url],
       ['Authorization header', links.authorization],
       ['OpenAPI schema', links.openapi],
     ]));
-    if (s.reach !== 'public') console.log('\nAssistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet.\nThe README shows a free way to add it; this link keeps working afterwards.');
+    if (s.reach !== 'public') console.log(cloud);
+  },
+
+  async 'key-links'() {
+    let { key_in_link: setting } = await api('/api/status');
+    if (rest[0]) {
+      if (rest[0] !== 'on' && rest[0] !== 'off') fail('Write "node hale key-links on" or "node hale key-links off".');
+      setting = (await api('/api/key-in-link', { method: 'PUT', body: { enabled: rest[0] === 'on' } })).key_in_link;
+    }
+    if (asJson) return console.log(JSON.stringify({ key_in_link: setting }));
+    console.log(setting === 'off'
+      ? 'Links with a key in them are turned off. A key works in an Authorization header only.'
+      : 'Links with a key in them work. Such a key shows up in the request logs of whoever hosts this server; "node hale key-links off" turns them off.');
   },
 
   async source() {
@@ -199,16 +231,26 @@ const commands = {
   },
 
   async links() {
-    const { tokens } = await api('/api/status');
+    const { tokens, agents = [] } = await api('/api/status');
     if (asJson) return console.log(JSON.stringify(tokens));
-    if (tokens.length === 0) return console.log('Nothing is connected yet.');
+    if (tokens.length + agents.length === 0) return console.log('Nothing is connected yet.');
     for (const t of tokens) {
       console.log(`  ${String(t.id).padStart(3)}   ${(t.scope === 'write' ? 'source' : 'agent').padEnd(6)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`);
+    }
+    // Agents that signed in have numbers of their own, written with an "a" in front.
+    for (const a of agents) {
+      console.log(`  ${`a${a.id}`.padStart(3)}   ${'agent'.padEnd(6)}   ${a.name.padEnd(24)} signed in, ${a.last_used ? `active ${ago(a.last_used)}` : 'not used yet'}`);
     }
   },
 
   async revoke() {
-    const found = (await api('/api/status')).tokens.find((t) => String(t.id) === rest[0]);
+    const status = await api('/api/status');
+    const signedIn = (status.agents || []).find((a) => `a${a.id}` === rest[0]);
+    if (signedIn) {
+      const result = await api(`/api/oauth/grants/${signedIn.id}`, { method: 'DELETE' });
+      return console.log(asJson ? JSON.stringify(result) : `Removed ${signedIn.name}. It can no longer reach the server.`);
+    }
+    const found = status.tokens.find((t) => String(t.id) === rest[0]);
     if (!found) fail(`Which one? Give a number from "node hale links"${rest[0] ? `; there is no ${rest[0]}` : ''}.`);
     const result = await api(`/api/tokens/${found.id}`, { method: 'DELETE' });
     console.log(asJson ? JSON.stringify(result) : `Removed ${found.name}. It can no longer reach the server.`);

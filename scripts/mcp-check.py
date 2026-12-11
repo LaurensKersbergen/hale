@@ -4,10 +4,13 @@
     pip install "mcp>=2"
     python scripts/mcp-check.py <server url> <owner key>
 
-Signs in as the owner to create an agent key and a phone token, then covers both ways of
-passing the key (in the link, and as an Authorization header), the tools, and what
-is refused. On a server without data it also sends a step count with the phone token and
-checks that the assistant reads it. Everything it creates is removed again at the end.
+Signs in as the owner to create an agent key and a phone token, then covers the ways an
+agent connects (signing in through OAuth, the key in the link, the key as an Authorization
+header), the tools, and what is refused. The OAuth sign-in is the client library's own:
+discovery, registration, PKCE and the token request. Only the person is played by this
+script, which approves the request with the owner's session where a browser would show the
+approval screen. On a server without data it also sends a step count with the phone token
+and checks that the assistant reads it. Everything it creates is removed again at the end.
 """
 import asyncio
 import json
@@ -15,8 +18,12 @@ import sys
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+from urllib.parse import parse_qs, urlsplit
+
 from mcp import Client, ClientSession
+from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+from mcp.shared.auth import OAuthClientMetadata
 
 failures = 0
 SENT_STEPS = "4321"
@@ -28,8 +35,54 @@ def expect(ok, what, detail=""):
     print(f"  {'ok  ' if ok else 'FAIL'}  {what}{'' if ok else ' ' + str(detail)}")
 
 
-async def use(url, headers=None, sent=False):
-    http = create_mcp_http_client(headers=headers) if headers else None
+class Memory:
+    """Where the client library keeps its tokens and its registration during this check."""
+
+    def __init__(self):
+        self.tokens = None
+        self.client_info = None
+
+    async def get_tokens(self):
+        return self.tokens
+
+    async def set_tokens(self, tokens):
+        self.tokens = tokens
+
+    async def get_client_info(self):
+        return self.client_info
+
+    async def set_client_info(self, client_info):
+        self.client_info = client_info
+
+
+def oauth(base, api, memory, name="MCP check (OAuth)"):
+    """The client library's OAuth sign-in, with this script as the person who approves."""
+    answer = {}
+
+    async def open_browser(url):
+        # A browser would show the approval screen here. The script asks the server the
+        # same two things that screen does, as the signed-in owner.
+        query = "?" + urlsplit(url).query
+        shown = api("POST", "/api/oauth/consent", {"query": query})
+        expect(shown["client"]["name"] == name and shown["scope"] == "read", "the approval screen names the client and read-only access", shown)
+        decided = api("POST", "/api/oauth/decision", {"query": query, "ticket": shown["ticket"], "approve": True})
+        answer.update({k: v[0] for k, v in parse_qs(urlsplit(decided["redirect"]).query).items()})
+
+    async def callback():
+        return AuthorizationCodeResult(code=answer["code"], state=answer.get("state"), iss=answer.get("iss"))
+
+    metadata = OAuthClientMetadata(
+        client_name=name,
+        redirect_uris=["http://127.0.0.1:53682/callback"],
+        grant_types=["authorization_code", "refresh_token"],
+        response_types=["code"],
+        token_endpoint_auth_method="none",
+    )
+    return OAuthClientProvider(f"{base}/mcp", metadata, memory, redirect_handler=open_browser, callback_handler=callback)
+
+
+async def use(url, headers=None, sent=False, auth=None):
+    http = create_mcp_http_client(headers=headers, auth=auth) if headers or auth else None
     async with streamable_http_client(url, http_client=http) as streams:
         async with ClientSession(streams[0], streams[1]) as session:
             init = await session.initialize()
@@ -65,9 +118,9 @@ async def use(url, headers=None, sent=False):
             expect(wrong.is_error, "a wrong argument comes back as a tool error the model can read")
 
 
-async def refused(what, url, headers=None):
+async def refused(what, url, headers=None, auth=None):
     try:
-        await asyncio.wait_for(use(url, headers), 20)
+        await asyncio.wait_for(use(url, headers, auth=auth), 20)
         expect(False, what, "was accepted")
     except BaseException as error:  # the client wraps the HTTP 401/403 in an exception group
         while getattr(error, "exceptions", None):
@@ -108,6 +161,22 @@ async def main():
             expect(response.status == 200, "the phone token can send a step count")
     else:
         print("This server already has data, so nothing is sent to it.")
+    print("Signing in through OAuth, with no key anywhere")
+    memory = Memory()
+    signed_in = oauth(base, api, memory)
+    await use(f"{base}/mcp", auth=signed_in, sent=empty)
+    expect(memory.client_info is not None and memory.tokens is not None and memory.tokens.refresh_token, "the client holds an access token and a refresh token")
+    agents = api("GET", "/api/status")["agents"]
+    expect([a["name"] for a in agents] == ["MCP check (OAuth)"], "the agent is listed as connected", agents)
+    # A second connection with what the client stored: no new approval is needed.
+    before, spent = memory.tokens.access_token, memory.tokens.refresh_token
+    await use(f"{base}/mcp", auth=oauth(base, api, memory), sent=empty)
+    expect(len(api("GET", "/api/status")["agents"]) == 1 and memory.tokens.access_token == before, "the stored tokens are used again without asking the person")
+    # The client believes its access token has run out: it trades in the refresh token.
+    signed_in.context.token_expiry_time = 1
+    await use(f"{base}/mcp", auth=signed_in, sent=empty)
+    expect(memory.tokens.access_token != before and memory.tokens.refresh_token != spent, "an access token that ran out is replaced, and the refresh token with it")
+    expect(len(api("GET", "/api/status")["agents"]) == 1, "refreshing asked the person nothing")
     print("Key in the link (Claude, ChatGPT)")
     await use(f"{base}/mcp/{key}", sent=empty)
     print("Authorization header (Grok, API clients)")
@@ -122,6 +191,15 @@ async def main():
     await refused("a phone token cannot read", f"{base}/mcp", {"Authorization": f"Bearer {phone['token']}"})
     for made in (agent, phone):
         api("DELETE", f"/api/tokens/{made['id']}")
+    for connected in api("GET", "/api/status")["agents"]:
+        api("DELETE", f"/api/oauth/grants/{connected['id']}")
+
+    async def no_browser(url):
+        raise RuntimeError("the person is asked to approve again")
+
+    again = oauth(base, api, memory)
+    again.context.redirect_handler = no_browser
+    await refused("a revoked agent is sent back to the approval screen", f"{base}/mcp", auth=again)
     if empty:
         api("DELETE", "/api/data")
     await refused("a removed key is refused", f"{base}/mcp/{key}")

@@ -140,6 +140,7 @@ function renderLogin(message) {
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
       h('h1', {}, 'Hale'),
       h('p', { cls: 'muted' }, 'Your Apple Health data, for your own agents.'),
+      consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.'),
       form,
       h('p', { cls: 'hint' }, 'If you run this server: the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
       h('p', { cls: 'hint' }, 'Invited by someone who runs it? ', join),
@@ -204,6 +205,65 @@ function renderNewKey({ name, key }) {
       go,
       error,
     ),
+  );
+}
+
+// ----------------------------------------------------------------- consent
+
+// An agent that signs in through OAuth sends the browser to /oauth/authorize. The request
+// it made is in the address; it is read once, before anything changes the address bar.
+const consentQuery = location.pathname === '/oauth/authorize' ? location.search : null;
+
+// Shows who is asking and what they get, and waits for the person to approve or refuse.
+// Everything the app says about itself is put on the page as text.
+async function renderConsent() {
+  const frame = (...body) => root.replaceChildren(h('main', { cls: 'login login-wide consent' }, h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }), ...body));
+  let info;
+  try {
+    info = await api('/api/oauth/consent', { method: 'POST', body: { query: consentQuery } });
+  } catch (err) {
+    if (err.status === 401) return renderLogin('');
+    return frame(h('h1', {}, 'This request cannot be handled'), h('p', { cls: 'error', role: 'alert' }, err.message), h('p', { cls: 'hint' }, 'Nothing was connected. Start again from the app.'));
+  }
+  // The request itself is wrong: the app is told, as OAuth asks.
+  if (info.redirect) return location.assign(info.redirect);
+
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const approve = h('button', { cls: 'btn btn-primary btn-large', type: 'button', id: 'consent-approve' }, 'Approve');
+  const refuse = h('button', { cls: 'btn btn-large', type: 'button', id: 'consent-refuse' }, 'Refuse');
+  const decide = async (yes) => {
+    approve.disabled = refuse.disabled = true;
+    error.textContent = '';
+    try {
+      const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes } });
+      location.assign(redirect);
+    } catch (err) {
+      error.textContent = err.message;
+      approve.disabled = refuse.disabled = false;
+    }
+  };
+  approve.addEventListener('click', () => decide(true));
+  refuse.addEventListener('click', () => decide(false));
+  const other = h('button', { cls: 'link', type: 'button' }, 'Sign in as someone else');
+  other.addEventListener('click', async () => {
+    await api('/api/logout', { method: 'POST', body: {} });
+    renderLogin('');
+  });
+  frame(
+    h('h1', {}, 'Connect an agent?'),
+    h('p', { cls: 'lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' asks to read your health data on this server.'),
+    h('ul', { cls: 'plain consent-facts' },
+      h('li', {}, h('strong', {}, 'It may read: '), 'your briefing, readings, sleep, workouts and where they come from.'),
+      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything.'),
+      h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
+      info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person),
+    ),
+    h('p', { cls: 'notice' }, info.loopback
+      ? 'This app runs on the computer your browser is on, and Hale cannot check which app it is. The name above is what it says about itself. Approve only if you started this yourself a moment ago.'
+      : 'The name above is what the app says about itself. Approve only if you started this yourself and the address above belongs to that app.'),
+    h('div', { cls: 'consent-actions' }, refuse, approve),
+    error,
+    h('p', { cls: 'hint' }, 'You can end this at any time under Connections. ', other),
   );
 }
 
@@ -297,34 +357,50 @@ function pairPanel({ onPaired } = {}) {
 
 // ------------------------------------------------------------- link panel
 
+// Why a link with a key in it is the older way, in one sentence.
+const KEY_LINK_WHY = 'The key is part of the address, so it shows up in the request logs of whoever hosts this server.';
+
 // One link per direction: an agent reads through its link, a source sends through its own.
 const LINKS = {
   read: {
-    lead: 'One link gives an agent your four pillars, read-only. It works in Claude, ChatGPT, Grok and anything else that takes an MCP server.',
+    lead: 'For an agent that cannot sign in. It gets a key that can only read.',
     placeholder: 'Name, for example Claude',
     name: 'Agent',
     button: 'Create agent link',
-    after: (b, t) => [
-      copyField('Agent link', `${b}/mcp/${t}`, { secret: true }),
-      h('ol', { cls: 'steps' },
-        h('li', {}, 'Paste it where your agent asks for an MCP server or connector, and choose “no authentication”: the key is in the link.'),
-        h('li', {}, 'Ask it: “How am I doing today?”'),
-      ),
-      h('p', { cls: 'hint' }, 'Opened in a browser or fetched by a script, the same link shows today’s briefing as text. It can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
-      h('details', { cls: 'more' },
-        h('summary', {}, 'Where to paste it, and other ways to connect'),
-        h('div', { cls: 'more-body' },
-          h('ul', { cls: 'plain' },
-            h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
-            h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
-            h('li', {}, h('strong', {}, 'Grok and your own bots: '), 'add it as a remote MCP server, or use the address and header below.'),
-          ),
-          copyField('MCP address without the key', `${b}/mcp`),
-          copyField('Authorization header', `Bearer ${t}`, { secret: true }),
-          copyField('OpenAPI schema, for agents without MCP', `${b}/openapi.json`),
+    after: (b, t) => {
+      const inLink = state.status.key_in_link !== 'off';
+      const other = [
+        copyField('MCP address without the key', `${b}/mcp`),
+        copyField('Authorization header', `Bearer ${t}`, { secret: true }),
+        copyField('OpenAPI schema, for agents without MCP', `${b}/openapi.json`),
+      ];
+      if (!inLink) {
+        return [
+          h('p', {}, 'Links with a key in them are turned off, so this key works in an Authorization header only.'),
+          ...other,
+          h('p', { cls: 'hint' }, 'The key can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
+        ];
+      }
+      return [
+        copyField('Agent link', `${b}/mcp/${t}`, { secret: true }),
+        h('ol', { cls: 'steps' },
+          h('li', {}, 'Paste it where your agent asks for an MCP server or connector, and choose “no authentication”: the key is in the link.'),
+          h('li', {}, 'Ask it: “How am I doing today?”'),
         ),
-      ),
-    ],
+        h('p', { cls: 'hint' }, KEY_LINK_WHY, ' Opened in a browser or fetched by a script, the same link shows today’s briefing as text. It can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
+        h('details', { cls: 'more' },
+          h('summary', {}, 'Where to paste it, and other ways to connect'),
+          h('div', { cls: 'more-body' },
+            h('ul', { cls: 'plain' },
+              h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
+              h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
+              h('li', {}, h('strong', {}, 'Grok and your own bots: '), 'add it as a remote MCP server, or use the address and header below.'),
+            ),
+            ...other,
+          ),
+        ),
+      ];
+    },
   },
   write: {
     lead: 'Anything that can send JSON can add measurements: a script, an automation, another tracker. One link, and it can only send.',
@@ -360,7 +436,31 @@ function linkPanel(scope, { onCreated } = {}) {
       error.textContent = err.message;
     }
   });
-  body.replaceChildren(...[reach].filter(Boolean), h('p', {}, def.lead), form, error);
+  if (scope !== 'read') {
+    body.replaceChildren(h('p', {}, def.lead), form, error);
+    return { el: h('div', { cls: 'agent' }, body) };
+  }
+  // An agent signs in: it gets the plain address, and the person approves it on this page.
+  // The link with a key comes second, for agents that cannot do that.
+  const b = state.status.base_url;
+  body.replaceChildren(
+    ...[reach].filter(Boolean),
+    h('p', {}, 'Give your agent this address. It sends you back to this page to sign in and approve it, and it can only read. It works in Claude, ChatGPT, Grok and anything else that takes an MCP server and can sign in.'),
+    copyField('MCP address', `${b}/mcp`),
+    h('ol', { cls: 'steps' },
+      h('li', {}, 'Paste it where your agent asks for an MCP server or connector.'),
+      h('li', {}, 'When it opens this page, sign in and choose Approve.'),
+      h('li', {}, 'Ask it: “How am I doing today?”'),
+    ),
+    h('details', { cls: 'more', id: 'key-link' },
+      h('summary', {}, 'Older way: a link with a key in it'),
+      h('div', { cls: 'more-body' },
+        h('p', {}, def.lead, ' ', state.status.key_in_link === 'off' ? 'Links with a key in them are turned off, so the key works in an Authorization header only.' : KEY_LINK_WHY),
+        form,
+        error,
+      ),
+    ),
+  );
   return { el: h('div', { cls: 'agent' }, body) };
 }
 
@@ -399,7 +499,7 @@ function renderOnboarding() {
   const panel = linkPanel('read');
   return h('main', { cls: 'onboarding' },
     dots,
-    h('h1', {}, 'Give your agents the link'),
+    h('h1', {}, 'Connect your agents'),
     h('p', { cls: 'lead' }, 'Every agent you use reads the same four pillars: sleep, cardio, strength and recovery.'),
     h('div', { cls: 'card' }, panel.el),
     h('div', { cls: 'onboarding-foot' }, skip, done),
@@ -578,11 +678,61 @@ function renderConnections() {
     return btn;
   };
 
+  // Agents that signed in through OAuth: the name the app gave, when it connected, when it last read.
+  const agentRow = (a) =>
+    h('li', { cls: 'conn' },
+      h('span', { cls: 'avatar read', 'aria-hidden': 'true' }, a.name.slice(0, 1).toUpperCase()),
+      h('div', { cls: 'conn-main' },
+        h('div', { cls: 'conn-name' }, a.name),
+        h('div', { cls: 'conn-meta' }, 'Can only read', ' · ', `connected ${new Date(a.created * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`, ' · ', a.last_used ? `last used ${ago(a.last_used)}` : 'not used yet'),
+      ),
+      h('button', {
+        cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Revoke ${a.name}`,
+        onclick: async () => {
+          if (!confirm(`Revoke access for “${a.name}”? It stops working immediately.`)) return;
+          await api(`/api/oauth/grants/${a.id}`, { method: 'DELETE' });
+          refresh(true);
+        },
+      }, 'Revoke'),
+    );
+  const agents = state.status.agents || [];
+  const keyLinks = h('input', { type: 'checkbox', id: 'key-in-link', checked: state.status.key_in_link !== 'off' });
+  const keyLinksNote = h('span', { cls: 'saved', 'aria-live': 'polite' });
+  keyLinks.addEventListener('change', async () => {
+    try {
+      state.status.key_in_link = (await api('/api/key-in-link', { method: 'PUT', body: { enabled: keyLinks.checked } })).key_in_link;
+      keyLinksNote.textContent = 'Saved';
+      keyLinksNote.className = 'saved is-on';
+    } catch (err) {
+      keyLinks.checked = !keyLinks.checked;
+      keyLinksNote.textContent = err.message;
+      keyLinksNote.className = 'saved is-on is-bad';
+    }
+    setTimeout(() => keyLinksNote.classList.remove('is-on'), 1800);
+  });
+
   const tokens = state.status.tokens;
   return h('main', { cls: 'page' },
     h('header', { cls: 'page-head' }, h('h1', {}, 'Connections')),
     group('Sources', 'Where your measurements come from. A source can only send.', tokens.filter((t) => t.scope === 'write'), h('div', { cls: 'actions' }, linkBtn('Other source', 'Other source', 'write'), pairBtn), 'No source connected yet.'),
-    group('Agents', 'Who reads your pillars. A link can only read, and you can revoke each one on its own.', tokens.filter((t) => t.scope === 'read'), linkBtn('Agent link', 'Agent link', 'read'), 'No agent connected yet.'),
+    h('section', { id: 'connected-agents' },
+      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, 'Connected agents'), h('p', { cls: 'muted small' }, 'Agents that signed in and that you approved. Each can only read, and you can revoke each one on its own.')), linkBtn('Connect agent', 'Connect an agent', 'read')),
+      agents.length ? h('ul', { cls: 'list' }, agents.map(agentRow)) : h('div', { cls: 'empty empty-small' }, 'No agent has signed in yet.'),
+    ),
+    h('section', { id: 'agent-keys' },
+      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, 'Agent keys'), h('p', { cls: 'muted small' }, 'The older way, for agents that cannot sign in: a key that can only read.'))),
+      tokens.some((t) => t.scope === 'read') ? h('ul', { cls: 'list' }, tokens.filter((t) => t.scope === 'read').map(row)) : h('div', { cls: 'empty empty-small' }, 'No agent key.'),
+      h('ul', { cls: 'list' },
+        h('li', { cls: 'setting' },
+          h('div', { cls: 'setting-main' },
+            h('label', { cls: 'setting-name', for: 'key-in-link' }, 'Allow links with a key in them'),
+            h('div', { cls: 'setting-sub' }, KEY_LINK_WHY, ' Turned off, a key works in an Authorization header only, and links you gave out before stop working.'),
+          ),
+          keyLinksNote,
+          keyLinks,
+        ),
+      ),
+    ),
     views.fitbitSection(),
   );
 }
@@ -770,12 +920,13 @@ async function start() {
     history.replaceState(null, '', location.pathname);
     await api('/api/login', { method: 'POST', body: { key: decodeURIComponent(key) } }).catch(() => {});
   }
+  if (consentQuery != null) return renderConsent();
   try {
     lastSnapshot = await load();
   } catch (err) {
     return renderLogin(err.status === 401 ? '' : 'The server cannot be reached. Try again in a moment.');
   }
-  if (!hasData() && state.status.tokens.length === 0 && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
+  if (!hasData() && state.status.tokens.length === 0 && !(state.status.agents || []).length && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
   render();
 }
 

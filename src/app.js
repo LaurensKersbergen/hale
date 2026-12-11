@@ -12,6 +12,9 @@ import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
 import { handleMcp } from './mcp.js';
+import { createDocumentClients } from './client-metadata.js';
+import { ACCESS_RE, createClients, createGrants } from './oauth.js';
+import { createOAuth } from './routes/oauth.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
 import { clampDays, metricsTable, today, workouts } from './query.js';
@@ -34,6 +37,9 @@ const SLOW_MS = 2000;
 // Requests per minute for one key or one signed-in person. A phone sending years of history
 // stays far below this; a client that runs wild does not.
 const REQUESTS_PER_MINUTE = 6000;
+// Requests per minute from one address to the sign-in addresses for agents, which anyone can
+// call. Registering a client writes to the database, so it gets less.
+const OAUTH_PER_MINUTE = { discovery: 120, authorize: 60, token: 60, register: 10 };
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -106,26 +112,34 @@ export function lanAddress(interfaces = networkInterfaces()) {
 
 // An install of one person: the same database and keys for every request.
 function installOfOne(db, auth) {
-  const handle = () => ({ db, auth, user: null, release() {} });
+  const grants = createGrants(db);
+  const handle = () => ({ db, auth, grants, user: null, release() {} });
   return {
     multi: false,
+    clients: createClients(db),
     login: (key, client) => auth.login(key, client),
-    identify: ({ token, cookie }) => ({ ...handle(), owner: auth.validSession(cookie), token: auth.checkToken(token) }),
+    // resource is set only where an OAuth access token may be used: the MCP address.
+    identify: ({ token, cookie, resource = null }) => ({ ...handle(), owner: auth.validSession(cookie), token: auth.checkToken(token) || (resource ? grants.checkAccess(token, resource) : null) }),
     redeemPairing: (code, name) => auth.redeemPairing(code, name),
     acquireById: handle,
+    acquireByToken: handle,
   };
 }
 
 // createApp({ db, auth }) serves one person. createApp({ accounts }) serves several, each
 // from a database of their own (src/accounts.js); every request is answered from the
 // database of the person it comes from, and from no other.
-//   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy.
-//               server.js passes true only when TRUST_PROXY=1; code that builds an app
-//               itself and leaves it out gets what earlier versions did.
+//   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy,
+//               so it is off unless asked for. server.js asks for it when TRUST_PROXY=1.
 //   rateLimit   requests per minute for one key or one signed-in person
-export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = true, rateLimit = REQUESTS_PER_MINUTE }) {
+//   oauthRateLimit  requests per minute from one address to the sign-in addresses for agents:
+//               { discovery, authorize, token, register }
+//   clientDocuments  looks up an OAuth client by the address of its metadata document
+export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, clientDocuments = createDocumentClients() }) {
   const people = accounts || installOfOne(db, auth);
   const limiter = createRateLimiter({ max: rateLimit });
+  const oauthLimits = { ...OAUTH_PER_MINUTE, ...oauthRateLimit };
+  const oauthLimiters = Object.fromEntries(Object.entries(oauthLimits).map(([kind, max]) => [kind, createRateLimiter({ max })]));
   // Wrong keys given to remove an account are counted like wrong sign-ins.
   const accountGate = createFailureGate();
 
@@ -182,6 +196,21 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     res.end(payload);
   };
 
+  const page = (res) => send(res, 200, readFileSync(PUBLIC_DIR + STATIC['/'][0], 'utf8'), { 'Content-Type': STATIC['/'][1], 'Cache-Control': 'no-cache' });
+  const oauth = createOAuth({
+    people,
+    baseUrl,
+    send,
+    readBody,
+    HttpError,
+    documents: clientDocuments,
+    page,
+    take(kind, req) {
+      const wait = oauthLimiters[kind].take(clientAddress(req));
+      if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
+    },
+  });
+
   async function route(req, res) {
     const url = new URL(req.url, 'http://local');
     // Every /api/... route also answers under /api/v1/...
@@ -191,13 +220,15 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // Who this request is from, worked out once. With it comes that person's database, which
     // is the only one this request gets to see.
     let who = null;
-    const identify = (_req, pathToken) => {
+    // oauth: this address also takes an access token an agent got by signing in.
+    const identify = (_req, pathToken, { oauth: tokens = false } = {}) => {
       if (who) return who;
       // Some agent platforms add "Bearer" themselves and some send the value as typed, so the
       // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
       const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
       const cookie = /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
-      who = people.identify({ token: pathToken || bearer, cookie });
+      // An access token is only looked at in the header, and only for the address it was made for.
+      who = people.identify({ token: pathToken || bearer, cookie, resource: tokens && !pathToken ? oauth.resourceOf(req) : null });
       // The database is given back when the answer is out, also when it is a long download.
       if (res.writableFinished || res.destroyed) who.release();
       else res.once('close', who.release);
@@ -224,15 +255,29 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // --- agents: MCP -------------------------------------------------------
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
     if (mcp) {
+      // Whoever comes without a valid key or token is told where signing in starts.
+      const reader = () => {
+        try {
+          need(identify(req, mcp[1], { oauth: true }), 'read');
+        } catch (err) {
+          if (err.status === 401) err.headers = { 'WWW-Authenticate': oauth.challenge(req, !mcp[1] && ACCESS_RE.test(/(\S+)\s*$/.exec(req.headers.authorization || '')?.[1] || '')) };
+          throw err;
+        }
+        // A person can turn off keys in the link: such a link ends up in the logs of the host.
+        if (mcp[1] && who.db.getSetting('key_in_link', 'on') === 'off') {
+          throw new HttpError(403, 'Links with a key in them are turned off here. Use the MCP address without the key and sign in, or send the key in an Authorization header.');
+        }
+        return who;
+      };
       // The same link also answers anything that simply opens it (a browser, curl, an agent that
       // fetches pages) with the briefing as text. MCP clients ask for an event stream here.
       if (method === 'GET' && !/text\/event-stream/i.test(req.headers.accept || '')) {
-        const { db } = need(identify(req, mcp[1]), 'read');
+        const { db } = reader();
         const text = buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }).text;
         return send(res, 200, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
-      const { db } = need(identify(req, mcp[1]), 'read');
+      const { db } = reader();
       const out = handleMcp(db, await readJson(req));
       return out == null ? send(res, 202, null) : send(res, 200, out);
     }
@@ -335,6 +380,9 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(res, 201, { ok: true, name: result.user.name, key: result.key });
     }
 
+    // --- agents signing in through OAuth ----------------------------------------
+    if (await oauth.handle({ req, res, url, path, method, identify, need, readJson, sameOrigin })) return;
+
     // --- everything outside the core ------------------------------------------
     const ctx = {
       req, res, url, path, method, secrets, send, need, identify, readJson, sameOrigin, baseUrl, HttpError, hold,
@@ -362,7 +410,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
 
     // --- the signed-in person: management ---------------------------------------
     if (path.startsWith('/api/')) {
-      const { db, auth, user } = need(identify(req), 'owner');
+      const { db, auth, grants, user } = need(identify(req), 'owner');
       if (method !== 'GET') sameOrigin(req);
 
       if (method === 'GET' && path === '/api/me') return send(res, 200, user ? { name: user.name, role: user.role } : { name: 'Owner', role: 'admin' });
@@ -396,6 +444,17 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           if (!done) throw new HttpError(404, 'There is no such person.');
           return send(res, 200, { ok: true });
         }
+        // A member lost their key: a new one, shown once. The old key and every session
+        // made with it stop working. Nothing of the member's data is read or returned.
+        if (method === 'POST' && path === '/api/admin/users/key') {
+          const { id } = await readJson(req);
+          if (!Number.isInteger(id)) throw new HttpError(400, 'id must be the number of a person from the list.');
+          const made = people.newKey(id);
+          if (made === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
+          if (!made) throw new HttpError(404, 'There is no such person.');
+          logger.info('a new key was issued for a member');
+          return send(res, 201, { ok: true, id: made.id, name: made.name, key: made.key });
+        }
         if (method === 'GET' && path === '/api/admin/invitations') return send(res, 200, { invitations: people.listInvitations() });
         if (method === 'POST' && path === '/api/admin/invitations') {
           const made = people.createInvitation();
@@ -419,6 +478,9 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           coverage,
           workouts: w,
           tokens: auth.listTokens(),
+          // Agents that signed in through OAuth, and whether a key may still be part of a link.
+          agents: grants.list(),
+          key_in_link: db.getSetting('key_in_link', 'on'),
           targets: getTargets(db),
           ios_app_url: iosAppUrl,
           schema_version: db.getSetting('schema_version', null),
@@ -487,8 +549,14 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         db.setSetting('raw_storage', enabled ? 'on' : 'off');
         return send(res, 200, { ok: true, raw_storage: enabled ? 'on' : 'off' });
       }
+      if (method === 'PUT' && path === '/api/key-in-link') {
+        const { enabled } = await readJson(req);
+        if (typeof enabled !== 'boolean') throw new HttpError(400, 'enabled must be true or false.');
+        db.setSetting('key_in_link', enabled ? 'on' : 'off');
+        return send(res, 200, { ok: true, key_in_link: enabled ? 'on' : 'off' });
+      }
       if (method === 'DELETE' && path === '/api/tokens') {
-        return send(res, 200, { ok: true, revoked: auth.revokeAllTokens() });
+        return send(res, 200, { ok: true, revoked: auth.revokeAllTokens() + grants.revokeAll() });
       }
       if (method === 'POST' && path === '/api/pairing') {
         const { code, expires_in } = auth.createPairing();
@@ -516,7 +584,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   }
 
   // The path of a request as it may appear in a log: never the part that can hold a key.
-  const safePath = (req) => new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[rw]_[\w-]+/, 'hale_***');
+  const safePath = (req) => new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[a-z]+_[\w-]+/, 'hale_***');
   const accessLog = process.env.ACCESS_LOG || 'slow';
 
   return async function handler(req, res) {
