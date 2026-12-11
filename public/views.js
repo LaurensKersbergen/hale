@@ -1,0 +1,481 @@
+import { lineChart, timeOf } from './chart.js';
+
+// The parts of the page that show what the server can do beyond the daily briefing: sources,
+// deliveries, data, which source counts, the profile, keeping and leaving, Fitbit and the
+// server itself. app.js hands in its own helpers, so every request goes through the same
+// `api` (cookie session, same origin) and every element is built the same way.
+export function createViews({ h, api, num, plural, ago, state, refresh, addCleanup }) {
+  // ---------------------------------------------------------------- helpers
+
+  const kindName = (code) => code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  const dayText = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const bytes = (n) => (n == null ? 'unknown' : n < 1024 ? `${n} B` : n < 1048576 ? `${num(n / 1024, 1)} KB` : n < 1073741824 ? `${num(n / 1048576, 1)} MB` : `${num(n / 1073741824, 1)} GB`);
+  const header = (title, ...more) => h('header', { cls: 'page-head' }, h('h1', {}, title), ...more);
+  const section = (title, hint, ...body) => h('section', {}, h('h2', { cls: 'section-title' }, title), hint && h('p', { cls: 'muted small' }, hint), ...body);
+  const labelled = (text, control) => h('label', { cls: 'control' }, h('span', { cls: 'field-label' }, text), control);
+  const row = (main, ...right) => h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, ...main), ...right);
+  const saidSaved = () => h('span', { cls: 'saved', 'aria-live': 'polite' });
+  function flash(el, text, bad = false) {
+    el.textContent = text;
+    el.className = `saved is-on${bad ? ' is-bad' : ''}`;
+    setTimeout(() => el.classList.remove('is-on'), 2200);
+  }
+
+  // A part of a page that loads on its own, with a loading state and a way to try again.
+  function lazy(load, build) {
+    const box = h('div', { cls: 'lazy' });
+    const run = async () => {
+      box.replaceChildren(h('p', { cls: 'muted small', role: 'status' }, 'Loading…'));
+      try {
+        box.replaceChildren(build(await load(), run));
+      } catch (err) {
+        box.replaceChildren(h('div', { cls: 'empty empty-small', role: 'alert' }, err.message, h('button', { cls: 'btn btn-small', type: 'button', onclick: run }, 'Try again')));
+      }
+    };
+    run();
+    return box;
+  }
+
+  // ----------------------------------------------------------- attention bar
+
+  function attention() {
+    const problems = state.health?.problems || [];
+    if (!problems.length) return null;
+    return h('section', { cls: 'alert', 'aria-labelledby': 'alert-title' },
+      h('h2', { id: 'alert-title' }, problems.length === 1 ? 'One thing needs attention' : `${problems.length} things need attention`),
+      h('ul', {}, problems.map((p) => h('li', {}, p))),
+      h('a', { href: '#/sources' }, 'See sources and deliveries'),
+    );
+  }
+
+  // ----------------------------------------------------------------- sources
+
+  const RUN_KIND = { live: 'Live', historical: 'History', fetch: 'Fetch', import: 'Import', replay: 'Replay' };
+
+  function sourcesSection() {
+    const byProvider = new Map();
+    for (const s of state.status.sources) {
+      if (!byProvider.has(s.provider)) byProvider.set(s.provider, []);
+      byProvider.get(s.provider).push(s);
+    }
+    if (!byProvider.size) return section('Sources', 'The devices and apps that delivered data.', h('div', { cls: 'empty empty-small' }, 'Nothing has arrived yet. Pair your iPhone under Connections.'));
+    const health = new Map((state.health?.providers || []).map((p) => [p.provider.toLowerCase(), p]));
+    const rows = [...byProvider].map(([provider, devices]) => {
+      const p = health.get(provider.toLowerCase());
+      const [badge, text] = p?.disconnected ? ['', 'Disconnected'] : p?.quiet ? ['is-warn', `Quiet: last delivery ${ago(p.last_ok)}`] : p?.failing ? ['is-bad', 'Last delivery failed'] : ['is-ok', 'Delivering'];
+      const seen = Math.max(...devices.map((d) => d.last_seen || 0));
+      return h('li', { cls: 'source' },
+        h('div', { cls: 'source-head' },
+          h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, provider), h('div', { cls: 'setting-sub' }, `${plural(devices.length, 'device')} · last seen ${ago(seen)}`)),
+          h('span', { cls: `badge ${badge}` }, text),
+        ),
+        h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', {}, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'muted' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, d.device_model].filter(Boolean).join(' · ') || ' '), h('span', { cls: 'muted' }, ago(d.last_seen))))),
+      );
+    });
+    return section('Sources', 'The devices and apps that delivered data, by provider.', h('ul', { cls: 'list' }, rows));
+  }
+
+  // ------------------------------------------------------------- deliveries
+
+  function deliveriesSection() {
+    let limit = 20;
+    const box = h('div', {});
+    const load = async () => {
+      const { runs } = await api(`/api/sync-runs?limit=${limit}`);
+      const items = runs.map((r) => {
+        const count = Object.values(r.received || {}).reduce((n, v) => n + (Number(v) || 0), 0);
+        const failed = r.status === 'error';
+        return h('li', { cls: 'run' },
+          h('div', { cls: 'setting-main' },
+            h('div', { cls: 'setting-name' }, r.provider, h('span', { cls: 'muted' }, ` · ${RUN_KIND[r.kind] || r.kind}`)),
+            h('div', { cls: 'setting-sub' }, [plural(count, 'record'), r.deleted > 0 && `${num(r.deleted)} removed`].filter(Boolean).join(' · ')),
+            failed && h('div', { cls: 'run-error' }, `Failed: ${r.error || 'no reason given'}`),
+          ),
+          h('div', { cls: 'run-when' }, h('time', { datetime: new Date(r.started * 1000).toISOString(), title: new Date(r.started * 1000).toLocaleString('en-US') }, ago(r.started)), failed && h('span', { cls: 'badge is-bad' }, 'Failed'), r.status === 'disconnected' && h('span', { cls: 'badge' }, 'Disconnected')),
+        );
+      });
+      const more = h('button', { cls: 'btn', type: 'button' }, 'Show more');
+      more.addEventListener('click', () => {
+        limit += 40;
+        show().catch(() => {});
+      });
+      box.replaceChildren(...[items.length ? h('ul', { cls: 'list' }, items) : h('div', { cls: 'empty empty-small' }, 'No deliveries yet.'), runs.length >= limit && h('div', { cls: 'more-row' }, more)].filter(Boolean));
+    };
+    const show = () => load().catch((err) => box.replaceChildren(h('div', { cls: 'empty empty-small', role: 'alert' }, err.message)));
+    show();
+    return section('Deliveries', 'Every time a source sent data to Hale, newest first.', box);
+  }
+
+  // -------------------------------------------------- which source counts
+
+  let priorityNote = '';
+
+  function prioritiesSection() {
+    const body = lazy(
+      async () => ({ list: (await api('/api/priorities')).priorities, types: (await api('/api/metric-types')).metrics }),
+      ({ list, types }, reload) => {
+        const save = async (next, done) => {
+          const res = await api('/api/priorities', { method: 'PUT', body: { priorities: next } });
+          priorityNote = `${done} ${res.recomputed_days ? `${plural(res.recomputed_days, 'day')} counted again.` : ''}`.trim();
+          reload();
+        };
+        const names = (code) => (code === '*' ? 'All kinds' : kindName(code));
+        const metrics = [...new Set(list.map((r) => r.metric))];
+        const current = metrics.map((m) => {
+          const mine = list.filter((r) => r.metric === m).sort((a, b) => a.rank - b.rank);
+          const reset = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Reset ${names(m)}` }, 'Reset');
+          reset.addEventListener('click', () => save(list.filter((r) => r.metric !== m), 'Reset.').catch((e) => alert(e.message)));
+          return row([h('div', { cls: 'setting-name' }, names(m)), h('div', { cls: 'setting-sub' }, mine.map((r, i) => `${i + 1}. ${r.provider === '*' ? 'any provider' : r.provider}${r.device_type !== '*' ? ` (${r.device_type})` : ''}`).join(', '))], reset);
+        });
+
+        const shared = types.filter((t) => t.providers.length > 0);
+        const kind = h('select', { name: 'kind' }, shared.map((t) => h('option', { value: t.code }, `${kindName(t.code)}${t.providers.length > 1 ? ` (${t.providers.length} providers)` : ''}`)));
+        const who = h('select', { name: 'provider' });
+        const fill = () => who.replaceChildren(...(shared.find((t) => t.code === kind.value)?.providers || []).map((p) => h('option', { value: p }, p)));
+        kind.addEventListener('change', fill);
+        fill();
+        const error = h('p', { cls: 'error', role: 'alert' });
+        const go = h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Count first');
+        const form = h('form', { cls: 'controls' }, labelled('Kind', kind), labelled('Provider', who), go);
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (!kind.value || !who.value) return;
+          error.textContent = '';
+          // Same as `node hale prefer`: this provider is first for the kind, the others keep their order after it.
+          const first = { metric: kind.value, provider: who.value, device_type: '*' };
+          const same = (r) => r.metric === first.metric && r.provider === first.provider && r.device_type === first.device_type;
+          const rest = list.filter((r) => r.metric === first.metric && !same(r)).sort((a, b) => a.rank - b.rank);
+          const mine = [first, ...rest].map((r, i) => ({ metric: r.metric, provider: r.provider, device_type: r.device_type, rank: i + 1 }));
+          try {
+            await save([...list.filter((r) => r.metric !== first.metric), ...mine], `${who.value} now counts first for ${kindName(first.metric).toLowerCase()}.`);
+          } catch (err) {
+            error.textContent = err.message;
+          }
+        });
+        const resetAll = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button' }, 'Reset all');
+        resetAll.addEventListener('click', () => {
+          if (confirm('Reset every choice? Hale goes back to counting a watch before a band, and a band before a phone.')) save([], 'All choices reset.').catch((e) => alert(e.message));
+        });
+        const note = priorityNote;
+        priorityNote = '';
+        return h('div', { cls: 'stack' },
+          current.length ? h('ul', { cls: 'list' }, current) : h('div', { cls: 'empty empty-small' }, 'No choices yet. Hale counts a watch before a band, and a band before a phone.'),
+          current.length > 1 && h('div', { cls: 'more-row' }, resetAll),
+          shared.length ? form : null,
+          h('p', { cls: 'muted small', role: 'status' }, note),
+          error,
+        );
+      },
+    );
+    return section('Which source counts', 'When two sources measured the same thing, Hale counts one of them. Choose which, for each kind.', body);
+  }
+
+  // -------------------------------------------------------------------- data
+
+  const RANGES = [
+    { days: 7, label: '7 days', bucket: 'hour' },
+    { days: 30, label: '30 days', bucket: 'day' },
+    { days: 90, label: '90 days', bucket: 'day' },
+    { days: 365, label: 'A year', bucket: 'week' },
+  ];
+  // What the person picked stays picked while the page redraws.
+  const view = { code: null, days: 30, source: 'best' };
+  const fmt = (v) => (v == null ? '' : num(v, Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2));
+
+  function dataBody(types) {
+    if (!types.length) return h('div', { cls: 'empty' }, h('h2', {}, 'No readings yet'), h('p', { cls: 'muted' }, 'Once a device delivers readings, each kind shows up here.'));
+    if (!types.some((t) => t.code === view.code)) view.code = (types.find((t) => t.code === 'heart_rate') || types[0]).code;
+
+    const area = h('div', { cls: 'chart-area', 'aria-live': 'polite' });
+    const kind = h('select', { name: 'kind' });
+    const groups = new Map();
+    for (const t of types) groups.set(t.category || 'other', [...(groups.get(t.category || 'other') || []), t]);
+    for (const [cat, list] of groups) kind.append(h('optgroup', { label: kindName(cat) }, list.map((t) => h('option', { value: t.code }, kindName(t.code)))));
+    kind.value = view.code;
+    const source = h('select', { name: 'source' }, h('option', { value: 'best' }, 'Best source'), h('option', { value: 'all' }, 'All sources'));
+    source.value = view.source;
+    const buttons = RANGES.map((r) => h('button', { cls: 'btn btn-small seg', type: 'button', 'aria-pressed': String(r.days === view.days), onclick: () => (view.days = r.days, mark(), draw()) }, r.label));
+    const mark = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(RANGES[i].days === view.days)));
+    kind.addEventListener('change', () => ((view.code = kind.value), draw()));
+    source.addEventListener('change', () => ((view.source = source.value), draw()));
+
+    let ticket = 0;
+    async function draw() {
+      const mine = ++ticket;
+      const type = types.find((t) => t.code === view.code);
+      const range = RANGES.find((r) => r.days === view.days);
+      area.replaceChildren(h('p', { cls: 'muted small', role: 'status' }, 'Loading…'));
+      let data;
+      try {
+        data = await api(`/api/readings?metrics=${encodeURIComponent(view.code)}&days=${range.days}&bucket=${range.bucket}&source=${view.source}`);
+      } catch (err) {
+        if (mine === ticket) area.replaceChildren(h('div', { cls: 'empty empty-small', role: 'alert' }, err.message, h('button', { cls: 'btn btn-small', type: 'button', onclick: draw }, 'Try again')));
+        return;
+      }
+      if (mine !== ticket) return;
+      const [timeCol, ...cols] = data.columns;
+      const unit = data.units?.[view.code] || type.unit || '';
+      const series = cols.map((c) => ({ name: c.includes('@') ? c.split('@')[1] : 'Best source', col: c, points: data.rows.map((r) => ({ t: timeOf(r[timeCol]), v: typeof r[c] === 'number' ? r[c] : null })) }));
+      const values = series.flatMap((s) => s.points.map((p) => p.v)).filter((v) => v != null);
+      if (!values.length) {
+        area.replaceChildren(h('div', { cls: 'empty empty-small' }, `No ${kindName(view.code).toLowerCase()} readings in the last ${range.label.toLowerCase()}. Try a longer range.`));
+        return;
+      }
+      const low = Math.min(...values);
+      const high = Math.max(...values);
+      const label = `${kindName(view.code)}, last ${range.label.toLowerCase()}, one value per ${range.bucket}. Lowest ${fmt(low)}, highest ${fmt(high)} ${unit}. The same values are in the table below.`;
+      const host = h('div', { cls: 'chart-host' });
+      const paint = () => host.replaceChildren(lineChart(h, { series, width: Math.max(280, Math.floor(host.clientWidth) || 640), bucket: range.bucket, label }));
+      let lastWidth = 0;
+      const watcher = new ResizeObserver(() => {
+        if (Math.abs(host.clientWidth - lastWidth) < 4) return;
+        lastWidth = host.clientWidth;
+        paint();
+      });
+      addCleanup(() => watcher.disconnect());
+
+      const table = h('table', { cls: 'values' },
+        h('caption', { cls: 'visually-hidden' }, `${kindName(view.code)} by ${range.bucket}${unit ? `, in ${unit}` : ''}`),
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, range.bucket === 'hour' ? 'Hour' : range.bucket === 'week' ? 'Week of' : 'Day'), series.map((s) => h('th', { scope: 'col' }, series.length > 1 ? s.name : kindName(view.code))))),
+        h('tbody', {}, data.rows.map((r) => h('tr', {}, h('th', { scope: 'row' }, r[timeCol]), series.map((s) => h('td', {}, typeof r[s.col] === 'number' ? fmt(r[s.col]) : '–'))))),
+      );
+      area.replaceChildren(
+        ...[
+        h('p', { cls: 'chart-sum' }, `Lowest ${fmt(low)}, highest ${fmt(high)}${unit ? ` ${unit}` : ''}`, h('span', { cls: 'muted' }, ` · ${plural(data.rows.length, range.bucket)}`)),
+        series.length > 1 && h('ul', { cls: 'legend' }, series.map((s, i) => h('li', {}, h('span', { cls: `swatch s${i % 6}`, 'aria-hidden': 'true' }), s.name))),
+        host,
+        data.capped && h('p', { cls: 'notice' }, `Only part of this range is shown (${num(data.total_rows)} rows). Choose a shorter range.`),
+        h('details', { cls: 'more' }, h('summary', {}, 'Show the values as a table'), h('div', { cls: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': `${kindName(view.code)} values as a table` }, table)),
+        ].filter(Boolean),
+      );
+      paint();
+      lastWidth = host.clientWidth;
+      watcher.observe(host);
+    }
+    draw();
+
+    const info = (t) => `${plural(t.readings, 'reading')} · ${t.first_day ? `${dayText(t.first_day)} to ${dayText(t.last_day)}` : 'no days yet'} · ${t.providers.join(', ') || 'no provider'}`;
+    const kinds = types.map((t) => {
+      const pick = h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `Show ${kindName(t.code)}` }, 'Show');
+      pick.addEventListener('click', () => {
+        view.code = t.code;
+        kind.value = t.code;
+        draw();
+        kind.focus();
+      });
+      return row([h('div', { cls: 'setting-name' }, kindName(t.code), h('span', { cls: 'muted' }, t.unit ? ` · ${t.unit}` : '')), h('div', { cls: 'setting-sub' }, info(t))], pick);
+    });
+    return h('div', { cls: 'stack' },
+      h('div', { cls: 'controls' }, labelled('Kind', kind), labelled('Source', source), h('div', { cls: 'control', role: 'group', 'aria-label': 'Range' }, h('span', { cls: 'field-label' }, 'Range'), h('div', { cls: 'segmented' }, buttons))),
+      area,
+      section('Kinds', `${plural(types.length, 'kind')} of readings are stored.`, h('ul', { cls: 'list' }, kinds)),
+    );
+  }
+
+  const renderData = () => h('main', { cls: 'page' }, header('Data'), lazy(async () => (await api('/api/metric-types')).metrics, dataBody));
+  const renderSources = () => h('main', { cls: 'page' }, header('Sources'), sourcesSection(), deliveriesSection(), prioritiesSection());
+
+  // ----------------------------------------------------------------- profile
+
+  const MINUTES = { auto: 'Automatic', heart_rate: 'Heart rate', device: 'The device' };
+
+  function profileSection() {
+    const line = h('p', { cls: 'muted small', role: 'status' });
+    const job = h('p', { cls: 'notice', role: 'status', hidden: true });
+    let timer = null;
+    let seen = false;
+    const watchJobs = () => {
+      clearInterval(timer);
+      const look = async () => {
+        try {
+          const running = (await api('/api/jobs')).jobs.filter((j) => j.status === 'running');
+          if (running.length) seen = true;
+          job.hidden = running.length === 0;
+          job.textContent = running.map((j) => `Working in the background: ${j.name}${j.total ? `, ${num(j.done)} of ${num(j.total)}` : ''}…`).join(' ');
+          if (!running.length) {
+            clearInterval(timer);
+            // Redraw only when a recount really finished, or the page would redraw itself forever.
+            if (seen) refresh(true).catch(() => {});
+          }
+        } catch {
+          clearInterval(timer);
+        }
+      };
+      timer = setInterval(look, 1500);
+      look();
+    };
+    addCleanup(() => clearInterval(timer));
+    const body = lazy(
+      async () => api('/api/profile'),
+      (p) => {
+        const hrNote = (x) => (x.max_hr_used ? `Heart rate zones count from ${x.max_hr_used} bpm.` : 'Without a birth year or a maximum, zones cannot be worked out.');
+        line.textContent = hrNote(p);
+        const field = (key, text, limits) => {
+          const saved = saidSaved();
+          const input = h('input', { type: 'number', inputmode: 'numeric', name: key, value: p[key] ?? '', 'aria-label': text, placeholder: 'Not set', ...limits });
+          input.addEventListener('change', async () => {
+            try {
+              const res = await api('/api/profile', { method: 'PUT', body: { [key]: input.value === '' ? null : Number(input.value) } });
+              line.textContent = hrNote(res);
+              flash(saved, res.recounting ? 'Saved. Counting again' : 'Saved');
+              if (res.recounting) watchJobs();
+            } catch (err) {
+              flash(saved, err.message, true);
+              input.value = p[key] ?? '';
+            }
+          });
+          return h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, text.split(',')[0]), h('div', { cls: 'setting-sub' }, text.split(',')[1].trim())), saved, input);
+        };
+        const mSaved = saidSaved();
+        const from = h('select', { name: 'exercise_minutes_from', 'aria-label': 'Exercise minutes come from' }, Object.entries(MINUTES).map(([v, t]) => h('option', { value: v }, t)));
+        from.value = p.exercise_minutes_from;
+        from.addEventListener('change', async () => {
+          try {
+            await api('/api/profile', { method: 'PUT', body: { exercise_minutes_from: from.value } });
+            flash(mSaved, 'Saved');
+          } catch (err) {
+            flash(mSaved, err.message, true);
+          }
+        });
+        watchJobs();
+        return h('div', { cls: 'stack' },
+          h('ul', { cls: 'list' },
+            field('birth_year', 'Birth year, used when no maximum is set', { min: 1900, max: 2025, step: 1 }),
+            field('max_hr', 'Maximum heart rate, in beats per minute', { min: 100, max: 230, step: 1 }),
+            h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Exercise minutes'), h('div', { cls: 'setting-sub' }, 'Where they are counted from. Automatic uses the device when it reports them.')), mSaved, from),
+          ),
+          line,
+          job,
+        );
+      },
+    );
+    return section('Profile', 'What Hale needs to count exercise minutes from heart rate. Changing the zones counts past days again in the background.', body);
+  }
+
+  // --------------------------------------------------------- keeping and leaving
+
+  function keepingSection() {
+    const s = state.status;
+    const keep = h('select', { name: 'retention', 'aria-label': 'How long to keep readings' }, h('option', { value: 'all' }, 'Keep everything'), h('option', { value: 'days' }, 'Keep for a number of days'));
+    const days = h('input', { type: 'number', name: 'retention_days', min: 30, max: 36500, step: 1, 'aria-label': 'Days to keep readings', value: s.retention_days ?? 365 });
+    const sync = () => (days.hidden = keep.value === 'all');
+    keep.value = s.retention_days == null ? 'all' : 'days';
+    sync();
+    keep.addEventListener('change', sync);
+    const saved = saidSaved();
+    const save = h('button', { cls: 'btn btn-small', type: 'button' }, 'Save');
+    save.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/retention', { method: 'PUT', body: { days: keep.value === 'all' ? null : Number(days.value) } });
+        state.status.retention_days = res.retention_days;
+        flash(saved, 'Saved');
+      } catch (err) {
+        flash(saved, err.message, true);
+      }
+    });
+
+    const raw = h('button', { cls: 'btn btn-small', type: 'button' }, s.raw_storage === 'off' ? 'Turn on' : 'Turn off');
+    const rawNote = h('div', { cls: 'setting-sub', 'aria-live': 'polite' }, `Holds ${plural(s.archive.raw_payloads, 'payload')}, ${bytes(s.archive.raw_bytes)}. ${s.raw_storage === 'off' ? 'New payloads are not kept.' : 'Each delivery is kept as it arrived.'}`);
+    raw.addEventListener('click', async () => {
+      const turnOff = state.status.raw_storage !== 'off';
+      try {
+        const res = await api('/api/raw-storage', { method: 'PUT', body: { enabled: !turnOff } });
+        state.status.raw_storage = res.raw_storage;
+        raw.textContent = turnOff ? 'Turn on' : 'Turn off';
+        rawNote.textContent = `Holds ${plural(s.archive.raw_payloads, 'payload')}, ${bytes(s.archive.raw_bytes)}. ${turnOff ? 'New payloads are not kept.' : 'Each delivery is kept as it arrived.'}`;
+      } catch (err) {
+        rawNote.textContent = err.message;
+      }
+    });
+    const rawBox = h('input', { type: 'checkbox', id: 'export-raw' });
+    rawBox.addEventListener('change', () => (exportLink.href = rawBox.checked ? '/api/export?raw=1' : '/api/export'));
+    const exportLink = h('a', { cls: 'btn btn-small', href: '/api/export', download: 'hale-export.ndjson.gz' }, 'Download');
+    return section('Keeping and leaving', 'What Hale keeps, and the ways to take it with you.',
+      h('ul', { cls: 'list' },
+        row([h('div', { cls: 'setting-name' }, 'How long to keep readings'), h('div', { cls: 'setting-sub' }, 'This is recorded. Nothing is removed automatically yet.')], saved, keep, days, save),
+        row([h('div', { cls: 'setting-name' }, 'Export everything'), h('div', { cls: 'setting-sub' }, 'One file of JSON lines, gzipped. It needs no Hale to read.'), h('label', { cls: 'check', for: 'export-raw' }, rawBox, ' Include the original payloads')], exportLink),
+        row([h('div', { cls: 'setting-name' }, 'Back up the database'), h('div', { cls: 'setting-sub' }, 'A consistent copy of the database file.')], h('a', { cls: 'btn btn-small', href: '/api/backup', download: 'hale.db' }, 'Download')),
+        row([h('div', { cls: 'setting-name' }, 'Keep original payloads'), rawNote], raw),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------ server
+
+  function serverSection() {
+    const hl = state.health;
+    if (!hl) return section('Server', null, h('div', { cls: 'empty empty-small' }, 'The server did not report how it is doing.'));
+    const disk = hl.disk;
+    const lines = [
+      ['Version', hl.version],
+      ['Disk', disk ? `${Math.round(disk.used * 100)}% full, ${bytes(disk.free_bytes)} free of ${bytes(disk.total_bytes)}` : 'unknown'],
+      ['Database', hl.database ? `${bytes(hl.database.bytes)}, ${plural(hl.database.readings, 'reading')}` : 'unknown'],
+      ['Running for', hl.uptime_seconds < 3600 ? `${Math.round(hl.uptime_seconds / 60)} min` : hl.uptime_seconds < 172800 ? `${Math.round(hl.uptime_seconds / 3600)} h` : `${Math.round(hl.uptime_seconds / 86400)} days`],
+    ];
+    return section('Server', null,
+      h('ul', { cls: 'list' }, lines.map(([k, v]) => row([h('div', { cls: 'setting-name' }, k), h('div', { cls: 'setting-sub' }, v)]))),
+      h('div', { cls: 'attention-list' }, hl.problems.length ? h('ul', { cls: 'plain' }, hl.problems.map((p) => h('li', {}, p))) : h('p', { cls: 'muted small' }, 'Nothing needs attention.')),
+    );
+  }
+
+  // ------------------------------------------------------------------ Fitbit
+
+  function fitbitSection() {
+    const note = h('p', { cls: 'muted small', role: 'status', 'aria-live': 'polite' });
+    const body = lazy(
+      async () => api('/api/providers'),
+      ({ providers }, reload) => {
+        const c = providers.find((p) => p.provider === 'google-health');
+        const busy = async (button, text, work) => {
+          button.disabled = true;
+          note.textContent = text;
+          try {
+            await work();
+          } catch (err) {
+            note.textContent = err.message;
+          }
+          button.disabled = false;
+        };
+        const connect = h('button', { cls: 'btn btn-primary', type: 'button' }, c ? 'Connect again' : 'Connect Fitbit');
+        connect.addEventListener('click', () =>
+          busy(connect, 'Asking Google for a sign-in address…', async () => {
+            const res = await api('/api/providers/google-health/connect', { method: 'POST', body: {} });
+            // A browser may block a window opened after a request, so the address is also shown as a link.
+            const opened = window.open(res.url, '_blank', 'noopener');
+            note.replaceChildren(opened ? 'Google opened in a new tab. Come back here when you are done. ' : '', h('a', { href: res.url, target: '_blank', rel: 'noopener' }, 'Open the Google sign-in'), h('span', { cls: 'muted' }, ` (valid for 10 minutes). Google must allow this return address: ${res.redirect_uri}`));
+          }),
+        );
+        if (!c) return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, row([h('div', { cls: 'setting-name' }, 'Not connected'), h('div', { cls: 'setting-sub' }, 'Hale fetches your Fitbit data every hour once you connect.')], connect)), note);
+        const fetchNow = h('button', { cls: 'btn btn-small', type: 'button' }, 'Fetch now');
+        fetchNow.addEventListener('click', () =>
+          busy(fetchNow, 'Fetching…', async () => {
+            await api('/api/providers/google-health/sync', { method: 'POST', body: {} });
+            note.textContent = 'Done. New readings are in.';
+            await refresh(true).catch(() => {});
+            reload();
+          }),
+        );
+        const leave = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button' }, 'Disconnect');
+        leave.addEventListener('click', async () => {
+          if (!confirm('Disconnect Fitbit? Hale stops fetching and forgets the sign-in. Readings already stored are kept.')) return;
+          await busy(leave, 'Disconnecting…', async () => {
+            await api('/api/providers/google-health', { method: 'DELETE' });
+            reload();
+          });
+        });
+        const needs = c.status === 'reconnect';
+        return h('div', { cls: 'stack' },
+          h('ul', { cls: 'list' },
+            row([h('div', { cls: 'setting-name' }, c.account || 'Google account', h('span', { cls: `badge ${needs ? 'is-bad' : c.quiet ? 'is-warn' : 'is-ok'}` }, needs ? 'Needs a new sign-in' : c.quiet ? 'Quiet' : 'Connected')), h('div', { cls: 'setting-sub' }, `Last fetched ${ago(c.last_synced)}`)]),
+            c.last_error && row([h('div', { cls: 'setting-name' }, 'Last error'), h('div', { cls: 'run-error' }, c.last_error)]),
+            row([h('div', { cls: 'setting-name' }, 'Actions')], needs && connect, fetchNow, leave),
+          ),
+          note,
+        );
+      },
+    );
+    return section('Fitbit', 'Hale can fetch from your Fitbit account itself, through Google.', body);
+  }
+
+  return { attention, renderData, renderSources, profileSection, keepingSection, serverSection, fitbitSection };
+}

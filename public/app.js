@@ -1,10 +1,11 @@
 import { importFile } from './import.js';
 import { qrMatrix, qrPath } from './qr.js';
+import { createViews } from './views.js';
 
 // ---------------------------------------------------------------- helpers
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline']);
+const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline', 'line', 'text']);
 
 // Builds DOM nodes without ever parsing strings as HTML.
 function h(tag, props, ...children) {
@@ -87,23 +88,31 @@ function openDialog(title, body, { onClose } = {}) {
 // ------------------------------------------------------------------ state
 
 const root = document.getElementById('root');
-const state = { status: null, briefing: null, series: [], strengthDays: new Set(), onboarding: null };
+const state = { status: null, briefing: null, health: null, series: [], strengthDays: new Set(), onboarding: null };
 let cleanup = null;
+// Things a page starts (timers, observers) and must stop when it is drawn again.
+const cleanups = [];
 let lastSnapshot = '';
 
 async function load() {
-  const [status, briefing, series, workouts] = await Promise.all([
+  const [status, briefing, series, workouts, health] = await Promise.all([
     api('/api/status'),
     api('/api/briefing'),
     api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,resting_hr'),
     api('/api/workouts?days=7'),
+    // The page works without it, so a failing health check must not lock anyone out.
+    api('/api/health').catch(() => null),
   ]);
-  Object.assign(state, { status, briefing, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
-  return JSON.stringify([status, briefing.pillars, briefing.focus, briefing.stale]);
+  Object.assign(state, { status, briefing, health, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
+  // Uptime and memory change all the time, so only what a person would act on is compared.
+  return JSON.stringify([status, briefing.pillars, briefing.focus, briefing.stale, health?.problems, health?.providers]);
 }
 
 const hasData = () => state.status.coverage.length > 0 || state.status.workouts.n > 0;
-const route = () => (['connections', 'settings'].includes(location.hash.slice(2)) ? location.hash.slice(2) : 'today');
+const PAGES = ['data', 'sources', 'connections', 'settings'];
+const route = () => (PAGES.includes(location.hash.slice(2)) ? location.hash.slice(2) : 'today');
+
+const views = createViews({ h, api, num, plural, ago, state, refresh: (force) => refresh(force), addCleanup: (fn) => cleanups.push(fn) });
 
 // ------------------------------------------------------------------ login
 
@@ -509,6 +518,7 @@ function renderConnections() {
     h('header', { cls: 'page-head' }, h('h1', {}, 'Connections')),
     group('Sources', 'Where your measurements come from. A source can only send.', tokens.filter((t) => t.scope === 'write'), h('div', { cls: 'actions' }, linkBtn('Other source', 'Other source', 'write'), pairBtn), 'No source connected yet.'),
     group('Agents', 'Who reads your pillars. A link can only read, and you can revoke each one on its own.', tokens.filter((t) => t.scope === 'read'), linkBtn('Agent link', 'Agent link', 'read'), 'No agent connected yet.'),
+    views.fitbitSection(),
   );
 }
 
@@ -606,6 +616,9 @@ function renderSettings() {
         h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Delete all health data'), h('div', { cls: 'setting-sub' }, 'Removes every stored measurement from this server.')), wipe),
       ),
     ),
+    views.profileSection(),
+    views.keepingSection(),
+    views.serverSection(),
     h('section', {},
       h('h2', { cls: 'section-title' }, 'Session'),
       h('ul', { cls: 'list' }, h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.')), signOut)),
@@ -618,6 +631,7 @@ function renderSettings() {
 function render() {
   cleanup?.();
   cleanup = null;
+  cleanups.splice(0).forEach((fn) => fn());
   if (state.onboarding) {
     root.replaceChildren(h('div', { cls: 'shell shell-bare' }, h('div', { cls: 'brand brand-center' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Hale'), renderOnboarding()));
     return;
@@ -630,10 +644,11 @@ function render() {
     h('div', { cls: 'shell' },
       h('header', { cls: 'top' },
         h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Hale'),
-        h('nav', { 'aria-label': 'Main' }, link('today', 'Today'), link('connections', 'Connections'), link('settings', 'Settings')),
+        h('nav', { 'aria-label': 'Main' }, link('today', 'Today'), link('data', 'Data'), link('sources', 'Sources'), link('connections', 'Connections'), link('settings', 'Settings')),
       ),
+      views.attention(),
       insecure && h('p', { cls: 'notice notice-bar' }, 'This address is public but not served over HTTPS, so keys and health data travel unprotected. Put HTTPS in front of the server.'),
-      current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings() : renderToday(),
+      current === 'data' ? views.renderData() : current === 'sources' ? views.renderSources() : current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings() : renderToday(),
     ),
   );
 }
@@ -643,7 +658,7 @@ async function refresh(force = false) {
   if (!force && snapshot === lastSnapshot) return;
   lastSnapshot = snapshot;
   // Never rebuild the page under an open dialog, an onboarding step or a field being edited.
-  if (!force && (document.querySelector('dialog[open]') || state.onboarding || document.activeElement?.tagName === 'INPUT')) return;
+  if (!force && (document.querySelector('dialog[open]') || state.onboarding || ['INPUT', 'SELECT'].includes(document.activeElement?.tagName))) return;
   if (document.querySelector('dialog[open]')) return;
   render();
 }
