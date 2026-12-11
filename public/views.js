@@ -4,14 +4,19 @@ import { lineChart, timeOf } from './chart.js';
 // deliveries, data, which source counts, the profile, keeping and leaving, Fitbit and the
 // server itself. app.js hands in its own helpers, so every request goes through the same
 // `api` (cookie session, same origin) and every element is built the same way.
-export function createViews({ h, api, num, plural, ago, copyField, openDialog, state, refresh, addCleanup }) {
+export function createViews({ h, api, num, plural, ago, metricName, copyField, openDialog, state, refresh, addCleanup }) {
   // ---------------------------------------------------------------- helpers
 
-  const kindName = (code) => code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  const kindName = metricName;
+  // A name inside a sentence: "heart rate", but "HRV" and "VO₂ max" keep their capitals.
+  const kindInText = (code) => (/[A-Z]/.test(kindName(code).slice(1)) ? kindName(code) : kindName(code).replace(/^./, (c) => c.toLowerCase()));
+  const groupName = (code) => code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   const dayText = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const bytes = (n) => (n == null ? 'unknown' : n < 1024 ? `${n} B` : n < 1048576 ? `${num(n / 1024, 1)} KB` : n < 1073741824 ? `${num(n / 1048576, 1)} MB` : `${num(n / 1073741824, 1)} GB`);
   const header = (title, ...more) => h('header', { cls: 'page-head' }, h('h1', {}, title), ...more);
   const section = (title, hint, ...body) => h('section', {}, h('h2', { cls: 'section-title' }, title), hint && h('p', { cls: 'muted small' }, hint), ...body);
+  // A section whose heading would repeat the page title: the heading stays for the outline.
+  const untitled = (title, ...body) => h('section', {}, h('h2', { cls: 'visually-hidden' }, title), ...body);
   const labelled = (text, control) => h('label', { cls: 'control' }, h('span', { cls: 'field-label' }, text), control);
   const row = (main, ...right) => h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, ...main), ...right);
   const saidSaved = () => h('span', { cls: 'saved', 'aria-live': 'polite' });
@@ -78,7 +83,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
       if (!byProvider.has(s.provider)) byProvider.set(s.provider, []);
       byProvider.get(s.provider).push(s);
     }
-    if (!byProvider.size) return section('Sources', 'The devices and apps that delivered data.', h('div', { cls: 'empty empty-small' }, 'Nothing has arrived yet. Pair your iPhone under Connections.'));
+    if (!byProvider.size) return untitled('Providers', h('div', { cls: 'empty' }, h('h2', {}, 'Nothing has arrived yet'), h('p', { cls: 'muted' }, 'The devices and apps that deliver data show up here.'), h('a', { cls: 'btn', href: '#/connections' }, 'Pair iPhone')));
     const health = new Map((state.health?.providers || []).map((p) => [p.provider.toLowerCase(), p]));
     const rows = [...byProvider].map(([provider, devices]) => {
       const p = health.get(provider.toLowerCase());
@@ -88,12 +93,12 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
         h('div', { cls: 'source-head' },
           h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, provider), h('div', { cls: 'setting-sub' }, `${plural(devices.length, 'device')} · last seen ${ago(seen)}`)),
           h('span', { cls: `badge ${badge}` }, text),
+          forgetButton(provider),
         ),
         h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', {}, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'muted' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, d.device_model].filter(Boolean).join(' · ') || ' '), h('span', { cls: 'muted' }, ago(d.last_seen))))),
-        h('div', { cls: 'source-foot' }, forgetButton(provider)),
       );
     });
-    return section('Sources', 'The devices and apps that delivered data, by provider.', h('ul', { cls: 'list' }, rows));
+    return untitled('Providers', h('ul', { cls: 'list' }, rows));
   }
 
   // ------------------------------------------------------------- deliveries
@@ -124,7 +129,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     };
     const show = () => load().catch((err) => box.replaceChildren(h('div', { cls: 'empty empty-small', role: 'alert' }, err.message)));
     show();
-    return section('Deliveries', 'Every time a source sent data to Hale, newest first.', box);
+    return section('Deliveries', null, box);
   }
 
   // -------------------------------------------------- which source counts
@@ -156,7 +161,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
         kind.addEventListener('change', fill);
         fill();
         const error = h('p', { cls: 'error', role: 'alert' });
-        const go = h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Count first');
+        const go = h('button', { cls: 'btn', type: 'submit' }, 'Count first');
         const form = h('form', { cls: 'controls' }, labelled('Kind', kind), labelled('Provider', who), go);
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
@@ -168,7 +173,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
           const rest = list.filter((r) => r.metric === first.metric && !same(r)).sort((a, b) => a.rank - b.rank);
           const mine = [first, ...rest].map((r, i) => ({ metric: r.metric, provider: r.provider, device_type: r.device_type, rank: i + 1 }));
           try {
-            await save([...list.filter((r) => r.metric !== first.metric), ...mine], `${who.value} now counts first for ${kindName(first.metric).toLowerCase()}.`);
+            await save([...list.filter((r) => r.metric !== first.metric), ...mine], `${who.value} now counts first for ${kindInText(first.metric)}.`);
           } catch (err) {
             error.textContent = err.message;
           }
@@ -188,7 +193,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
         );
       },
     );
-    return section('Which source counts', 'When two sources measured the same thing, Hale counts one of them. Choose which, for each kind.', body);
+    return section('Which source counts', 'When two sources measured the same thing, Hale counts one of them.', body);
   }
 
   // -------------------------------------------------------------------- data
@@ -211,7 +216,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     const kind = h('select', { name: 'kind' });
     const groups = new Map();
     for (const t of types) groups.set(t.category || 'other', [...(groups.get(t.category || 'other') || []), t]);
-    for (const [cat, list] of groups) kind.append(h('optgroup', { label: kindName(cat) }, list.map((t) => h('option', { value: t.code }, kindName(t.code)))));
+    for (const [cat, list] of groups) kind.append(h('optgroup', { label: groupName(cat) }, list.map((t) => h('option', { value: t.code }, kindName(t.code)))));
     kind.value = view.code;
     const source = h('select', { name: 'source' }, h('option', { value: 'best' }, 'Best source'), h('option', { value: 'all' }, 'All sources'));
     source.value = view.source;
@@ -239,7 +244,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
       const series = cols.map((c) => ({ name: c.includes('@') ? c.split('@')[1] : 'Best source', col: c, points: data.rows.map((r) => ({ t: timeOf(r[timeCol]), v: typeof r[c] === 'number' ? r[c] : null })) }));
       const values = series.flatMap((s) => s.points.map((p) => p.v)).filter((v) => v != null);
       if (!values.length) {
-        area.replaceChildren(h('div', { cls: 'empty empty-small' }, `No ${kindName(view.code).toLowerCase()} readings in the last ${range.label.toLowerCase()}. Try a longer range.`));
+        area.replaceChildren(h('div', { cls: 'empty empty-small' }, `No ${kindInText(view.code)} readings in the last ${range.label.toLowerCase()}. Try a longer range.`));
         return;
       }
       const low = Math.min(...values);
@@ -265,7 +270,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
         h('p', { cls: 'chart-sum' }, `Lowest ${fmt(low)}, highest ${fmt(high)}${unit ? ` ${unit}` : ''}`, h('span', { cls: 'muted' }, ` · ${plural(data.rows.length, range.bucket)}`)),
         series.length > 1 && h('ul', { cls: 'legend' }, series.map((s, i) => h('li', {}, h('span', { cls: `swatch s${i % 6}`, 'aria-hidden': 'true' }), s.name))),
         host,
-        data.capped && h('p', { cls: 'notice' }, `Only part of this range is shown (${num(data.total_rows)} rows). Choose a shorter range.`),
+        data.capped && h('p', { cls: 'notice is-warn' }, `Only part of this range is shown (${num(data.total_rows)} rows). Choose a shorter range.`),
         h('details', { cls: 'more' }, h('summary', {}, 'Show the values as a table'), h('div', { cls: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': `${kindName(view.code)} values as a table` }, table)),
         ].filter(Boolean),
       );
@@ -277,7 +282,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
 
     const info = (t) => `${plural(t.readings, 'reading')} · ${t.first_day ? `${dayText(t.first_day)} to ${dayText(t.last_day)}` : 'no days yet'} · ${t.providers.join(', ') || 'no provider'}`;
     const kinds = types.map((t) => {
-      const pick = h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `Show ${kindName(t.code)}` }, 'Show');
+      const pick = h('button', { cls: 'btn btn-small btn-quiet', type: 'button', 'aria-label': `Show ${kindName(t.code)}` }, 'Show');
       pick.addEventListener('click', () => {
         view.code = t.code;
         kind.value = t.code;
@@ -289,7 +294,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     return h('div', { cls: 'stack' },
       h('div', { cls: 'controls' }, labelled('Kind', kind), labelled('Source', source), h('div', { cls: 'control', role: 'group', 'aria-label': 'Range' }, h('span', { cls: 'field-label' }, 'Range'), h('div', { cls: 'segmented' }, buttons))),
       area,
-      section('Kinds', `${plural(types.length, 'kind')} of readings are stored.`, h('ul', { cls: 'list' }, kinds)),
+      section('Kinds', null, h('ul', { cls: 'list' }, kinds)),
     );
   }
 
@@ -370,7 +375,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
         );
       },
     );
-    return section('Profile', 'What Hale needs to count exercise minutes from heart rate. Changing the zones counts past days again in the background.', body);
+    return section('Profile', 'Used to count exercise minutes from heart rate.', body);
   }
 
   // --------------------------------------------------------- keeping and leaving
@@ -418,7 +423,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     const rawBox = h('input', { type: 'checkbox', id: 'export-raw' });
     rawBox.addEventListener('change', () => (exportLink.href = rawBox.checked ? '/api/export?raw=1' : '/api/export'));
     const exportLink = h('a', { cls: 'btn btn-small', href: '/api/export', download: 'hale-export.ndjson.gz' }, 'Download');
-    return section('Keeping and leaving', 'What Hale keeps, and the ways to take it with you.',
+    return section('Keeping and leaving', null,
       h('ul', { cls: 'list' },
         row([h('div', { cls: 'setting-name' }, 'How long to keep readings'), h('div', { cls: 'setting-sub' }, s.retention_days != null && !s.retention_confirmed ? 'A number of days was set earlier, but nothing is removed until you save it again here.' : 'Older readings are removed once a day. The day values stay, so trends keep working.')], saved, keep, days, save),
         row([h('div', { cls: 'setting-name' }, 'Export everything'), h('div', { cls: 'setting-sub' }, 'One file of JSON lines, gzipped. It needs no Hale to read.'), h('label', { cls: 'check', for: 'export-raw' }, rawBox, ' Include the original payloads')], exportLink),
@@ -440,10 +445,8 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
       ['Database', hl.database ? `${bytes(hl.database.bytes)}, ${plural(hl.database.readings, 'reading')}` : 'unknown'],
       ['Running for', hl.uptime_seconds < 3600 ? `${Math.round(hl.uptime_seconds / 60)} min` : hl.uptime_seconds < 172800 ? `${Math.round(hl.uptime_seconds / 3600)} h` : `${Math.round(hl.uptime_seconds / 86400)} days`],
     ];
-    return section('Server', null,
-      h('ul', { cls: 'list' }, lines.map(([k, v]) => row([h('div', { cls: 'setting-name' }, k), h('div', { cls: 'setting-sub' }, v)]))),
-      h('div', { cls: 'attention-list' }, hl.problems.length ? h('ul', { cls: 'plain' }, hl.problems.map((p) => h('li', {}, p))) : h('p', { cls: 'muted small' }, 'Nothing needs attention.')),
-    );
+    // What needs attention is in the bar at the top of every page, so it is not said again here.
+    return section('Server', null, h('dl', { cls: 'facts' }, lines.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])));
   }
 
   // ------------------------------------------------------------------ people
@@ -507,7 +510,8 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
           const resetText = u.reset?.state === 'open' ? ' · reset code open' : u.reset?.state === 'used' ? ` · reset code used ${ago(u.reset.at)}` : '';
           return row(
             [
-              h('div', { cls: 'setting-name' }, u.name, u.role === 'admin' && h('span', { cls: 'badge' }, 'Admin')),
+              // The first account is called Admin unless it was renamed: the role is not said twice.
+              h('div', { cls: 'setting-name' }, u.name, u.role === 'admin' && u.name.toLowerCase() !== 'admin' && h('span', { cls: 'badge' }, 'Admin')),
               h('div', { cls: 'setting-sub' }, `Joined ${dayText(new Date(u.created * 1000).toISOString().slice(0, 10))} · last delivery ${ago(u.last_delivery)} · ${bytes(u.bytes)}${resetText}`),
             ],
             u.reset?.state === 'open' && withdrawReset,
@@ -521,7 +525,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
           const daysLeft = Math.max(1, Math.ceil((i.expires - Date.now() / 1000) / 86400));
           return row([h('div', { cls: 'setting-name' }, 'Invitation, not used yet'), h('div', { cls: 'setting-sub' }, `Made ${ago(i.created)} · works for ${plural(daysLeft, 'more day')}`)], withdraw);
         });
-        const invite = h('button', { cls: 'btn btn-primary', type: 'button', id: 'invite' }, 'Invite someone');
+        const invite = h('button', { cls: 'btn', type: 'button', id: 'invite' }, 'Invite someone');
         invite.addEventListener('click', async () => {
           invite.disabled = true;
           try {
@@ -565,7 +569,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
           }
           button.disabled = false;
         };
-        const connect = h('button', { cls: 'btn btn-primary', type: 'button' }, c ? 'Connect again' : 'Connect Fitbit');
+        const connect = h('button', { cls: 'btn', type: 'button' }, c ? 'Connect again' : 'Connect Fitbit');
         const toGoogle = () =>
           busy(connect, 'Asking Google for a sign-in address…', async () => {
             const res = await api('/api/providers/google-health/connect', { method: 'POST', body: {} });
@@ -594,10 +598,9 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
               h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Forget under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
             ),
             h('p', { cls: 'muted small' }, 'More in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy statement'), '.'),
-            h('div', { cls: 'consent-actions' }, cancel, go),
-          ));
+          ), { actions: [cancel, go] });
         });
-        if (!c) return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, row([h('div', { cls: 'setting-name' }, 'Not connected'), h('div', { cls: 'setting-sub' }, 'Hale fetches your Fitbit data every hour once you connect.')], connect)), note);
+        if (!c) return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, row([h('div', { cls: 'setting-name' }, 'Not connected'), h('div', { cls: 'setting-sub' }, 'Once connected, Hale fetches your Fitbit data every hour, through Google.')], connect)), note);
         const fetchNow = h('button', { cls: 'btn btn-small', type: 'button' }, 'Fetch now');
         fetchNow.addEventListener('click', () =>
           busy(fetchNow, 'Fetching…', async () => {
@@ -626,7 +629,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
         );
       },
     );
-    return section('Fitbit', 'Hale can fetch from your Fitbit account itself, through Google.', body);
+    return section('Fitbit', null, body);
   }
 
   return { attention, renderData, renderSources, profileSection, keepingSection, serverSection, peopleSection, fitbitSection };
