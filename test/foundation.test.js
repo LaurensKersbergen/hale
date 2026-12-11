@@ -290,6 +290,15 @@ test('the owner can take everything out: an export that needs no Hale, and a cop
     restored.close();
     snapshot(s.db, join(dir, 'direct.db'));
 
+    // A stored payload that cannot be read ends that download; the server keeps running.
+    s.db.run("INSERT INTO raw (received, provider, sha256, bytes, payload) VALUES (1, 'x', 'broken', 3, x'00')");
+    const quiet = console.error;
+    console.error = () => {};
+    await s.owner('/api/export?raw=1').then((r) => r.arrayBuffer()).catch(() => {});
+    console.error = quiet;
+    s.db.run("DELETE FROM raw WHERE sha256 = 'broken'");
+    assert.equal((await s.owner('/api/status')).status, 200);
+
     // Neither is open to an agent or a source.
     assert.equal((await fetch(`${s.base}/api/export`, { headers: { authorization: `Bearer ${token}` } })).status, 403);
     assert.equal((await fetch(`${s.base}/api/backup`)).status, 401);
