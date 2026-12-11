@@ -30,7 +30,7 @@ const USAGE = `Usage: node hale <command>
   runs [provider]             the log of deliveries: what arrived, what failed
   export [file] [--raw]       everything you have stored as JSON lines, readable without Hale
   backup [file]               a copy of the database itself, safe to take while it runs
-  retention [days|forever]    show or set how long readings are kept
+  retention [days|forever]    show or set how long readings are kept (--apply removes now)
   health                      how the server is doing: version, disk, deliveries, what needs
                               attention. Ends with status 1 when something does
   rotate [--tokens]           print fresh keys and how to put them in place; --tokens also
@@ -317,7 +317,7 @@ const commands = {
       days = (await api('/api/retention', { method: 'PUT', body: { days: wanted } })).retention_days;
     }
     if (asJson) return console.log(JSON.stringify({ retention_days: days }));
-    console.log(days == null ? 'Everything is kept.' : `Readings are to be kept for ${num(days)} days. This is recorded; nothing is removed automatically yet.`);
+    console.log(days == null ? 'Everything is kept.' : `Readings are to be kept for ${num(days)} days. Older detail is removed once a day.`);
   },
 
   async rotate() {
