@@ -122,8 +122,18 @@ struct Check {
         health.add(HKWorkout(activityType: .running, start: at(dayA, 7), end: at(dayA, 7, 30), statistics: [
             .activeEnergyBurned: HKStatistics(sum: 412), .distanceWalkingRunning: HKStatistics(sum: 7100), .heartRate: HKStatistics(average: 151, maximum: 174),
         ]))
+        // A meal as a food app logs it: one entry in Health that groups its nutrients. And the
+        // first day of a period in the cycle log.
+        func nutrient(_ id: HKQuantityTypeIdentifier, _ value: Double) -> HKSample {
+            HKQuantitySample(type: HKQuantityType(id), quantity: HKQuantity(unit: .count(), doubleValue: value), start: at(dayA, 13, 30), end: at(dayA, 13, 30), source: iPhoneSource)
+        }
+        let lunch = HKCorrelation(type: HKCorrelationType(.food), start: at(dayA, 13, 30), end: at(dayA, 13, 30), objects: [nutrient(.dietaryEnergyConsumed, 420), nutrient(.dietaryProtein, 24)], metadata: [HKMetadataKeyFoodType: "Lentil soup"])
+        health.add(lunch)
+        let period = HKCategorySample(type: HKCategoryType(.menstrualFlow), value: 3, start: at(dayA, 9), end: at(dayA, 9), metadata: [HKMetadataKeyMenstrualCycleStart: true], source: iPhoneSource)
+        health.add(period)
         // Everything that is sent sample by sample. Steps, exercise minutes and active energy are not: they go as hourly totals.
-        let individual = 12_000 + 1 + 1 + 2 + 1 + 1 + 4 + 2 + 3 + 1 + 2 + 1
+        // The last two are the meal and the cycle entry.
+        let individual = 12_000 + 1 + 1 + 2 + 1 + 1 + 4 + 2 + 3 + 1 + 2 + 1 + 1 + 1
 
         // What the server's delivery log says arrived, per kind, and how each delivery was described.
         func deliveries(after id: Int = 0) async -> [[String: Any]] {
@@ -167,8 +177,9 @@ struct Check {
         expect(health.served == individual, "every individual sample was passed exactly once on the way to the anchor", "served \(health.served), expected \(individual)")
         let historyRead = health.historyServed
         expect(historyRead >= individual && historyRead <= individual + 10, "the history was read once, newest first", "read \(historyRead), expected \(individual) plus the edges")
-        let kinds = Feed.all.count
-        expect(kinds > 100 && health.observerCount == kinds && health.backgroundDeliveryTypes.count == kinds, "background delivery is on for all \(kinds) kinds of data", "\(health.observerCount) observers, \(health.backgroundDeliveryTypes.count) types")
+        // Meals are the one feed Health cannot wake the app for: their nutrients do that.
+        let kinds = Feed.all.filter { $0.isObserved }.count
+        expect(kinds > 100 && kinds == Feed.all.count - 1 && health.observerCount == kinds && health.backgroundDeliveryTypes.count == kinds, "background delivery is on for all \(kinds) kinds of data that have one", "\(health.observerCount) observers, \(health.backgroundDeliveryTypes.count) types")
 
         print("4. What arrived on the server")
         let (_, status) = await call("GET", "/api/status")
@@ -223,6 +234,21 @@ struct Check {
         let worn = await source("Oura")
         expect(facts.map { text(worn, $0) } == ["ring", "Oura Ring Gen3", "Oura", "3.1", "com.ouraring.oura"], "but it does name the device that app attached", "\(worn)")
 
+        print("4c. A meal and the cycle log")
+        func logged(_ category: String) async -> [[String: Any]] {
+            let (_, found) = await call("GET", "/api/events?category=\(category)&days=5", bearer: read)
+            return found["events"] as? [[String: Any]] ?? []
+        }
+        func amount(_ details: [String: Any], _ key: String) -> Double? { (details[key] as? NSNumber)?.doubleValue }
+        let meals = await logged("meal")
+        let nutrients = meals.first?["details"] as? [String: Any] ?? [:]
+        let mealRight = amount(nutrients, "dietary_energy_consumed_kcal") == 420 && amount(nutrients, "dietary_protein_g") == 24 && nutrients["food"] as? String == "Lentil soup"
+        expect(got["events"] == 2 && meals.count == 1 && meals.first?["type"] as? String == "food" && mealRight, "a meal arrives as one event with the nutrients Health groups in it", "\(got) \(meals)")
+        var cycle = await logged("menstrual_cycle")
+        let flow = cycle.first?["details"] as? [String: Any] ?? [:]
+        let flowRight = amount(flow, "value") == 3 && flow["label"] as? String == "medium" && (flow["cycle_start"] as? NSNumber)?.boolValue == true
+        expect(cycle.count == 1 && cycle.first?["type"] as? String == "menstrual_flow" && flowRight, "an entry in the cycle log arrives as an event: the kind, its value and what the value means", "\(cycle)")
+
         print("5. Syncing again sends nothing twice")
         await model.sync()
         expect(health.served == individual && health.historyServed == historyRead, "no sample was read a second time", "served \(health.served), history \(health.historyServed)")
@@ -256,6 +282,16 @@ struct Check {
         expect(removals(runs) == 2 && readings(after6b) == readings(before6b) - 2, "the server removed the same two readings", "\(runs) \(readings(before6b)) -> \(readings(after6b))")
         expect(number(rows, dayA, "weight") == 78.0, "and the day's weight is the earlier weigh-in again", "\(String(describing: rows[a]))")
         expect(health.served == individual + 1, "nothing else was read for it", "served \(health.served)")
+
+        print("6c. An entry removed from the cycle log")
+        seen = newest(await deliveries())
+        health.delete(period)
+        await health.deliverInBackground()
+        while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
+        runs = await deliveries(after: seen)
+        cycle = await logged("menstrual_cycle")
+        let mealsLeft = await logged("meal")
+        expect(removals(runs) == 1 && cycle.isEmpty && mealsLeft.count == 1, "the server removed the entry as well, and the meal is still there", "\(runs) \(cycle)")
         UIApplication.shared.applicationState = .active
 
         print("7. A locked phone")
@@ -287,8 +323,10 @@ struct Check {
         UIApplication.shared.applicationState = .active
         rows = await values()
         expect(health.historyServed > historyBefore9, "the history is sent in a background processing task")
-        // Two samples were removed from Health in the meantime, and neither comes back.
-        expect(model.problem == nil && health.served == 2 * individual, "the full history is sent again", "served \(health.served)")
+        // Two samples and the cycle entry were removed from Health in the meantime, and none comes
+        // back: one was added and three are gone, so one fewer is read than the first time.
+        let cycleAfter9 = await logged("menstrual_cycle")
+        expect(model.problem == nil && health.served == 2 * individual - 1 && cycleAfter9.isEmpty, "the full history is sent again", "served \(health.served)")
         expect(number(rows, dayA, "steps") == 2400 && number(rows, dayA, "sleep_min") == 450 && number(rows, dayA, "weight") == 78.0, "and the server's numbers are unchanged: resending never double counts", "\(String(describing: rows[a]))")
         runs = await deliveries(after: seen)
         got = arrived(runs)

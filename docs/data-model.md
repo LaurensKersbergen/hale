@@ -13,7 +13,7 @@ One SQLite file per user. The first user's file is `data/hale.db`; any other use
 | `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
 | `events` | Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle. `category`, `type`, `start`, `end`, `day`, `final` (0 while the provider may still add to it), `details` (JSON) |
-| `daily` | Day values **Hale computed** from `samples`: the pillar metrics, the two kinds of HRV, and active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`) |
+| `daily` | Day values **Hale computed** from `samples`: the pillar metrics, the two kinds of HRV, active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`), and `sleep_nap_min` on a day with a nap |
 | `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
 | `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type` (`*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
@@ -78,4 +78,20 @@ Payloads that arrive through a send link are stored in `raw`. What the owner upl
 - `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
 - `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included.
 
-`retention_days` (`node hale retention`) records how long readings are to be kept. It is stored so the choice is on record; nothing is removed automatically yet.
+## Naps
+
+`sleep_min` is all sleep that counts towards a day, a nap included; the briefing reads it and it has not changed. `sleep_nap_min` tells the nap apart: blocks of sleep other than the main one that lie between 09:00 and 20:00 local time and are shorter than three hours. A day without a nap has no `sleep_nap_min` at all. `get_sleep` and `/api/sleep` show it as `nap_min`; `get_metrics` gives it when asked for by name.
+
+## Workouts in detail
+
+A source sends a session as a start, an end and a few totals. From the `heart_rate` readings inside that time Hale works out the average and maximum (the source's own `avg_hr` and `max_hr` count when it sent them), the minutes in the moderate zone (64 to 77% of maximum heart rate) and the vigorous zone (77% or more), and a curve of at most 60 points. The zones need a maximum heart rate (`node hale profile`); without one they are left out. Nothing of this is stored: it is worked out when asked for (`get_workouts` with `details`, `/api/workouts/detail`), so it follows the profile and the readings. `get_workouts` with `summary` and `/api/workouts/stats` add up a period per type.
+
+## Meals and the menstrual cycle
+
+Both are `events`. The iPhone app sends a food entry that Apple Health groups as category `meal`, with the nutrients it holds in `details` (`dietary_protein_g`, `dietary_energy_consumed_kcal`, ...; the unit is the end of the name). The nutrients also arrive as readings of their own, which is what day totals are made of; the event says which belonged to one meal. Entries of the cycle log arrive as category `menstrual_cycle`: `type` is the kind (`menstrual_flow`, `intermenstrual_bleeding`, `ovulation_test_result`, `cervical_mucus_quality`, `contraceptive`, `pregnancy`, `lactation`, `pregnancy_test_result`, `progesterone_test_result` and the four cycle deviations Apple Health reports), `details` holds the `value` as Apple Health stores it, a `label` for it, and `cycle_start` on the first day of a period. `get_events` and `/api/events` read them.
+
+## Removing data
+
+- `node hale retention <days>` sets how long the detail is kept; `forever` keeps everything, which is the default. Once a day (and at `node hale retention --apply`, or `POST /api/retention/apply`) readings, workouts, events, provider day values and scores of days older than that are removed, and delivery log rows and stored payloads that arrived longer ago. **The day values in `daily` are kept**: they are the long-term summary, and what trends are read from. `node hale health` (`retention` in its JSON) says when it last ran and what it removed. The file does not shrink; the room is used again.
+  A day value of a removed day can no longer be worked out again. If a source later sends a single reading for such a day, the day value becomes what that reading says, and active minutes of removed days keep the heart rate zones they were counted with.
+- `node hale forget <provider> --yes` (`DELETE /api/sources/data` with `{ "provider": ..., "source_id"?: ... }`) removes everything one provider delivered, or one device of it: readings, workouts, events, provider values, its row in `sources`, and for a whole provider its stored payloads and delivery log. The day values those readings fed are worked out again from the other sources. The provider's connection and send link are left alone.

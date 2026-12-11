@@ -15,9 +15,45 @@ export default function commands(h) {
   prefer [metric provider [device_type]]
                               show which source counts, or put a provider first for a metric
                               (use * for all metrics); --reset goes back to the built-in order
+  retention [days|forever] [--apply]
+                              show or set how long readings are kept; --apply removes what is
+                              older now (it also happens once a day). Day values are kept
+  forget <provider> [source id] --yes
+                              remove everything one provider (or one device of it) delivered
   profile [name=value ...]    show or set birth_year, max_hr and exercise_minutes_from
                               (auto, heart_rate or device): what active minutes are counted with`,
     commands: {
+      // How long readings are kept, and removing what is older. The server acts on the setting
+      // once a day; --apply does it now.
+      async retention() {
+        let { retention_days: days } = await h.api('/api/status');
+        if (h.rest[0]) {
+          const wanted = /^(forever|off|all)$/i.test(h.rest[0]) ? null : Number(h.rest[0]);
+          if (wanted !== null && !Number.isInteger(wanted)) h.fail('Give a number of days, or "forever".');
+          days = (await h.api('/api/retention', { method: 'PUT', body: { days: wanted } })).retention_days;
+        }
+        const applied = h.flags.has('--apply') ? await h.api('/api/retention/apply', { method: 'POST', body: {} }) : null;
+        const last = applied ? applied.retention : (await h.api('/api/health')).retention;
+        if (h.asJson) return console.log(JSON.stringify({ retention_days: days, ...(applied ? { applied: applied.applied } : {}), last_run: last?.last_run ?? null, removed_before: last?.removed_before ?? null, removed: last?.removed ?? null }));
+        if (days == null) return console.log('Everything is kept. Nothing is removed while no number of days is set.');
+        console.log(`Readings, workouts, events, provider values, stored payloads and the delivery log are kept for ${h.num(days)} days. What is older is removed once a day; the day values stay.`);
+        if (last?.last_run == null) return console.log('Nothing has been removed yet. To do it now: node hale retention --apply');
+        const parts = Object.entries(last.removed).filter(([, n]) => n > 0).map(([table, n]) => `${h.num(n)} ${table}`);
+        console.log(`${applied ? 'Removed now' : `Last run ${h.ago(last.last_run)}`}: ${parts.join(', ') || 'nothing was old enough'} (everything before ${last.removed_before}).`);
+      },
+
+      async forget() {
+        const [provider, source] = h.rest;
+        if (!provider) h.fail('Usage: node hale forget <provider> [source id] --yes\nnode hale status lists the providers and the ids of their sources.');
+        if (source != null && !/^\d+$/.test(source)) h.fail('The source id is a number: node hale status --json lists them under "sources".');
+        if (!h.flags.has('--yes')) h.fail(`This deletes everything ${provider} delivered${source != null ? ` from source ${source}` : ''}; the day values are worked out again from the other sources. To go ahead: node hale forget ${provider}${source != null ? ` ${source}` : ''} --yes`);
+        const done = await h.api('/api/sources/data', { method: 'DELETE', body: { provider, ...(source != null ? { source_id: Number(source) } : {}) } });
+        if (h.asJson) return console.log(JSON.stringify(done));
+        const parts = Object.entries(done.removed).filter(([, n]) => n > 0).map(([table, n]) => `${h.num(n)} ${table}`);
+        console.log(`Removed from ${done.provider}: ${parts.join(', ') || 'nothing'}. ${h.plural(done.recomputed_days, 'day')} worked out again.`);
+        console.log(done.kept);
+      },
+
       async profile() {
         const changes = {};
         for (const pair of h.rest) {
