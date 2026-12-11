@@ -1,15 +1,28 @@
-import { DAILY_METRICS, METRICS } from './metrics.js';
+import { DAILY_METRICS } from './metrics.js';
+import { DEVICE_TYPES, KNOWN_TYPES } from './registry.js';
 
 // Served for agents that take an OpenAPI schema instead of MCP (for example custom GPT
-// actions), and for anyone writing a source: the three read endpoints and the one that receives.
+// actions), and for anyone writing a source: the read endpoints and the one that receives.
 export function openapi(baseUrl) {
   const ok = (description) => ({ 200: { description, content: { 'application/json': { schema: { type: 'object' } } } } });
+  const deviceSchema = {
+    type: 'object',
+    description: 'The device that measured it.',
+    properties: { type: { type: 'string', enum: DEVICE_TYPES }, model: { type: 'string' }, manufacturer: { type: 'string' }, software: { type: 'string' } },
+  };
+  const q = (name, description, schema = { type: 'string' }) => ({ name, in: 'query', required: false, schema, description });
+  const range = [
+    q('days', 'Days back from the end date.', { type: 'integer', minimum: 1, maximum: 1100 }),
+    q('end', 'YYYY-MM-DD, defaults to today.'),
+    q('from', 'YYYY-MM-DD, first day. With to, a range of any length instead of days and end.'),
+    q('to', 'YYYY-MM-DD, last day.'),
+  ];
   return {
     openapi: '3.1.0',
     info: {
       title: 'Hale',
       version: '1.0.0',
-      description: "The owner's health data, limited to four longevity pillars: sleep, cardio, strength and recovery.",
+      description: "The owner's health data: a briefing on four longevity pillars (sleep, cardio, strength, recovery) and the archive of every reading behind it.",
     },
     servers: [{ url: baseUrl }],
     components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } }, schemas: {} },
@@ -30,13 +43,18 @@ export function openapi(baseUrl) {
                       type: 'array',
                       items: {
                         type: 'object',
-                        required: ['metric', 'start', 'value'],
+                        required: ['start', 'value'],
                         properties: {
-                          metric: { type: 'string', enum: Object.keys(METRICS), description: `Units: ${Object.entries(METRICS).filter(([, m]) => m.unit).map(([k, m]) => `${k} in ${m.unit}`).join(', ')}.` },
+                          metric: { type: 'string', description: `A metric code (${KNOWN_TYPES.slice(0, 12).map((t) => t.code).join(', ')}, ...), a HealthKit identifier, or a new snake_case code. "type" is accepted as a name for it. Units: ${KNOWN_TYPES.slice(0, 9).filter((t) => t.code !== 'sleep').map((t) => `${t.code} in ${t.unit}`).join(', ')}.` },
                           start: { type: 'string', format: 'date-time', description: 'ISO 8601 with the local UTC offset, e.g. 2026-11-27T07:12:33+01:00.' },
-                          end: { type: 'string', format: 'date-time', description: 'Required for sleep, steps and exercise_min: the period the value covers.' },
+                          end: { type: 'string', format: 'date-time', description: 'Defaults to start. Required for sleep, steps and exercise_min: the period the value covers. At most two days.' },
                           value: { description: 'A number. For sleep: the stage of the period, one of inbed, asleep, awake, core, deep, rem.' },
+                          unit: { type: 'string', description: 'Send values in the unit of the kind. Another unit is stored with the reading, not converted (the pillar metrics convert the common ones).' },
+                          agg: { type: 'string', enum: ['sum', 'avg', 'max', 'min', 'last'], description: 'For a new code only: how its readings add up to a day.' },
+                          id: { type: 'string', description: "The source's own id for this reading. Needed for deleted to work." },
                           source: { type: 'string', description: 'The device or app that measured it.' },
+                          device: deviceSchema,
+                          app: { type: 'string', description: 'Bundle id of the app that saved it.' },
                         },
                       },
                     },
@@ -49,10 +67,55 @@ export function openapi(baseUrl) {
                           type: { type: 'string', description: 'For example Running, or Traditional Strength Training. A type with "strength" in it counts as strength training.' },
                           start: { type: 'string', format: 'date-time' },
                           end: { type: 'string', format: 'date-time' },
+                          id: { type: 'string' },
                           source: { type: 'string' },
+                          device: deviceSchema,
+                          energy_kcal: { type: 'number' },
+                          distance_m: { type: 'number' },
+                          avg_hr: { type: 'number' },
+                          max_hr: { type: 'number' },
+                          details: { type: 'object', description: 'Anything else about the session, e.g. { "indoor": false }.' },
                         },
                       },
                     },
+                    events: {
+                      type: 'array',
+                      description: 'Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle.',
+                      items: {
+                        type: 'object',
+                        required: ['category', 'start'],
+                        properties: {
+                          category: { type: 'string', description: 'sleep, meal, menstrual_cycle, ...' },
+                          type: { type: 'string', description: 'For sleep: main or nap.' },
+                          start: { type: 'string', format: 'date-time' },
+                          end: { type: 'string', format: 'date-time' },
+                          id: { type: 'string' },
+                          final: { type: 'boolean', description: 'false while the provider may still add to it. Default true.' },
+                          source: { type: 'string' },
+                          device: deviceSchema,
+                          details: { type: 'object', description: 'For example { "minutes_asleep": 401 }.' },
+                        },
+                      },
+                    },
+                    daily: {
+                      type: 'array',
+                      description: 'Day values the provider computed itself. Kept apart from the values Hale computes.',
+                      items: {
+                        type: 'object',
+                        required: ['day', 'metric', 'value'],
+                        properties: { day: { type: 'string', description: 'YYYY-MM-DD' }, metric: { type: 'string' }, value: { type: 'number' }, unit: { type: 'string' }, source: { type: 'string' }, device: deviceSchema },
+                      },
+                    },
+                    scores: {
+                      type: 'array',
+                      description: 'Scores a provider computed (readiness, sleep score), stored as reported.',
+                      items: {
+                        type: 'object',
+                        required: ['day', 'category'],
+                        properties: { day: { type: 'string', description: 'YYYY-MM-DD' }, category: { type: 'string' }, value: { type: 'number' }, qualifier: { type: 'string' }, components: { type: 'object' }, source: { type: 'string' }, device: deviceSchema },
+                      },
+                    },
+                    deleted: { type: 'array', items: { type: 'string' }, description: 'Ids of samples, workouts or events the source removed. Only what this provider delivered is removed.' },
                   },
                 },
                 example: {
@@ -96,6 +159,44 @@ export function openapi(baseUrl) {
           summary: 'Recorded workouts with type, duration and whether they count as strength training.',
           parameters: [{ name: 'days', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 1100 }, description: 'Days back from today. Default 14.' }],
           responses: ok('List of workouts.'),
+        },
+      },
+      '/api/metric-types': {
+        get: {
+          operationId: 'listMetricTypes',
+          summary: 'The kinds of readings that have data: code, unit, how a day adds up, category, first and last day, number of readings and providers. Kinds are not comparable (hrv is SDNN, hrv_rmssd is RMSSD).',
+          parameters: [],
+          responses: ok('List of kinds.'),
+        },
+      },
+      '/api/readings': {
+        get: {
+          operationId: 'getReadings',
+          summary: 'Any kind of reading over a range, in buckets from raw to month, one source per day (best), one column per source (all) or one provider. At most 2000 rows; total_rows and capped say when it was cut.',
+          parameters: [
+            q('metrics', 'Comma-separated metric codes from /api/metric-types. Defaults to the pillar metrics and nightly sleep values.'),
+            q('bucket', 'Size of a row. Readings in a bucket combine the way the kind says (sum, avg, max, min, last).', { type: 'string', enum: ['raw', '5min', '15min', 'hour', 'week', 'month', 'day'] }),
+            ...range,
+            q('source', 'best (default), all, or the name of a provider.'),
+            q('computed_by', 'hale (default) calculates from the readings; provider shows what a provider computed (bucket day only).', { type: 'string', enum: ['provider', 'hale'] }),
+          ],
+          responses: ok('Table: from, to, bucket, units, columns, rows, total_rows, capped.'),
+        },
+      },
+      '/api/sleep': {
+        get: {
+          operationId: 'getSleep',
+          summary: 'Nights: minutes asleep, deep, REM, awake, onset and wake, with what a provider reported for each night and whether that report is final.',
+          parameters: range,
+          responses: ok('List of nights.'),
+        },
+      },
+      '/api/sources': {
+        get: {
+          operationId: 'getSources',
+          summary: 'Providers and devices, when each last delivered, whether a provider has gone quiet, and the scores providers computed in the range.',
+          parameters: range,
+          responses: ok('Providers with devices, and scores.'),
         },
       },
     },

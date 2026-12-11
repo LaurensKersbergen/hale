@@ -5,7 +5,7 @@
     python scripts/mcp-check.py <server url> <owner key>
 
 Signs in as the owner to create an agent key and a phone token, then covers both ways of
-passing the key (in the link, and as an Authorization header), the three tools, and what
+passing the key (in the link, and as an Authorization header), the tools, and what
 is refused. On a server without data it also sends a step count with the phone token and
 checks that the assistant reads it. Everything it creates is removed again at the end.
 """
@@ -36,7 +36,7 @@ async def use(url, headers=None, sent=False):
             expect(init.server_info.name == "hale", f"handshake, protocol {init.protocol_version}")
             await session.send_ping()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
-            expect(tools == ["get_longevity_briefing", "get_metrics", "get_workouts"], "three tools are offered", tools)
+            expect(tools == ["get_longevity_briefing", "get_metrics", "get_sleep", "get_sources", "get_workouts", "list_metrics"], "six tools are offered", tools)
             briefing = await session.call_tool("get_longevity_briefing", {})
             expect(not briefing.is_error and briefing.content[0].text.startswith("Longevity briefing"), "get_longevity_briefing answers")
             metrics = await session.call_tool("get_metrics", {"metrics": ["steps", "sleep_min"], "days": 7})
@@ -45,6 +45,16 @@ async def use(url, headers=None, sent=False):
                 expect(SENT_STEPS in metrics.content[0].text, "get_metrics shows the steps the phone sent", metrics.content[0].text)
             workouts = await session.call_tool("get_workouts", {"days": 30})
             expect(not workouts.is_error, "get_workouts answers")
+            kinds = await session.call_tool("list_metrics", {})
+            expect(not kinds.is_error, "list_metrics answers")
+            hourly = await session.call_tool("get_metrics", {"metrics": ["steps"], "bucket": "hour", "source": "all", "days": 1})
+            expect(not hourly.is_error, "get_metrics reads another bucket and source")
+            if sent:
+                expect(SENT_STEPS in hourly.content[0].text, "an hourly bucket shows the steps the phone sent", hourly.content[0].text)
+            sleep = await session.call_tool("get_sleep", {"days": 7})
+            expect(not sleep.is_error, "get_sleep answers")
+            sources = await session.call_tool("get_sources", {})
+            expect(not sources.is_error, "get_sources answers")
             wrong = await session.call_tool("get_metrics", {"metrics": ["nonsense"]})
             expect(wrong.is_error, "a wrong argument comes back as a tool error the model can read")
 

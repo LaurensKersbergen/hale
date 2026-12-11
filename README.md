@@ -106,7 +106,7 @@ PILLARS
 
 The agent link serves it in two ways, so it works for agents with and without MCP:
 
-- **As an MCP server.** Three read-only tools: `get_longevity_briefing` (the text above), `get_metrics` (daily values, or weekly and monthly averages, for trends and detailed questions) and `get_workouts`.
+- **As an MCP server.** Six read-only tools. `get_longevity_briefing` is the text above, and where an agent starts. The other five open the archive when you ask for detail: `list_metrics` (which kinds of readings you have), `get_metrics` (any of them, from single readings to monthly averages), `get_sleep`, `get_workouts` and `get_sources` (which devices delivered what, and whether one has gone quiet). Answers are summaries by default and capped in size, so an agent receives no more of your data than the question needs.
 - **As plain text.** Anything that simply opens the link (a browser, `curl`, a scheduled script, an agent that can only fetch a web page) gets today's briefing as text.
 
 ### Every day
@@ -219,6 +219,19 @@ docker exec hale node hale status        # or skip the web page and use the comm
 ```
 
 Keep `/data` on a persistent disk, and put HTTPS in front of it.
+
+## Which source counts
+
+When two devices measured the same thing, one of them counts. By default that is the device worn on the body: a watch before a band, a ring, a phone. To choose yourself:
+
+```bash
+node hale metrics                    # the kinds of readings you have, and from which providers
+node hale prefer steps Fitbit        # for steps, Fitbit counts first
+node hale prefer '*' iPhone watch    # for everything else, the Apple Watch
+node hale prefer --reset             # back to the built-in order
+```
+
+The day values behind the briefing are worked out again when you change this.
 
 ## Connecting agents
 
@@ -341,7 +354,7 @@ Verified:
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read. They also cover what was set up under the project's earlier name, Vitals: keys that start with `vt_` stay valid, and a data folder that holds `vitals.db` is carried over.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls all three tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. `scripts/mcp-check.py` passed in CI on GitHub against the current server.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls the tools (the check was written for three; the list has since grown to six and the updated check has not been run), reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. `scripts/mcp-check.py` passed in CI on GitHub against the current server.
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
