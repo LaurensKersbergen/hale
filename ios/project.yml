@@ -32,11 +32,18 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         ITSAppUsesNonExemptEncryption: false
+        # Wake-ups besides new data in Apple Health: see Hale/Wakeups.swift, which uses the same names.
+        UIBackgroundModes:
+          - fetch
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - dev.hale.app.refresh
+          - dev.hale.app.processing
         CFBundleURLTypes:
           - CFBundleURLName: dev.hale.pair
             CFBundleURLSchemes:
               - hale
-        NSHealthShareUsageDescription: Hale reads sleep, steps, exercise minutes, workouts, resting heart rate, heart rate variability, VO2 max and body measurements, and sends them to the server you paired with. Nothing is sent anywhere else.
+        NSHealthShareUsageDescription: Hale reads everything you allow it to in Apple Health, such as sleep, activity, workouts, heart, body measurements and nutrition, and sends it to the server you paired with. Nothing is sent anywhere else.
         NSCameraUsageDescription: The camera reads the pairing code shown by your Hale server.
         NSLocalNetworkUsageDescription: Hale sends your health data to your own server when it runs on your home network.
         NSAppTransportSecurity:

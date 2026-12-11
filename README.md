@@ -73,7 +73,7 @@ node hale briefing        # the same briefing your agents get
 
 Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
 
-Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. The same goes for any other kind of reading a source sends, such as heart rate, SpO2 or nutrition: the server keeps it in the archive and the briefing ignores it. The iPhone app itself reads only the pillar measurements from your phone.
+Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. The same goes for any other kind of reading a source sends, such as heart rate, SpO2 or nutrition: the server keeps it in the archive and the briefing ignores it. The iPhone app sends everything Apple Health holds: about 120 kinds of readings, sleep, mindful minutes and workouts. In iOS you choose which of those it may read.
 
 Where the targets come from:
 
@@ -167,7 +167,7 @@ The tables, and everything a source can send, are described in [`docs/data-model
 
 ## The iPhone app
 
-The app lives in [`ios/`](ios). It does three things: pair with your server, read the pillar measurements from Apple Health, and send what is new. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
+The app lives in [`ios/`](ios). It does three things: pair with your server, read what Apple Health holds, and send what is new. The first sync sends your history newest first, so recent days are usable within a minute; a record you delete in Health is removed from the server as well. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
 
 Build it once on a Mac with Xcode 16 or newer:
 

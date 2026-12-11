@@ -103,7 +103,27 @@ struct PairingLink: Equatable {
     }
 }
 
-/// The two requests this app makes: pairing, and sending measurements.
+/// What made the app sync. The server keeps it with every delivery, so that a gap in the
+/// data can be traced to the wake-up that did not happen.
+enum SyncCause: String, Sendable {
+    case observer
+    case appOpen = "app_open"
+    case backgroundRefresh = "bg_refresh"
+    case backgroundProcessing = "bg_processing"
+    case unlock
+    case network
+}
+
+/// How one upload is described to the server, in the X-Hale-Sync headers.
+struct Delivery: Sendable {
+    /// True while the history from before pairing is being sent, false for new data.
+    let historical: Bool
+    let cause: SyncCause
+    /// One id for all requests of one sync.
+    let session: String
+}
+
+/// The requests this app makes: pairing, sending measurements, and saying goodbye.
 enum Server {
     private struct PairReply: Decodable {
         let token: String
@@ -134,16 +154,38 @@ enum Server {
         return Connection(server: link.server, token: reply.token)
     }
 
-    static func send(_ batch: Batch, over connection: Connection) async throws {
+    /// Returns only when the server has stored the batch. The caller remembers its progress
+    /// after that and not before, so nothing is lost when a request fails halfway.
+    static func send(_ batch: Batch, over connection: Connection, as delivery: Delivery) async throws {
         let body = try JSONEncoder().encode(batch)
-        let (data, status) = try await post(connection.server.appendingPathComponent("ingest"), body: body, token: connection.token)
-        if status == 401 || status == 403 { throw HaleError.revoked }
-        guard status == 200 else {
+        let headers = [
+            "X-Hale-Sync-Type": delivery.historical ? "historical" : "live",
+            "X-Hale-Sync-Cause": delivery.cause.rawValue,
+            "X-Hale-Sync-Session": delivery.session,
+        ]
+        let (data, status) = try await post(connection.server.appendingPathComponent("ingest"), body: body, token: connection.token, headers: headers)
+        // Only the server's own "I do not know this token". A 403 can come from anything in
+        // between, such as the sign-in page of a hotel network, and is an ordinary failure.
+        if status == 401 { throw HaleError.revoked }
+        guard (200..<300).contains(status) else {
             throw HaleError.message(message(from: data) ?? "The server refused the data (status \(status)).")
         }
     }
 
-    private static func post(_ url: URL, body: Data, token: String?, session: URLSession = .shared) async throws -> (Data, Int) {
+    /// Tells the server that this phone is leaving, so it stops listing a phone that will never
+    /// send again. Nobody waits for the answer: disconnecting also has to work without a network.
+    static func forget(_ connection: Connection) {
+        var request = URLRequest(url: connection.server.appendingPathComponent("api/token"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = 10
+        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
+        let goodbye = request
+        Task.detached {
+            _ = try? await URLSession.shared.data(for: goodbye)
+        }
+    }
+
+    private static func post(_ url: URL, body: Data, token: String?, headers: [String: String] = [:], session: URLSession = .shared) async throws -> (Data, Int) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -151,11 +193,17 @@ enum Server {
         if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         request.httpBody = body
         do {
             let (data, response) = try await session.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch {
+            // iOS took back the background time this sync was running on. That is not a
+            // problem with the server, and the next sync carries on from the same place.
+            if Task.isCancelled { throw CancellationError() }
             // Plain HTTP is only used for a server on the home network.
             let atHome = url.scheme == "http"
                 ? " It is on your home network: use the same Wi-Fi, and allow Hale under Settings › Privacy & Security › Local Network."
