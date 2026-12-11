@@ -307,8 +307,9 @@ struct Check {
         expect(model.problem == nil && number(rows, dayA, "weight") == 77.4, "the sync still finishes once the app runs again", "\(String(describing: model.problem)) \(String(describing: rows[a]))")
 
         print("11. What the app makes of a workout")
-        let reader = HealthReader()
-        let sessions11 = ((try? await reader.history(.workouts, endingBy: nil, limit: 10))?.batch.workouts ?? []).sorted { $0.start > $1.start }
+        let health11 = HealthReader()
+        let found11: [Session] = (try? await health11.history(.workouts, endingBy: nil, limit: 10))?.batch.workouts ?? []
+        let sessions11 = found11.sorted { (a: Session, b: Session) in a.start > b.start }
         let run11 = sessions11.first
         let numbers11: [Double?] = [run11?.energy_kcal, run11?.distance_m, run11?.avg_hr, run11?.max_hr]
         let expected11: [Double?] = [412, 7100, 151, 174]
