@@ -4,6 +4,8 @@ Your four longevity pillars (sleep, cardio, strength and recovery) in every AI a
 
 Hale is one small server with one database file. Measurements come in from your iPhone or any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
 
+Underneath the briefing sits an archive. Everything a source sends is kept, with the device that measured it, in a format you can take out in one command. The briefing reads nine of those metrics; the rest is there for the day you want it, or for the next device you wear.
+
 The name is an old English word for healthy and strong, said mostly of people who stay that way as they age.
 
 It comes down to two links:
@@ -71,7 +73,7 @@ node hale briefing        # the same briefing your agents get
 
 Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
 
-Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. Minute-by-minute heart rate, nutrition, mindfulness minutes and the rest of Apple Health are never read from your phone and never stored.
+Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. The same goes for any other kind of reading a source sends, such as heart rate, SpO2 or nutrition: the server keeps it in the archive and the briefing ignores it. The iPhone app itself reads only the pillar measurements from your phone.
 
 Where the targets come from:
 
@@ -140,6 +142,29 @@ The metrics are `sleep`, `steps`, `exercise_min`, `vo2max`, `hrv`, `resting_hr`,
 
 Hale does not fetch from Garmin, Oura, Whoop or other services itself, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
 
+## Your data, in and out
+
+Hale is built so that leaving it costs one command.
+
+```bash
+node hale export            # everything as JSON lines: {"table": ..., "row": ...}. Readable without Hale
+node hale backup            # a copy of the database file itself, safe to take while the server runs
+node hale sources           # which devices and apps delivered data, and when each last did
+node hale runs              # the log of deliveries: what arrived, what failed
+node hale erase --yes       # delete all health data, the stored payloads and the log included
+```
+
+What is kept, and how:
+
+- **Every reading**, of any kind, with its unit. One code has one meaning: HRV as SDNN is `hrv`, HRV as RMSSD is `hrv_rmssd`, because the two cannot be compared. A new kind of reading needs no change to Hale; it is stored and registered the first time it arrives.
+- **Where it came from**: the provider that delivered it and the device or app that measured it.
+- **What a provider computed itself** (day totals, readiness and sleep scores) is kept apart from what Hale computes, and never mixed.
+- **The payload as it arrived**, gzipped, so parsing can be redone later. What you upload by hand, such as an export file, is not copied: the file is the original.
+- **A log of every delivery**, so a source that has gone quiet shows up.
+- **One database file per user.** Yours is `data/hale.db`. Removing a user is removing a file.
+
+The tables, and everything a source can send, are described in [`docs/data-model.md`](docs/data-model.md).
+
 ## The iPhone app
 
 The app lives in [`ios/`](ios). It does three things: pair with your server, read the pillar measurements from Apple Health, and send what is new. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
@@ -182,7 +207,9 @@ tailscale funnel --bg 4319    # gives a fixed address: https://<machine>.<tailne
 
 Open Hale through that address and pair from there.
 
-**At a host.** Anything that runs a Docker image with a disk works:
+**On Railway.** One service and one volume; [`docs/railway.md`](docs/railway.md) has the steps, the three variables to set, and a script that pulls a backup to your own computer every night. Railway's Hobby plan does not back up volumes, so do not skip that last part.
+
+**At any other host.** Anything that runs a Docker image with a disk works:
 
 ```bash
 docker build -t hale .
@@ -235,6 +262,10 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
 - **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies and makes no outgoing requests.
+- **Credentials for other services are encrypted** with a master key before they are stored, so a copy of the database alone does not give access to an account elsewhere.
+- **Keys can be replaced.** `node hale rotate` prints fresh keys and the order to put them in place; with `--tokens` it disconnects every agent and source as well. Use it when a host you run on reports a leak.
+- **A server on the internet refuses a weak owner key.** With `NODE_ENV=production` (the Docker image sets it) an `OWNER_KEY` that is short or a placeholder stops the start.
+- **A source can only delete what it delivered itself.**
 - **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting sign-in attempts after eight wrong keys from one address, or a hundred in total, within 15 minutes. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **Delete everything** with one button under *Settings*.
 
@@ -258,8 +289,11 @@ All optional.
 | --- | --- | --- |
 | `OWNER_KEY` | generated in `data/owner-key` | the key for the web page, at least 16 characters |
 | `PORT` | `4319` | port |
-| `DATA_DIR` | `./data` | folder with `hale.db` and `owner-key` |
-| `PUBLIC_URL` | taken from the request | the address the server is reachable on from outside |
+| `DATA_DIR` | `./data`, or the attached volume on Railway | folder with `hale.db`, `owner-key` and `master-key` |
+| `MASTER_KEY` | generated in `data/master-key` | encrypts stored credentials, at least 32 characters |
+| `MASTER_KEY_PREVIOUS` | none | the key being replaced; set it for one start and stored credentials are re-encrypted |
+| `HALE_USER` | `default` | whose database file to open; any other name lives in `data/users/<name>/hale.db` |
+| `PUBLIC_URL` | taken from the request, or from `RAILWAY_PUBLIC_DOMAIN` | the address the server is reachable on from outside |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
 
 ## Development
@@ -283,12 +317,18 @@ On a server without data the first one also sends a step count with a send key, 
 ```
 server.js            entry point
 hale.js              the commands: the web page's functions for a terminal or a script
+src/db.js            the schema, and carrying an older database over
+src/registry.js      every kind of reading Hale knows by name, with its unit
 src/ingest.js        reads what the app, the export and any other source send
+src/archive.js       sources, stored payloads, the delivery log, export and backup
+src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/briefing.js      the four pillars, targets and today's focus
 src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/auth.js          owner key, pairing codes, tokens
 src/app.js           routes and access control
+src/routes/, cli/    routes and commands of the parts outside the core
+src/scheduler.js     what Hale does by itself on a clock
 public/              the web page, the QR encoder and the export reader that runs in the browser
 ios/Hale/            the iPhone app (SwiftUI, HealthKit)
 ios/Checks/          runs the app's sync code without an iPhone
@@ -306,6 +346,7 @@ Verified:
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.
+- **The archive**: by the automated tests: readings of any kind, provenance, deletions, provider values kept apart, stored payloads, the delivery log, export, backup and restore, encrypted credentials and replacing the master key. A database from before the archive is carried over in a test, and the briefing was compared before and after on 120 days of sample data, on a fresh and on a carried-over database: identical.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
@@ -315,6 +356,7 @@ Not verified, because it needs hardware and accounts the development environment
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
 - `docker build` itself.
+- **Railway.** `railway.json` and `docs/railway.md` follow Railway's documentation; no deploy was made. The two things known to break a first deploy there are handled: the Dockerfile has no `VOLUME` line, and the docs set `RAILWAY_RUN_UID=0`.
 
 ## License
 
