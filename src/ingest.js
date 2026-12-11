@@ -1,6 +1,8 @@
 import { METRICS, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, toCanonical } from './metrics.js';
 import { parseDate, localDay } from './time.js';
 import { recompute } from './aggregate.js';
+import { recordRun, sourceResolver, storeRaw } from './archive.js';
+import { registerType, resolveType } from './registry.js';
 
 export class IngestError extends Error {}
 
@@ -47,13 +49,19 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new IngestError('Body must be a JSON object.');
   const samples = [];
   const workouts = [];
+  const events = [];
+  const daily = [];
+  const scores = [];
   const warnings = [];
   const skipped = {};
   const looseDates = new Set();
   const skip = (metric) => (skipped[metric] = (skipped[metric] || 0) + 1);
   const maxEpoch = now + 2 * 86400;
 
-  const addSample = (metric, rawStart, rawEnd, rawValue, unit, source) => {
+  const extId = (id) => (id == null || id === '' ? null : String(id).slice(0, 100));
+  const sourceName = (source) => String(source || '').slice(0, 80);
+
+  const addSample = (metric, rawStart, rawEnd, rawValue, unit, source, extra = {}) => {
     const def = METRICS[metric];
     const start = parseDate(rawStart, defaultTz);
     if (!start) throw new IngestError(`${metric}: cannot read date "${String(rawStart).slice(0, 40)}". Use ISO 8601, e.g. 2026-11-27T07:12:33+01:00.`);
@@ -76,6 +84,38 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
       value,
       source: src,
       prio: sourcePriority(src),
+      unit: null,
+      external_id: extId(extra.id),
+      device: extra.device || null,
+      app: extra.app || '',
+    });
+  };
+
+  // A reading of any other kind. It is kept as it was measured: nothing is derived from it.
+  const addReading = (type, s) => {
+    const start = parseDate(s.start, defaultTz);
+    if (!start) throw new IngestError(`${type.code}: cannot read date "${String(s.start).slice(0, 40)}". Use ISO 8601, e.g. 2026-11-27T07:12:33+01:00.`);
+    const end = s.end == null || s.end === '' ? start : parseDate(s.end, defaultTz);
+    if (!end) throw new IngestError(`${type.code}: cannot read end date "${String(s.end).slice(0, 40)}". Use ISO 8601.`);
+    const value = parseNumber(s.value);
+    const ok = Number.isFinite(value) && start.t >= MIN_EPOCH && start.t <= maxEpoch && end.t >= start.t && end.t - start.t <= 2 * 86400;
+    if (!ok) return skip(type.code);
+    const unit = String(s.unit || '').trim().slice(0, 16);
+    const src = sourceName(s.source);
+    samples.push({
+      metric: type.code,
+      start: start.t,
+      end: end.t,
+      tz: start.tz,
+      day: localDay(start.t, start.tz),
+      value,
+      source: src,
+      prio: sourcePriority(src),
+      unit: unit && unit !== type.unit ? unit : null,
+      external_id: extId(s.id),
+      device: s.device || null,
+      app: s.app || '',
+      type,
     });
   };
 
@@ -97,19 +137,70 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
       strength: isStrength(type) ? 1 : 0,
       minutes: Number.isFinite(minutes) && minutes > 0 ? minutes : (end.t - start.t) / 60,
       source: String(w.source || '').slice(0, 80),
+      external_id: extId(w.id),
+      device: w.device || null,
+      app: w.app || '',
+      details: workoutDetails(w),
     });
+  };
+
+  const addEvent = (e) => {
+    const category = String(e.category || '').toLowerCase();
+    if (!/^[a-z][a-z_]{1,31}$/.test(category)) return skip('events');
+    const start = parseDate(e.start, defaultTz);
+    const end = e.end == null || e.end === '' ? start : parseDate(e.end, defaultTz);
+    const details = JSON.stringify(e.details && typeof e.details === 'object' ? e.details : {});
+    if (!start || !end || start.t < MIN_EPOCH || start.t > maxEpoch || end.t < start.t || details.length > 262144) return skip('events');
+    events.push({
+      category,
+      type: String(e.type || '').slice(0, 60),
+      start: start.t,
+      end: end.t,
+      tz: start.tz,
+      // A night belongs to the day it ends on, like the sleep samples.
+      day: localDay(category === 'sleep' ? end.t : start.t, start.tz),
+      source: sourceName(e.source),
+      external_id: extId(e.id) || '',
+      final: e.final === false || e.final === 0 ? 0 : 1,
+      details,
+      device: e.device || null,
+      app: e.app || '',
+    });
+  };
+
+  const dayOf = (v) => (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z')) ? v : null);
+
+  const addDaily = (d) => {
+    const type = resolveType(d.metric, { unit: d.unit, agg: d.agg });
+    const value = parseNumber(d.value);
+    if (!type || !dayOf(d.day) || !Number.isFinite(value)) return skip('daily');
+    daily.push({ day: d.day, metric: type.code, value, unit: String(d.unit || type.unit || '').slice(0, 16), source: sourceName(d.source), device: d.device || null, app: d.app || '', type });
+  };
+
+  const addScore = (c) => {
+    const category = String(c.category || '').toLowerCase();
+    const value = c.value == null ? null : parseNumber(c.value);
+    const components = JSON.stringify(c.components && typeof c.components === 'object' ? c.components : {});
+    if (!/^[a-z][a-z_]{1,31}$/.test(category) || !dayOf(c.day) || (value != null && !Number.isFinite(value)) || components.length > 65536) return skip('scores');
+    scores.push({ day: c.day, category, value, qualifier: String(c.qualifier || '').slice(0, 32), components, source: sourceName(c.source), device: c.device || null, app: c.app || '' });
   };
 
   if (body.samples != null) {
     if (!Array.isArray(body.samples)) throw new IngestError('"samples" must be an array.');
     if (body.samples.length > MAX_ITEMS) throw new IngestError(`Too many samples in one request (max ${MAX_ITEMS}).`);
     for (const s of body.samples) {
-      const metric = resolveMetric(s?.metric ?? s?.type);
-      if (!metric) {
+      const name = s?.metric ?? s?.type;
+      const metric = resolveMetric(name);
+      if (metric) {
+        addSample(metric, s.start, s.end, s.value, s.unit, s.source, s);
+        continue;
+      }
+      const type = resolveType(name, { unit: s?.unit, agg: s?.agg });
+      if (!type) {
         skip('unknown');
         continue;
       }
-      addSample(metric, s.start, s.end, s.value, s.unit, s.source);
+      addReading(type, s);
     }
   }
 
@@ -147,6 +238,21 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
     addWorkout({ ...w, end: w.end ?? w.at });
   }
 
+  for (const [key, add] of [['events', addEvent], ['daily', addDaily], ['scores', addScore]]) {
+    if (body[key] == null) continue;
+    if (!Array.isArray(body[key])) throw new IngestError(`"${key}" must be an array.`);
+    if (body[key].length > MAX_ITEMS) throw new IngestError(`Too many ${key} in one request.`);
+    for (const item of body[key]) if (item && typeof item === 'object') add(item);
+  }
+
+  // Ids of records the source has removed since it sent them.
+  let deleted = [];
+  if (body.deleted != null) {
+    if (!Array.isArray(body.deleted)) throw new IngestError('"deleted" must be an array of ids.');
+    if (body.deleted.length > MAX_ITEMS) throw new IngestError('Too many deleted ids in one request.');
+    deleted = [...new Set(body.deleted.map(extId).filter(Boolean))];
+  }
+
   if (looseDates.size) {
     warnings.push(`${[...looseDates].join(', ')}: dates are not ISO 8601. They were read as local time, which loses seconds and the time zone. Set the date format to ISO 8601 for exact results.`);
   }
@@ -154,41 +260,116 @@ export function normalize(body, { now = Date.now() / 1000, defaultTz = 0 } = {})
   for (const [metric, n] of Object.entries(skipped)) {
     if (metric !== 'sleep') warnings.push(`${metric}: ${n} items skipped (invalid value or date range).`);
   }
-  return { samples, workouts, warnings };
+  return { samples, workouts, events, daily, scores, deleted, warnings };
+}
+
+const WORKOUT_NUMBERS = ['energy_kcal', 'distance_m', 'avg_hr', 'max_hr', 'elevation_m'];
+
+function workoutDetails(w) {
+  const out = w.details && typeof w.details === 'object' && !Array.isArray(w.details) ? { ...w.details } : {};
+  for (const key of WORKOUT_NUMBERS) {
+    const n = Number(w[key]);
+    if (w[key] != null && w[key] !== '' && Number.isFinite(n)) out[key] = n;
+  }
+  const json = JSON.stringify(out);
+  return json.length > 262144 ? '{}' : json;
 }
 
 export function ingest(db, body, opts = {}) {
   const now = opts.now ?? Date.now() / 1000;
+  const provider = String(opts.provider || 'direct').trim().slice(0, 40) || 'direct';
+  const run = { provider, kind: opts.kind, cause: opts.cause, session: opts.session, started: now };
   const defaultTz = db.getSetting('last_tz', 0);
-  const { samples, workouts, warnings } = normalize(body, { now, defaultTz });
+
+  let parsed;
+  try {
+    parsed = normalize(body, { now, defaultTz });
+  } catch (err) {
+    if (err instanceof IngestError) recordRun(db, { ...run, status: 'error', error: err.message });
+    throw err;
+  }
+  const { samples, workouts, events, daily, scores, deleted, warnings } = parsed;
 
   const touched = new Map();
   const received = {};
+  let removed = 0;
   db.tx(() => {
+    const count = (key, n = 1) => (received[key] = (received[key] || 0) + n);
     const touch = (metric, day) => {
+      // Only the pillar metrics have day values that Hale computes itself.
+      if (!METRICS[metric]) return;
       if (!touched.has(metric)) touched.set(metric, new Set());
       touched.get(metric).add(day);
     };
+    const anything = samples.length + workouts.length + events.length + daily.length + scores.length > 0;
+    const rawId = anything && opts.raw !== false && db.getSetting('raw_storage', 'on') !== 'off' ? storeRaw(db, provider, body, now, opts.kind === 'import' ? 'import' : 'ingest') : null;
+    const sourceOf = sourceResolver(db, provider, now);
+    const registered = new Set();
+    const register = (type) => {
+      if (!type || type.known || registered.has(type.code)) return;
+      registerType(db, type, now);
+      registered.add(type.code);
+    };
+
+    // Removals first: a record that was deleted and sent again in one request stays.
+    const mine = '(SELECT id FROM sources WHERE provider = ?)';
+    for (const id of deleted) {
+      for (const row of db.all(`SELECT metric, day FROM samples WHERE external_id = ? AND source_id IN ${mine}`, id, provider)) touch(row.metric, row.day);
+      removed += Number(db.run(`DELETE FROM samples WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
+      removed += Number(db.run(`DELETE FROM workouts WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
+      removed += Number(db.run(`DELETE FROM events WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
+    }
+
     for (const s of samples) {
+      register(s.type);
       // A sample that is sent again from another time zone can move to a different local day;
       // the day it leaves has to be recalculated as well.
       const before = db.get('SELECT day FROM samples WHERE metric = ? AND start = ? AND end = ? AND source = ?', s.metric, s.start, s.end, s.source);
       if (before && before.day !== s.day) touch(s.metric, before.day);
       db.run(
-        `INSERT INTO samples (metric, start, end, tz, day, value, source, prio) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(metric, start, end, source) DO UPDATE SET value = excluded.value, tz = excluded.tz, day = excluded.day, prio = excluded.prio`,
-        s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio,
+        `INSERT INTO samples (metric, start, end, tz, day, value, source, prio, unit, source_id, external_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(metric, start, end, source) DO UPDATE SET value = excluded.value, tz = excluded.tz, day = excluded.day, prio = excluded.prio,
+           unit = excluded.unit, source_id = excluded.source_id, external_id = COALESCE(excluded.external_id, external_id)`,
+        s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio, s.unit, sourceOf(s.source, s.device, s.app), s.external_id,
       );
       touch(s.metric, s.day);
-      received[s.metric] = (received[s.metric] || 0) + 1;
+      count(s.metric);
     }
     for (const w of workouts) {
       db.run(
-        `INSERT INTO workouts (start, end, tz, day, type, strength, minutes, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(start, type) DO UPDATE SET end = excluded.end, minutes = excluded.minutes, source = excluded.source`,
-        w.start, w.end, w.tz, w.day, w.type, w.strength, w.minutes, w.source,
+        `INSERT INTO workouts (start, end, tz, day, type, strength, minutes, source, source_id, external_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(start, type) DO UPDATE SET end = excluded.end, minutes = excluded.minutes, source = excluded.source,
+           source_id = excluded.source_id, external_id = COALESCE(excluded.external_id, external_id),
+           details = CASE WHEN excluded.details = '{}' THEN details ELSE excluded.details END`,
+        w.start, w.end, w.tz, w.day, w.type, w.strength, w.minutes, w.source, sourceOf(w.source, w.device, w.app), w.external_id, w.details,
       );
-      received.workouts = (received.workouts || 0) + 1;
+      count('workouts');
+    }
+    for (const e of events) {
+      db.run(
+        `INSERT INTO events (category, type, start, end, tz, day, source_id, external_id, final, details, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(category, source_id, external_id, type, start) DO UPDATE SET end = excluded.end, tz = excluded.tz, day = excluded.day,
+           final = excluded.final, details = excluded.details, updated = excluded.updated`,
+        e.category, e.type, e.start, e.end, e.tz, e.day, sourceOf(e.source, e.device, e.app), e.external_id, e.final, e.details, Math.round(now),
+      );
+      count('events');
+    }
+    for (const d of daily) {
+      register(d.type);
+      db.run(
+        `INSERT INTO provider_daily (day, metric, source_id, value, unit, updated) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(day, metric, source_id) DO UPDATE SET value = excluded.value, unit = excluded.unit, updated = excluded.updated`,
+        d.day, d.metric, sourceOf(d.source, d.device, d.app), d.value, d.unit, Math.round(now),
+      );
+      count('daily');
+    }
+    for (const c of scores) {
+      db.run(
+        `INSERT INTO provider_scores (day, category, source_id, value, qualifier, components, updated) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(day, category, source_id) DO UPDATE SET value = excluded.value, qualifier = excluded.qualifier, components = excluded.components, updated = excluded.updated`,
+        c.day, c.category, sourceOf(c.source, c.device, c.app), c.value, c.qualifier, c.components, Math.round(now),
+      );
+      count('scores');
     }
     recompute(db, touched);
 
@@ -204,12 +385,26 @@ export function ingest(db, body, opts = {}) {
       }
       db.setSetting('last_sync', Math.round(now));
     }
+
+    const spans = [...samples, ...workouts, ...events];
+    recordRun(db, {
+      ...run,
+      ended: opts.now == null ? Date.now() / 1000 : now,
+      status: 'ok',
+      received,
+      deleted: removed,
+      window_start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
+      window_end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
+      raw_id: rawId,
+    });
   });
 
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
+  if (removed) parts.push(`removed ${removed}`);
   return {
     ok: true,
     received,
+    ...(removed ? { deleted: removed } : {}),
     warnings,
     message: parts.length ? `Synced ${parts.join(', ')}.` : 'Nothing to sync: the request contained no health samples.',
   };

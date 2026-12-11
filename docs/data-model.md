@@ -1,0 +1,77 @@
+# Data model
+
+Hale is an archive with views on top. Everything a source sends is kept; the briefing is one view that reads nine of the metrics.
+
+One SQLite file per user. The first user's file is `data/hale.db`; any other user (`HALE_USER=anna`) gets `data/users/anna/hale.db`. Nothing is shared between files, so removing a user is removing a file.
+
+## Tables
+
+| Table | What it holds |
+| --- | --- |
+| `samples` | Every reading: `metric`, `start`, `end` (epoch seconds), `tz` (UTC offset in minutes when it was taken), `day` (the local day it counts towards), `value`, `source` (name), `source_id`, `external_id` (the id the source gave it), `unit` (only when it differs from the unit of its kind), `prio` |
+| `metric_types` | Every kind of reading: `code`, `unit`, `agg` (`sum`, `avg`, `max`, `min`, `last`), `category`, `known` (1 = built in, 0 = first seen in a payload) |
+| `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
+| `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
+| `events` | Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle. `category`, `type`, `start`, `end`, `day`, `final` (0 while the provider may still add to it), `details` (JSON) |
+| `daily` | Day values **Hale computed** from `samples`, for the nine pillar metrics only |
+| `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
+| `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
+| `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type` (`*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
+| `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `window_start`, `window_end`, `error`, `raw_id` |
+| `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`). Parsing can be redone from it |
+| `connections` | An account at a provider that Hale fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
+| `tokens`, `settings` | Keys of agents and sources (hashed), and settings |
+
+Rules that keep the numbers honest:
+
+- **One code, one meaning, one unit.** `hrv` is SDNN in ms; RMSSD is `hrv_rmssd`. A device that measures something differently gets its own code, never a shared one.
+- **Percentages are 0 to 100.**
+- **Computed by Hale and computed by a provider never share a table.**
+- **A provider can only delete what it delivered itself.**
+- The kinds are an open list (`src/registry.js`). A HealthKit identifier or a new `snake_case` code that is not in the list is stored too, and registered with `known = 0`.
+
+## What a source can send
+
+`POST /ingest/<send-key>` (or `/ingest` with `Authorization: Bearer <send-key>`), JSON. Every part is optional. Sending the same thing again is safe.
+
+```json
+{
+  "samples": [
+    { "metric": "heart_rate", "start": "2026-12-04T08:00:00+01:00", "value": 61,
+      "id": "uuid-from-the-source", "source": "Apple Watch of L",
+      "device": { "type": "watch", "model": "Watch7,5", "manufacturer": "Apple Inc.", "software": "27.1" },
+      "app": "com.apple.health" },
+    { "type": "HKQuantityTypeIdentifierOxygenSaturation", "start": "...", "value": 97, "unit": "%" },
+    { "metric": "grip_strength", "start": "...", "value": 48, "unit": "kg", "agg": "max" }
+  ],
+  "workouts": [
+    { "type": "Running", "start": "...", "end": "...", "id": "...", "energy_kcal": 412, "distance_m": 7100,
+      "avg_hr": 151, "max_hr": 174, "details": { "indoor": false } }
+  ],
+  "events": [
+    { "category": "sleep", "type": "main", "start": "...", "end": "...", "id": "...", "final": false,
+      "details": { "minutes_asleep": 401 } }
+  ],
+  "daily":  [ { "day": "2026-12-04", "metric": "steps", "value": 10120, "source": "Charge 6" } ],
+  "scores": [ { "day": "2026-12-04", "category": "readiness", "value": 71, "qualifier": "good", "components": {} } ],
+  "deleted": [ "uuid-of-a-record-the-source-removed" ]
+}
+```
+
+- `metric` / `type`: a code from `metric_types`, a HealthKit identifier, or a new `snake_case` code.
+- `start`, `end`: ISO 8601 with offset. `end` defaults to `start`. A reading spans at most two days.
+- `unit`: send values in the unit of the kind. A different unit is stored with the reading, not converted (the pillar metrics convert the common ones).
+- `id`: the source's own id. Needed for `deleted` to work.
+- `deleted`: removes samples, workouts and events with these ids, but only those this provider delivered.
+
+Optional headers describe the delivery and end up in `sync_runs`: `X-Hale-Sync-Type` (`live`, `historical`, `import`, `fetch`), `X-Hale-Sync-Cause` (what started it), `X-Hale-Sync-Session` (one id for all requests of one sync).
+
+The reply: `{ ok, received: { <kind>: n }, deleted?, warnings: [], message }`.
+
+## Getting everything out
+
+- `node hale export [file] [--raw]` or `GET /api/export[?raw=1]`: gzipped JSON lines, `{"table": ..., "row": ...}`. Readable without Hale. Keys and credentials are left out.
+- `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
+- `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included.
+
+`retention_days` (`node hale retention`) records how long readings are to be kept. It is stored so the choice is on record; nothing is removed automatically yet.

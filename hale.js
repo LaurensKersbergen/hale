@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 // Everything the web page can do, from a terminal or a script: node hale <command>
 // It talks to a running server as the owner, over the same API the page uses.
-import { openAsBlob, readFileSync } from 'node:fs';
+import { createWriteStream, openAsBlob, readFileSync, renameSync, statSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { join, resolve } from 'node:path';
 import { importFile } from './public/import.js';
 import { qrMatrix } from './public/qr.js';
 import { qrBlock } from './src/terminal-qr.js';
+import { newKey } from './src/secrets.js';
+import providersCli from './cli/providers.js';
+import readCli from './cli/read.js';
+import replayCli from './cli/replay.js';
 
 const USAGE = `Usage: node hale <command>
 
@@ -19,6 +25,14 @@ const USAGE = `Usage: node hale <command>
   targets [name=value ...]    show or change the targets
   import <export.zip>         load an export from the Health app
   erase --yes                 delete all stored health data
+
+  sources                     which devices and apps delivered data, and when each last did
+  runs [provider]             the log of deliveries: what arrived, what failed
+  export [file] [--raw]       everything you have stored as JSON lines, readable without Hale
+  backup [file]               a copy of the database itself, safe to take while it runs
+  retention [days|forever]    show or set how long readings are kept
+  rotate [--tokens]           print fresh keys and how to put them in place; --tokens also
+                              disconnects every agent and source
 
   --json                      print the server's answer as JSON, for scripts and agents
 
@@ -72,8 +86,27 @@ async function api(path, options = {}) {
   return (await request(path, { ...options, headers: { cookie: session } })).data;
 }
 
+// Saves a download next to its final name first, so a broken transfer never replaces a good file.
+async function download(path, file) {
+  await api('/api/status');
+  let res;
+  try {
+    res = await fetch(base + path, { headers: { cookie: session } });
+  } catch {
+    return fail(`No Hale server answers at ${base}.`);
+  }
+  if (!res.ok || !res.body) fail(`The server answered with status ${res.status}.`);
+  const partial = `${file}.part`;
+  await pipeline(Readable.fromWeb(res.body), createWriteStream(partial, { mode: 0o600 }));
+  renameSync(partial, file);
+  return statSync(file).size;
+}
+
+const stamp = () => new Date().toISOString().slice(0, 10);
+const size = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} kB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
 const num = (n) => Number(n).toLocaleString('en-US');
-const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
+const plural = (n, word, many = `${word}s`) => `${num(n)} ${n === 1 ? word : many}`;
 
 function ago(epoch) {
   if (!epoch) return 'never';
@@ -222,6 +255,67 @@ const commands = {
     console.log(`Imported ${plural(totals.samples, 'measurement')} and ${plural(totals.workouts, 'workout')}.`);
   },
 
+  async sources() {
+    const { sources, sync } = await api('/api/status');
+    if (asJson) return console.log(JSON.stringify({ sources, sync }));
+    if (sources.length === 0) return console.log('Nothing has delivered data yet.');
+    for (const s of sources) {
+      const what = [s.name || '(unnamed)', s.device_model, s.device_type !== 'unknown' ? s.device_type : ''].filter(Boolean).join(', ');
+      console.log(`  ${String(s.id).padStart(3)}   ${s.provider.padEnd(16)} ${what.padEnd(44)} last seen ${ago(s.last_seen)}`);
+    }
+    const quiet = sync.filter((p) => p.quiet).map((p) => p.provider);
+    if (quiet.length) console.log(`\nNothing has arrived for two days from: ${quiet.join(', ')}.`);
+  },
+
+  async runs() {
+    const { runs } = await api(`/api/sync-runs?limit=30${rest[0] ? `&provider=${encodeURIComponent(rest.join(' '))}` : ''}`);
+    if (asJson) return console.log(JSON.stringify(runs));
+    if (runs.length === 0) return console.log('No deliveries yet.');
+    for (const r of runs) {
+      const total = Object.values(r.received).reduce((a, b) => a + b, 0);
+      const what = r.status === 'ok' ? `${num(total)} records${r.deleted ? `, ${num(r.deleted)} removed` : ''}` : `failed: ${r.error}`;
+      console.log(`  ${new Date(r.started * 1000).toISOString().slice(0, 16).replace('T', ' ')}   ${r.provider.padEnd(16)} ${r.kind.padEnd(10)} ${what}`);
+    }
+  },
+
+  async export() {
+    const file = rest[0] || `hale-export-${stamp()}.ndjson.gz`;
+    const bytes = await download(`/api/export${flags.has('--raw') ? '?raw=1' : ''}`, file);
+    console.log(asJson ? JSON.stringify({ ok: true, file, bytes }) : `Exported everything to ${file} (${size(bytes)}). Each line is one record: {"table": ..., "row": ...}.`);
+  },
+
+  async backup() {
+    const file = rest[0] || `hale-backup-${stamp()}.db`;
+    const bytes = await download('/api/backup', file);
+    console.log(asJson ? JSON.stringify({ ok: true, file, bytes }) : `Backup saved to ${file} (${size(bytes)}). To restore, put it in the data folder as hale.db.`);
+  },
+
+  async retention() {
+    let { retention_days: days } = await api('/api/status');
+    if (rest[0]) {
+      const wanted = /^(forever|off|all)$/i.test(rest[0]) ? null : Number(rest[0]);
+      if (wanted !== null && !Number.isInteger(wanted)) fail('Give a number of days, or "forever".');
+      days = (await api('/api/retention', { method: 'PUT', body: { days: wanted } })).retention_days;
+    }
+    if (asJson) return console.log(JSON.stringify({ retention_days: days }));
+    console.log(days == null ? 'Everything is kept.' : `Readings are to be kept for ${num(days)} days. This is recorded; nothing is removed automatically yet.`);
+  },
+
+  async rotate() {
+    const keys = { OWNER_KEY: newKey(), MASTER_KEY: newKey() };
+    let revoked = null;
+    if (flags.has('--tokens')) revoked = (await api('/api/tokens', { method: 'DELETE' })).revoked;
+    if (asJson) return console.log(JSON.stringify({ ...keys, revoked }));
+    if (revoked !== null) console.log(`Disconnected ${plural(revoked, 'agent or source', 'agents and sources')}. Pair the phone and create the agent links again.\n`);
+    console.log('Fresh keys. They are not in use until you put them in place:\n');
+    console.log(table([['OWNER_KEY', keys.OWNER_KEY], ['MASTER_KEY', keys.MASTER_KEY]]));
+    console.log('\n1. Copy the current MASTER_KEY to a variable named MASTER_KEY_PREVIOUS.');
+    console.log('2. Set OWNER_KEY and MASTER_KEY to the values above and restart the server.');
+    console.log('   Signing in again is needed; stored credentials are re-encrypted at start.');
+    console.log('3. Remove MASTER_KEY_PREVIOUS.');
+    console.log('\nWithout these variables the keys live in the data folder as owner-key and master-key;\ndelete owner-key and restart to get a new one. Agents and sources keep working unless you add --tokens.');
+  },
+
   async erase() {
     if (!flags.has('--yes')) fail('This deletes all stored health data; connections and targets are kept. To go ahead: node hale erase --yes');
     const result = await api('/api/data', { method: 'DELETE' });
@@ -229,8 +323,16 @@ const commands = {
   },
 };
 
+// Each part of Hale outside the core brings its own commands.
+let moreUsage = '';
+for (const part of [readCli, providersCli, replayCli]) {
+  const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base });
+  Object.assign(commands, added.commands);
+  moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';
+}
+
 if (!command || command === 'help' || flags.has('--help')) {
-  console.log(USAGE);
+  console.log(USAGE.replace('\n  --json ', `${moreUsage}\n  --json `));
 } else if (!Object.hasOwn(commands, command)) {
   fail(`There is no command "${command}".\n\n${USAGE}`);
 } else {

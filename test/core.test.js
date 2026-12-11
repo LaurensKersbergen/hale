@@ -174,7 +174,9 @@ test('bad Shortcut payloads are rejected with an explanation', () => {
   assert.equal(odd.samples.length, 0);
   assert.match(odd.warnings[0], /unrecognised stage/);
   const future = normalize({ samples: [{ metric: 'steps', start: '2099-01-01T00:00:00Z', value: 5 }, { metric: 'HKQuantityTypeIdentifierHeartRate', start: '2026-01-01T00:00:00Z', value: 5 }] });
-  assert.equal(future.samples.length, 0);
+  // A date in the future is dropped; a kind of reading outside the pillars is kept for the archive.
+  assert.deepEqual(future.samples.map((x) => x.metric), ['heart_rate']);
+  assert.equal(normalize({ samples: [{ metric: 'Not A Metric!', start: '2026-01-01T00:00:00Z', value: 5 }] }).samples.length, 0);
 });
 
 test('a workout automation can log a strength session without dates', () => {
