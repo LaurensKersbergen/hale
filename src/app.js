@@ -343,7 +343,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
         createReadStream(file).on('close', clean).on('error', () => res.destroy()).pipe(res);
         return;
       }
-      // How long readings are kept. Stored now so the choice is on record; nothing is removed yet.
+      // How long readings are kept. Older detail is removed once a day; the day values stay.
       if (method === 'PUT' && path === '/api/retention') {
         const { days } = await readJson(req);
         if (days != null && !(Number.isInteger(days) && days >= 30 && days <= 36500)) throw new HttpError(400, 'days must be a whole number from 30 to 36500, or null to keep everything.');

@@ -392,7 +392,7 @@ export function createViews({ h, api, num, plural, ago, state, refresh, addClean
     const exportLink = h('a', { cls: 'btn btn-small', href: '/api/export', download: 'hale-export.ndjson.gz' }, 'Download');
     return section('Keeping and leaving', 'What Hale keeps, and the ways to take it with you.',
       h('ul', { cls: 'list' },
-        row([h('div', { cls: 'setting-name' }, 'How long to keep readings'), h('div', { cls: 'setting-sub' }, 'This is recorded. Nothing is removed automatically yet.')], saved, keep, days, save),
+        row([h('div', { cls: 'setting-name' }, 'How long to keep readings'), h('div', { cls: 'setting-sub' }, 'Older readings are removed once a day. The day values stay, so trends keep working.')], saved, keep, days, save),
         row([h('div', { cls: 'setting-name' }, 'Export everything'), h('div', { cls: 'setting-sub' }, 'One file of JSON lines, gzipped. It needs no Hale to read.'), h('label', { cls: 'check', for: 'export-raw' }, rawBox, ' Include the original payloads')], exportLink),
         row([h('div', { cls: 'setting-name' }, 'Back up the database'), h('div', { cls: 'setting-sub' }, 'A consistent copy of the database file.')], h('a', { cls: 'btn btn-small', href: '/api/backup', download: 'hale.db' }, 'Download')),
         row([h('div', { cls: 'setting-name' }, 'Keep original payloads'), rawNote], raw),
