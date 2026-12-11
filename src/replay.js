@@ -46,6 +46,11 @@ export async function replay(db, { provider, since, until, ids, now } = {}) {
       // raw: false, because the payload is already stored; a second copy would only grow the archive.
       const out = ingest(db, raw.body, { provider: raw.provider, kind: 'replay', raw: false, now: now ?? raw.received });
       for (const [kind, n] of Object.entries(out.received)) result.received[kind] = (result.received[kind] || 0) + n;
+      // Readings for day values that retention has frozen are not stored again.
+      if (out.skipped) {
+        const so = result.skipped;
+        result.skipped = { count: (so?.count || 0) + out.skipped.count, from: so && so.from < out.skipped.from ? so.from : out.skipped.from, to: so && so.to > out.skipped.to ? so.to : out.skipped.to };
+      }
       result.ran++;
     } catch (err) {
       result.failed++;

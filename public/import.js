@@ -302,7 +302,16 @@ export async function importFile(file, { upload, onProgress, batchSize = 5000 } 
   const { stream, size } = await openExport(file);
   // samples and workouts are what arrived; kinds counts samples by HealthKit type, and
   // skipped counts what was left out (record types Hale has no place for, unreadable values).
-  const totals = { samples: 0, workouts: 0, kinds: {}, skipped: 0, skippedKinds: {} };
+  // notStored counts what the server left out: readings for day values that retention has
+  // frozen (the "skipped" in its reply), with the first and last day they were for.
+  const totals = { samples: 0, workouts: 0, kinds: {}, skipped: 0, skippedKinds: {}, notStored: 0, notStoredFrom: null, notStoredTo: null };
+  const note = (reply) => {
+    const left = reply?.skipped;
+    if (!left?.count) return;
+    totals.notStored += left.count;
+    if (totals.notStoredFrom == null || left.from < totals.notStoredFrom) totals.notStoredFrom = left.from;
+    if (totals.notStoredTo == null || left.to > totals.notStoredTo) totals.notStoredTo = left.to;
+  };
   let batch = { samples: [], workouts: [] };
   let pending = Promise.resolve();
   let waiting = 0;
@@ -315,6 +324,7 @@ export async function importFile(file, { upload, onProgress, batchSize = 5000 } 
     waiting++;
     pending = pending
       .then(() => (failure ? null : upload(sending)))
+      .then(note)
       .catch((err) => (failure = failure || err))
       .finally(() => waiting--);
   };
@@ -346,4 +356,14 @@ export async function importFile(file, { upload, onProgress, batchSize = 5000 } 
   await pending;
   if (failure) throw failure;
   return totals;
+}
+
+// What the page says when an import is done. What the server did not store is said, never
+// hidden behind "Imported".
+export function importSummary(totals) {
+  const plural = (n, word) => `${Number(n).toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+  if (totals.samples + totals.workouts === 0) return 'No relevant measurements found. Is this the export from the Health app?';
+  const read = `${plural(totals.samples, 'measurement')} and ${plural(totals.workouts, 'workout')}`;
+  if (!totals.notStored) return `Imported ${read}.`;
+  return `Read ${read}. ${plural(totals.notStored, 'measurement')} between ${totals.notStoredFrom} and ${totals.notStoredTo} ${totals.notStored === 1 ? 'was' : 'were'} not stored: retention removed the detail of those days, and their day values stay as they are. The rest is imported.`;
 }
