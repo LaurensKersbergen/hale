@@ -351,6 +351,70 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.match(await admin.locator('#consent-record').innerText(), /^You agreed to the storing of your health data on \w+ \d+, \d{4}, with version \S+ of the privacy statement\.$/);
   });
 
+  await t.test('a lost key: the admin makes a reset code, the member trades it for a new key and sees that it was replaced', async () => {
+    await admin.reload();
+    await admin.getByText('Mila').waitFor();
+    let asked = '';
+    admin.once('dialog', (d) => {
+      asked = d.message();
+      d.accept();
+    });
+    await admin.getByRole('button', { name: 'Reset code for Mila' }).click();
+    await admin.getByText('It works once, for 24 hours, and is shown only now.').waitFor();
+    assert.match(asked, /Nothing changes for them until the code is redeemed\. Whoever redeems it gets their new key/);
+    // The admin is told what the code can do in the wrong hands, their own included.
+    await admin.getByText('If you redeemed it yourself, you would be signed in as Mila. They would notice').waitFor();
+    const code = await admin.locator('dialog .field-box code').innerText();
+    assert.match(code, /^[A-Z0-9]{5}(-[A-Z0-9]{5}){3}$/);
+    assert.equal(await admin.locator('dialog').getByText('hale_u_').count(), 0, 'the admin gets a code, never a key');
+    await admin.getByRole('button', { name: 'Close' }).click();
+    await admin.getByText('reset code open').waitFor();
+
+    // The member is still signed in: nothing changed yet. They sign out and use the code.
+    await member.reload();
+    await member.getByText('Signed in as Mila').waitFor();
+    await member.getByText('Replace the key you sign in with.').waitFor();
+    await memberContext.clearCookies();
+    await member.goto(base + '/');
+    await member.locator('#show-reset').click();
+    await member.getByRole('heading', { name: 'I lost my key' }).waitFor();
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await member.fill('#reset-code', 'AAAAA-AAAAA-AAAAA-AAAAA');
+    await member.getByRole('button', { name: 'Get a new key' }).click();
+    await member.getByText('That code is not right, was used already or has expired.').waitFor();
+    await member.fill('#reset-code', code);
+    await member.getByRole('button', { name: 'Get a new key' }).click();
+    await member.getByRole('heading', { name: 'A new key for Mila' }).waitFor();
+    await member.getByText('Save this key now.').waitFor();
+    const fresh = await member.locator('.field-box code').innerText();
+    assert.match(fresh, /^hale_u_[A-Za-z0-9_-]{43}$/);
+    await member.check('#key-saved');
+    await member.locator('#key-continue').click();
+    await member.waitForSelector('.shell');
+    await member.goto(`${base}/#/settings`);
+    await member.locator('#key-replaced').getByText(/^Your key was replaced on .*\d{4} \(with a reset code from the admin\)\. If that was not you/).waitFor();
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+
+    // The member changes the key themselves, with the one they have.
+    await member.locator('#change-key').click();
+    await member.locator('dialog input[type=password]').fill('not my key');
+    await member.getByRole('button', { name: 'Make a new key' }).click();
+    await member.getByText('That is not your key. Nothing was changed.').waitFor();
+    await member.locator('dialog input[type=password]').fill(fresh);
+    await member.getByRole('button', { name: 'Make a new key' }).click();
+    await member.locator('dialog').getByText('Save this key now.').waitFor();
+    const own = await member.locator('dialog .field-box code').innerText();
+    assert.match(own, /^hale_u_[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(own, fresh);
+    await member.getByRole('button', { name: 'Close' }).click();
+    // Still signed in here, and the page lists both replacements.
+    await member.reload();
+    await member.locator('#key-replaced').getByText(/\(by you, while signed in\)\. Before that on .*\(with a reset code from the admin\)/).waitFor();
+
+    await admin.reload();
+    await admin.getByText(/reset code used/).waitFor();
+  });
+
   await t.test('the admin sees the new person and removes them after a confirmation', async () => {
     await admin.goto(`${base}/#/settings`);
     await admin.getByText('Mila').waitFor();

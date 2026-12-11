@@ -7,7 +7,9 @@
 // in data/users/<slug>/hale.db. The slug is made here, never taken from what someone typed.
 //
 // Nothing here reads health data for someone else: the admin can list, invite and remove
-// people, and that is all. Keys and codes are stored as hashes only.
+// people, and hand out a reset code to someone who lost their key. Keys and codes are stored
+// as hashes only. The server makes every key itself and shows it once, to whoever joins or
+// redeems a reset code. Every time a key is replaced is written down, and the member sees it.
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -17,6 +19,7 @@ import { dbFile, openDb } from './db.js';
 import { ACCESS_RE, REFRESH_RE, createClients, createGrants } from './oauth.js';
 import { createFailureGate } from './ratelimit.js';
 
+const RESET_HOURS = 24;
 const INVITATION_DAYS = 7;
 const INVITATION_LENGTH = 20;
 const MEMBER_KEY_RE = /^hale_u_[A-Za-z0-9_-]{43}$/;
@@ -59,6 +62,24 @@ CREATE TABLE IF NOT EXISTS ended_sessions (
   hash    TEXT PRIMARY KEY,
   expires INTEGER NOT NULL
 ) WITHOUT ROWID;
+-- A code the admin made for a member who lost their key. Whoever redeems it gets a new key
+-- for that member, once, within a day. One code per member at a time.
+CREATE TABLE IF NOT EXISTS key_resets (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id   INTEGER NOT NULL,
+  code_hash TEXT NOT NULL UNIQUE,
+  created   INTEGER NOT NULL,
+  expires   INTEGER NOT NULL,
+  used_at   INTEGER
+);
+-- Every time a member's key was replaced, and how: 'reset' with a code from the admin, 'self'
+-- by the member while signed in. The member is shown this list.
+CREATE TABLE IF NOT EXISTS key_changes (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  at      INTEGER NOT NULL,
+  how     TEXT NOT NULL CHECK (how IN ('reset', 'self'))
+);
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -301,10 +322,20 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   // --- signing in -------------------------------------------------------------------------
   const loginGate = createFailureGate();
   const joinGate = createFailureGate({ max: JOIN_MAX_FAILURES });
+  const resetGate = createFailureGate({ max: JOIN_MAX_FAILURES });
   const pairingGate = createFailureGate({ max: PAIRING_MAX_FAILURES, windowMs: PAIRING_TTL_MS });
 
   const wasEnded = (session) => Boolean(get('SELECT 1 AS x FROM ended_sessions WHERE hash = ?', sha256(session)));
   const memberMac = (user, exp) => sign(`m.${user.id}.${exp}.${user.key_hash}`);
+
+  // What the admin sees of a member's reset code: that one is open, was used or ran out,
+  // and since when. Null when there never was one.
+  function resetState(userId, now = Date.now()) {
+    const row = get('SELECT created, expires, used_at FROM key_resets WHERE user_id = ? ORDER BY id DESC LIMIT 1', userId);
+    if (!row) return null;
+    if (row.used_at != null) return { state: 'used', at: row.used_at };
+    return row.expires > seconds(now) ? { state: 'open', at: row.created, expires: row.expires } : { state: 'expired', at: row.expires };
+  }
 
   function memberByKey(key) {
     if (typeof key !== 'string' || !MEMBER_KEY_RE.test(key)) return null;
@@ -466,7 +497,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       return listUsers().map((user) => {
         const handle = acquire(user);
         try {
-          return { id: user.id, name: user.name, role: user.role, created: user.created, last_delivery: handle.db.getSetting('last_sync', null), bytes: fileBytes(fileOf(user)) };
+          const person = { id: user.id, name: user.name, role: user.role, created: user.created, last_delivery: handle.db.getSetting('last_sync', null), bytes: fileBytes(fileOf(user)) };
+          // Only there when a reset code was ever made for them.
+          const reset = resetState(user.id);
+          return reset ? { ...person, reset } : person;
         } finally {
           handle.release();
         }
@@ -578,18 +612,85 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       return Boolean(user?.key_hash) && typeof key === 'string' && safeEqual(sha256(key), user.key_hash);
     },
 
-    // A new key for a member who lost theirs. The old key stops working, and so does every
-    // session made with it, because a session is signed over the hash of the key. Their
-    // file is not opened: the agents and sources they connected keep working.
-    //   { id, name, key } | false (no such person) | 'admin' (the admin's key is OWNER_KEY)
-    newKey(id) {
+    // For a member who lost their key: a code that works once, within 24 hours. The code is
+    // not a key and opens nothing by itself. Until someone redeems it nothing changes: the
+    // member's key and sessions go on working. A new code takes the place of an older one.
+    // Whoever redeems the code gets the new key, so an admin who keeps the code can get in.
+    // That cannot stay hidden: the member's key stops working, and every replacement is in
+    // keyChanges, which the member is shown.
+    //   { id, name, code, expires } | false (no such person) | 'admin' (the admin's key is OWNER_KEY)
+    createReset(id, now = Date.now()) {
       const user = userById(Number(id));
       if (!user) return false;
       if (user.role === 'admin') return 'admin';
-      const key = `hale_u_${randomBytes(32).toString('base64url')}`;
-      run('UPDATE users SET key_hash = ? WHERE id = ?', sha256(key), user.id);
-      return { id: user.id, name: user.name, key };
+      run('DELETE FROM key_resets WHERE (user_id = ? AND used_at IS NULL) OR expires < ?', user.id, seconds(now) - 30 * 86400);
+      const code = randomCode(INVITATION_LENGTH);
+      const expires = seconds(now) + RESET_HOURS * 3600;
+      run('INSERT INTO key_resets (user_id, code_hash, created, expires) VALUES (?, ?, ?, ?)', user.id, sha256(`reset:${code}`), seconds(now), expires);
+      return { id: user.id, name: user.name, code: code.match(/.{5}/g).join('-'), expires };
     },
+
+    // Takes back a code that was not used yet. True when there was one.
+    withdrawReset(id) {
+      return run('DELETE FROM key_resets WHERE user_id = ? AND used_at IS NULL', Number(id)).changes > 0;
+    },
+
+    // Trades a reset code for a new key, made here and returned once. The old key stops
+    // working, and so does every session made with it, because a session is signed over the
+    // hash of the key. The member's file is not opened: the agents and sources they connected
+    // keep working. The code is looked at first, so the right code always works; only wrong
+    // ones are counted.
+    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'invalid' }
+    redeemReset(code, client, now = Date.now()) {
+      const given = cleanCode(code);
+      const hash = sha256(`reset:${given}`);
+      const valid = () => given.length === INVITATION_LENGTH && get('SELECT id, user_id FROM key_resets WHERE code_hash = ? AND used_at IS NULL AND expires > ?', hash, seconds(now));
+      const refuse = () => {
+        const wait = resetGate.wait(client, now);
+        if (wait) return { error: 'throttled', retryAfter: wait };
+        resetGate.fail(client, now);
+        return { error: 'invalid' };
+      };
+      if (!valid()) return refuse();
+      const key = `hale_u_${randomBytes(32).toString('base64url')}`;
+      sys.exec('BEGIN IMMEDIATE');
+      let user;
+      try {
+        const reset = valid();
+        user = reset && userById(reset.user_id);
+        if (!user || user.role !== 'member') throw new Error('used');
+        run('UPDATE key_resets SET used_at = ? WHERE id = ?', seconds(now), reset.id);
+        run('UPDATE users SET key_hash = ? WHERE id = ?', sha256(key), user.id);
+        run("INSERT INTO key_changes (user_id, at, how) VALUES (?, ?, 'reset')", user.id, seconds(now));
+        sys.exec('COMMIT');
+      } catch (err) {
+        sys.exec('ROLLBACK');
+        if (err.message !== 'used') throw err;
+        return refuse();
+      }
+      resetGate.pass(client);
+      return { key, user: userById(user.id) };
+    },
+
+    // A member replaces their own key while signed in. The caller has checked the old key.
+    // Every session ends with the old key; the caller signs the member in again.
+    //   { key, user }
+    changeKey(user, now = Date.now()) {
+      const key = `hale_u_${randomBytes(32).toString('base64url')}`;
+      sys.exec('BEGIN IMMEDIATE');
+      try {
+        run('UPDATE users SET key_hash = ? WHERE id = ?', sha256(key), user.id);
+        run("INSERT INTO key_changes (user_id, at, how) VALUES (?, ?, 'self')", user.id, seconds(now));
+        sys.exec('COMMIT');
+      } catch (err) {
+        sys.exec('ROLLBACK');
+        throw err;
+      }
+      return { key, user: userById(user.id) };
+    },
+
+    // When this member's key was replaced and how, newest first.
+    keyChanges: (id) => all('SELECT at, how FROM key_changes WHERE user_id = ? ORDER BY id DESC LIMIT 20', Number(id)),
 
     // Removes a person: their file, their keys and codes, and what pointed at them. The row
     // stays, without name or key, so the id is never given to someone else.
@@ -600,6 +701,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       if (user.role === 'admin') return 'admin';
       run("UPDATE users SET removed = ?, key_hash = NULL, name = '' WHERE id = ?", seconds(now), user.id);
       run('DELETE FROM token_index WHERE user_id = ?', user.id);
+      run('DELETE FROM key_resets WHERE user_id = ?', user.id);
+      run('DELETE FROM key_changes WHERE user_id = ?', user.id);
       const file = fileOf(user);
       const entry = open.get(user.id);
       if (entry) {

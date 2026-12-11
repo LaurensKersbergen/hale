@@ -18,7 +18,16 @@ const CLIENT_ID_RE = /^hale_c_[A-Za-z0-9_-]{22}$/;
 // RFC 7636: 43 to 128 characters from a small alphabet, for the verifier and the challenge.
 const PKCE_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 const MAX_CLIENTS = 1000;
-const MAX_REDIRECT_URIS = 20;
+// One client may list a few addresses, and together they stay short: registering is open to
+// anyone, so what one registration can store is small.
+const MAX_REDIRECT_URIS = 10;
+const MAX_REDIRECT_CHARS = 2000;
+// A client that was never approved is forgotten after a day.
+export const UNUSED_CLIENT_TTL = 86400;
+// A client that just registered, or that a signed-in person is looking at, is not pushed out
+// by newer registrations: someone may be in the middle of signing in with it.
+const NEW_CLIENT_GRACE = 600;
+const SEEN_CLIENT_GRACE = 3600;
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -36,10 +45,16 @@ export const isLoopbackRedirect = (uri) => {
 };
 
 // A redirect address is HTTPS, or plain HTTP to this same computer. Nothing else: not a
-// fragment, not a name and password, not a scheme a browser would run.
+// fragment, not a name and password, not a scheme a browser would run. It has to be written
+// as "https://host/...", the way a URL parser writes it: no spaces or control characters, no
+// backslash, no missing slashes. A parser repairs those, and a browser may repair them
+// differently.
 export function validRedirectUri(uri) {
   const url = parse(uri);
   if (!url || url.hash || uri.includes('#') || url.username || url.password) return false;
+  if (/[\u0000-\u0020\u007f-\u009f\\]/.test(uri)) return false;
+  const start = `${url.protocol}//${url.host}`;
+  if (!uri.startsWith(start) || !/^(?:$|[/?])/.test(uri.slice(start.length))) return false;
   return url.protocol === 'https:' || isLoopbackRedirect(uri);
 }
 
@@ -73,7 +88,10 @@ export function pkceMatches(verifier, challenge) {
   return safeEqual(createHash('sha256').update(verifier).digest('base64url'), challenge);
 }
 
-const cleanName = (name) => String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+// The name an app gives itself is shown to the person who approves it, so it is plain text:
+// no control characters, and none of the characters that hide or turn the text around them.
+const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const cleanName = (name) => (typeof name === 'string' ? name : '').replace(HIDDEN, '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 // What a client says about itself, checked. Used for a registration and for a client
 // metadata document alike.
@@ -82,7 +100,9 @@ export function readClientMetadata(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'invalid_client_metadata', description: 'The client metadata must be a JSON object.' };
   const uris = body.redirect_uris;
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_REDIRECT_URIS) return { error: 'invalid_redirect_uri', description: `redirect_uris must list 1 to ${MAX_REDIRECT_URIS} addresses.` };
-  if (!uris.every(validRedirectUri)) return { error: 'invalid_redirect_uri', description: 'Every redirect address must use https, or http to localhost, 127.0.0.1 or [::1], and have no fragment.' };
+  if (!uris.every(validRedirectUri)) return { error: 'invalid_redirect_uri', description: 'Every redirect address must be written as https://host/..., or http:// to localhost, 127.0.0.1 or [::1], and have no fragment.' };
+  if (uris.join('').length > MAX_REDIRECT_CHARS) return { error: 'invalid_redirect_uri', description: `The redirect addresses together must stay under ${MAX_REDIRECT_CHARS} characters.` };
+  if (body.client_name !== undefined && body.client_name !== null && typeof body.client_name !== 'string') return { error: 'invalid_client_metadata', description: 'client_name must be text.' };
   if (body.grant_types !== undefined && !(Array.isArray(body.grant_types) && body.grant_types.includes('authorization_code'))) return { error: 'invalid_client_metadata', description: 'grant_types must include authorization_code.' };
   if (body.response_types !== undefined && !(Array.isArray(body.response_types) && body.response_types.includes('code'))) return { error: 'invalid_client_metadata', description: 'response_types must include code.' };
   return { name: cleanName(body.client_name) || 'An app without a name', redirectUris: [...uris] };
@@ -99,26 +119,53 @@ export function createClients(q) {
     name          TEXT NOT NULL,
     redirect_uris TEXT NOT NULL,              -- JSON list
     created       INTEGER NOT NULL,
-    approved      INTEGER NOT NULL DEFAULT 0  -- 1 once a signed-in person approved it
+    approved      INTEGER NOT NULL DEFAULT 0, -- 1 once a signed-in person approved it
+    seen          INTEGER                     -- when a signed-in person last looked at a request of it
   )`);
+  // The list of a version before this one has no "seen" yet.
+  if (!q.all('PRAGMA table_info(oauth_clients)').some((column) => column.name === 'seen')) q.run('ALTER TABLE oauth_clients ADD COLUMN seen INTEGER');
+  const seconds = (ms) => Math.floor(ms / 1000);
+  // A client nobody approved goes a day after it registered, or a day after a signed-in
+  // person last looked at it.
+  const expire = (at) => q.run('DELETE FROM oauth_clients WHERE approved = 0 AND created <= ? AND (seen IS NULL OR seen <= ?)', at - UNUSED_CLIENT_TTL, at - UNUSED_CLIENT_TTL);
   return {
+    // Registering is open to anyone, so the list has a limit. When it is full, the oldest
+    // client that nobody approved makes room, unless it registered in the last ten minutes or
+    // a signed-in person looked at it in the last hour: that one may be in the middle of
+    // signing in. A client someone approved is never pushed out.
+    //   the client | null when the list is full and nothing may go
     register({ name, redirectUris }, now = Date.now()) {
-      // Registering is open to anyone, so the list has a limit. What goes first is the oldest
-      // client nobody ever approved.
+      const at = seconds(now);
+      expire(at);
       const count = q.get('SELECT COUNT(*) AS n FROM oauth_clients').n;
-      if (count >= MAX_CLIENTS) q.run('DELETE FROM oauth_clients WHERE seq IN (SELECT seq FROM oauth_clients WHERE approved = 0 ORDER BY seq LIMIT ?)', count - MAX_CLIENTS + 1);
+      if (count >= MAX_CLIENTS) {
+        const wanted = count - MAX_CLIENTS + 1;
+        const gone = q.run(
+          'DELETE FROM oauth_clients WHERE seq IN (SELECT seq FROM oauth_clients WHERE approved = 0 AND created <= ? AND (seen IS NULL OR seen <= ?) ORDER BY seq LIMIT ?)',
+          at - NEW_CLIENT_GRACE,
+          at - SEEN_CLIENT_GRACE,
+          wanted,
+        ).changes;
+        if (gone < wanted) return null;
+      }
       const id = `hale_c_${randomBytes(16).toString('base64url')}`;
-      const created = Math.floor(now / 1000);
-      q.run('INSERT INTO oauth_clients (client_id, name, redirect_uris, created) VALUES (?, ?, ?, ?)', id, name, JSON.stringify(redirectUris), created);
-      return { id, name, redirectUris, created };
+      q.run('INSERT INTO oauth_clients (client_id, name, redirect_uris, created) VALUES (?, ?, ?, ?)', id, name, JSON.stringify(redirectUris), at);
+      return { id, name, redirectUris, created: at };
     },
-    get(id) {
+    get(id, now = Date.now()) {
       if (typeof id !== 'string' || !CLIENT_ID_RE.test(id)) return null;
-      const row = q.get('SELECT client_id, name, redirect_uris FROM oauth_clients WHERE client_id = ?', id);
-      return row ? { id: row.client_id, name: row.name, redirectUris: JSON.parse(row.redirect_uris) } : null;
+      const row = q.get('SELECT client_id, name, redirect_uris, approved, created, seen FROM oauth_clients WHERE client_id = ?', id);
+      if (!row) return null;
+      const last = Math.max(row.created, row.seen ?? 0);
+      if (!row.approved && last <= seconds(now) - UNUSED_CLIENT_TTL) return null;
+      return { id: row.client_id, name: row.name, redirectUris: JSON.parse(row.redirect_uris) };
     },
     approved(id) {
       q.run('UPDATE oauth_clients SET approved = 1 WHERE client_id = ?', id);
+    },
+    // A signed-in person has a request of this client in front of them.
+    seen(id, now = Date.now()) {
+      q.run('UPDATE oauth_clients SET seen = ? WHERE client_id = ?', seconds(now), id);
     },
     count: () => q.get('SELECT COUNT(*) AS n FROM oauth_clients').n,
   };
@@ -219,6 +266,17 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
 
     // Ends the grant a code was traded for, when that code turns up a second time.
     end: (id) => db.tx(() => endGrant(Number(id))),
+
+    // True when this person has an agent of this client connected right now.
+    hasClient(clientId, now = Date.now()) {
+      if (typeof clientId !== 'string') return false;
+      db.tx(() => prune(now));
+      return Boolean(db.get('SELECT 1 AS x FROM oauth_grants WHERE client_id = ? LIMIT 1', clientId));
+    },
+
+    // True for a refresh token this person's file knows, spent or not. Such a request is
+    // never held up by a limit that others filled.
+    knowsRefresh: (token) => typeof token === 'string' && REFRESH_RE.test(token) && Boolean(find(token, 'refresh')),
 
     list(now = Date.now()) {
       db.tx(() => prune(now));
