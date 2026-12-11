@@ -31,15 +31,16 @@ const NO_ADDRESS = 'Agents cannot sign in here yet: this server does not know it
 const BAD_DOCUMENT = 'The client metadata document of this app could not be fetched, or it is not valid.';
 const ONCE = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'resource', 'scope'];
 
-// deps: { people, baseUrl, served, send, readBody, HttpError, take, documents, page, maxCodes }
+// deps: { people, baseUrl, served, send, readBody, HttpError, take, addressOf, documents, page, maxCodes }
 //   served(req)      false when this server cannot say what its own address is: no public
 //                    address was set, and the request did not come in on this computer or
 //                    the local network
 //   take(kind, req)  counts a request against the limit for that kind; throws 429 beyond it
+//   addressOf(req)   the address a request comes from, for the limit on registrations per address
 //   documents        looks up a client by the address of its metadata document
 //   page(res)        answers with the web page
 //   maxCodes         how many codes may wait to be traded in at once
-export function createOAuth({ people, baseUrl, served = () => true, send, readBody, HttpError, take, documents, page, maxCodes = MAX_CODES }) {
+export function createOAuth({ people, baseUrl, served = () => true, send, readBody, HttpError, take, addressOf = () => '', documents, page, maxCodes = MAX_CODES }) {
   // Signs the ticket that ties an approval to the request the person was shown. Made anew at
   // every start: a consent screen left open across a restart has to be loaded again.
   const secret = randomBytes(32);
@@ -171,7 +172,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       take('register', req);
       const read = readClientMetadata(await readJson(req, SMALL_BODY));
       if (read.error) return oauthError(res, 400, read.error, read.description), true;
-      const client = people.clients.register(read);
+      const client = people.clients.register(read, Date.now(), addressOf(req));
       if (!client) throw new HttpError(429, 'Too many apps registered here in the last minutes. Try again later.', { 'Retry-After': '600' });
       send(res, 201, {
         client_id: client.id,
@@ -374,6 +375,11 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
   return {
     handle,
     resourceOf,
+    // Forgets the codes that wait to be traded in for this person, so an approval given a
+    // moment before their agents were ended does not become a token after it.
+    dropCodes(userId) {
+      for (const [hash, entry] of codes) if (entry.user === userId) codes.delete(hash);
+    },
     // What a 401 on the MCP address says: where a client finds out how to sign in.
     // Where the server does not know its own address there is nowhere to point at.
     challenge(req, invalid = false) {
