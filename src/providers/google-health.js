@@ -138,9 +138,11 @@ export const SOURCE_PROVIDER = 'Fitbit';
 const DAY = 86400;
 // Fitbit's first tracker shipped in 2009; nothing older can be in the account.
 const HISTORY_START = Date.UTC(2009, 0, 1) / 1000;
-// How far before the cursor a fetch starts again, because the newest records are the ones
-// that still change: a step interval is amended, a day value is recomputed until the day ends.
-const OVERLAP = { interval: 3600, sample: 0, daily: 2 * DAY, sleep: 0, exercise: DAY };
+// How far before the cursor every fetch starts again. A watch that was out of reach uploads
+// its readings later, stamped with the time they were measured, which can be before a cursor
+// that another device or a partial upload already moved. Reading two days again costs
+// requests and nothing else: ingest stores the same record once.
+const OVERLAP = 2 * DAY;
 const STATE_TTL = 600;
 const QUIET_AFTER = 48 * 3600;
 const MAX_PAGES = 1000;
@@ -336,7 +338,7 @@ export function filterFor(dataType, from, to) {
 
 // Where the fetch of one data type starts: at its cursor, or at the start of the backfill.
 export function startOf(dataType, cursor, now) {
-  if (cursor && Number.isFinite(cursor.until)) return Math.min(cursor.until, now) - OVERLAP[dataType.shape];
+  if (cursor && Number.isFinite(cursor.until)) return Math.min(cursor.until, now) - OVERLAP;
   return dataType.days ? now - dataType.days * DAY : HISTORY_START;
 }
 
@@ -440,21 +442,28 @@ export async function syncGoogleHealth({ db, secrets, fetch = globalThis.fetch, 
     const payload = emptyPayload();
     const next = { ...cursor };
     const failed = [];
+    // What stopped the fetch before every data type had its turn (Google says slow down, the
+    // sign-in died). What was fetched until then is still stored, so a backfill of years
+    // gets further with every run and does not start from nothing each hour.
+    let stopped = null;
+    let completed = 0;
     for (const dataType of DATA_TYPES) {
       try {
         const from = startOf(dataType, cursor[dataType.type], now);
         const points = await listPoints(session, dataType, from, now);
-        // With nothing new the cursor stays where it was, so data a watch uploads days later
-        // (stamped with the time it was measured) is still inside the next fetch.
         const newest = mapPoints(dataType, points, payload, now);
         next[dataType.type] = { until: newest ?? cursor[dataType.type]?.until ?? from };
+        completed++;
       } catch (err) {
-        if (err.fatal || !(err instanceof ProviderError)) throw err;
+        if (err.fatal || !(err instanceof ProviderError)) {
+          stopped = err;
+          break;
+        }
         // One data type failing (a scope that was not granted) must not hold back the rest.
         failed.push(`${dataType.type}: ${err.message}`);
       }
     }
-    if (failed.length === DATA_TYPES.length) throw new ProviderError(failed[0]);
+    if (completed === 0) throw stopped || new ProviderError(failed[0]);
 
     const received = {};
     for (const part of chunks(payload)) {
@@ -463,6 +472,7 @@ export async function syncGoogleHealth({ db, secrets, fetch = globalThis.fetch, 
     }
     // Only now: a cursor that moved before the data was stored would skip it for good.
     db.run("UPDATE connections SET cursor = ?, last_synced = ?, last_error = NULL, status = 'active' WHERE provider = ?", JSON.stringify(next), Math.round(now), PROVIDER);
+    if (stopped) return fail(stopped, { received, completed });
     if (failed.length) return fail(new ProviderError(`${failed.length} of ${DATA_TYPES.length} data types failed. ${failed.join('; ')}`), { received, failed });
     return { ok: true, kind, received };
   } catch (err) {
