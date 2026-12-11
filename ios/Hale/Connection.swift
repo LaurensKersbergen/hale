@@ -164,7 +164,9 @@ enum Server {
             "X-Hale-Sync-Session": delivery.session,
         ]
         let (data, status) = try await post(connection.server.appendingPathComponent("ingest"), body: body, token: connection.token, headers: headers)
-        if status == 401 || status == 403 { throw HaleError.revoked }
+        // Only the server's own "I do not know this token". A 403 can come from anything in
+        // between, such as the sign-in page of a hotel network, and is an ordinary failure.
+        if status == 401 { throw HaleError.revoked }
         guard (200..<300).contains(status) else {
             throw HaleError.message(message(from: data) ?? "The server refused the data (status \(status)).")
         }
