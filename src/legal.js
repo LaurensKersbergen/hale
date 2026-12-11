@@ -54,7 +54,7 @@ export function legalHtml(markdown, name) {
 <body>
 <main class="doc">
 <p class="doc-nav"><a href="/">Hale</a> · ${nav}</p>
-${draft ? '<p class="notice doc-draft" role="note"><strong>Draft: not final.</strong> Parts of this page are still open. They are marked [DECISION].</p>' : ''}
+${draft ? '<p class="notice is-warn doc-draft" role="note"><strong>Draft: not final.</strong> Parts of this page are still open. They are marked [DECISION].</p>' : ''}
 ${renderMarkdown(markdown, { linkFor })}
 </main>
 </body>
