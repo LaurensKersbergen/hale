@@ -485,7 +485,9 @@ test('an Apple Health export.zip is parsed on the client and lands in the daily 
         assert.equal(res.status, 200);
       },
     });
-    assert.deepEqual(totals, { samples: 7, workouts: 2 });
+    // The heart rate record is kept now too: 8 readings, of which the nine pillar kinds are 7.
+    assert.equal(totals.samples, 8);
+    assert.equal(totals.workouts, 2);
     assert.ok(batches.length >= 3);
 
     const day = (metric) => s.db.get("SELECT value FROM daily WHERE metric = ? AND day = '2026-11-20'", metric)?.value;
@@ -495,7 +497,7 @@ test('an Apple Health export.zip is parsed on the client and lands in the daily 
     assert.equal(day('hrv'), 64.2);
     assert.equal(day('sleep_min'), 450);
     assert.equal(day('sleep_onset'), -50);
-    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 7);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 8);
     assert.deepEqual(
       s.db.all('SELECT day, type, strength, minutes FROM workouts ORDER BY start').map((w) => ({ ...w })),
       [
@@ -507,7 +509,8 @@ test('an Apple Health export.zip is parsed on the client and lands in the daily 
 
     // The plain export.xml works too, and wiping removes everything.
     const again = await importFile(new Blob([EXPORT_XML]), { upload: async () => {} });
-    assert.deepEqual(again, { samples: 7, workouts: 2 });
+    assert.equal(again.samples, 8);
+    assert.equal(again.workouts, 2);
     await assert.rejects(importFile(new Blob([makeZip([['readme.txt', 'hi']])]), { upload: async () => {} }), /no-export-xml/);
 
     await s.owner('/api/data', { method: 'DELETE' });
@@ -529,9 +532,9 @@ test('records that straddle stream chunks are still found', async () => {
     });
     const seen = { samples: [], workouts: [] };
     await parseExport(stream, { onSample: (x) => seen.samples.push(x), onWorkout: (x) => seen.workouts.push(x) });
-    assert.equal(seen.samples.length, 7, `chunk size ${size}`);
+    assert.equal(seen.samples.length, 8, `chunk size ${size}`);
     assert.equal(seen.workouts.length, 2, `chunk size ${size}`);
-    assert.equal(seen.samples[1].source, 'iPhone van L & co');
+    assert.equal(seen.samples[2].source, 'iPhone van L & co');
     assert.equal(seen.samples[0].start, '2026-11-20 08:00:00 +0100');
   }
 });
