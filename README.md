@@ -73,6 +73,12 @@ node hale briefing        # the same briefing your agents get
 
 Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
 
+**The pillars do not depend on one brand of device.** Brands define their own numbers, so Hale leans on what they measure the same way:
+
+- **Exercise minutes** come from your device when it counts them. When it does not, Hale counts active minutes itself from heart rate: a minute counts when its average heart rate is at 64% of your maximum or more. Tell it your birth year or your maximum heart rate with `node hale profile birth_year=1986`. To use heart rate even though your device counts minutes, add `exercise_minutes_from=heart_rate`. Minutes from heart rate are a floor: a device that samples every few minutes at rest misses most of a walk it did not record as a workout.
+- **Resting heart rate** is taken from the day value your device reports when Hale has no readings to work it out from.
+- **HRV** comes in two kinds that cannot be compared, SDNN and RMSSD. The pillar follows the kind your readings are of and compares it with a baseline of that same kind. After a change of device the baseline starts again, and the briefing says so and gives no verdict until it has 14 days.
+
 Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. The same goes for any other kind of reading a source sends, such as heart rate, SpO2 or nutrition: the server keeps it in the archive and the briefing ignores it. The iPhone app sends everything Apple Health holds: about 120 kinds of readings, sleep, mindful minutes and workouts. In iOS you choose which of those it may read.
 
 Where the targets come from:
@@ -82,6 +88,7 @@ Where the targets come from:
 - Cardio, steps: mortality risk falls until roughly 8,000 to 10,000 steps a day under 60 and 6,000 to 8,000 above (Paluch et al., *Lancet Public Health*, 2022).
 - Cardio, VO₂max: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
 - Strength: muscle-strengthening activity on at least 2 days a week (WHO guideline, 2020).
+- Active minutes from heart rate: moderate intensity is 64 to 76% of maximum heart rate and vigorous 77% and up (American College of Sports Medicine, *Guidelines for Exercise Testing and Prescription*). Without a maximum of your own, 208 minus 0.7 times your age is used (Tanaka et al., *Journal of the American College of Cardiology*, 2001).
 - Recovery: the thresholds for HRV (10 and 20 percent below your baseline) and resting heart rate (3 and 6 beats above) are rules of thumb that flag a deviation from your own normal, not clinical limits.
 
 You can change the targets under *Settings*, or with `node hale targets`.
@@ -336,6 +343,7 @@ src/ingest.js        reads what the app, the export and any other source send
 src/archive.js       sources, stored payloads, the delivery log, export and backup
 src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
+src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
 src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/auth.js          owner key, pairing codes, tokens
