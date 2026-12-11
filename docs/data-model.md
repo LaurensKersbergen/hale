@@ -68,6 +68,10 @@ Optional headers describe the delivery and end up in `sync_runs`: `X-Hale-Sync-T
 
 The reply: `{ ok, received: { <kind>: n }, deleted?, warnings: [], message }`.
 
+A source that stops for good says so with `DELETE /api/token` and its own key: the key stops working and the delivery log records a disconnect, so "disconnected" can be told from "gone quiet".
+
+Payloads that arrive through a send link are stored in `raw`. What the owner uploads by hand (an export file) is not: the file itself is the original.
+
 ## Getting everything out
 
 - `node hale export [file] [--raw]` or `GET /api/export[?raw=1]`: gzipped JSON lines, `{"table": ..., "row": ...}`. Readable without Hale. Keys and credentials are left out.
