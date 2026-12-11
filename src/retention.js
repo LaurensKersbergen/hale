@@ -5,15 +5,18 @@
 // are small, and they are what a trend over years is read from. Nothing is removed while
 // retention_days is not set and confirmed.
 //
-// Once a run has started, the days before its date are frozen (frozenBefore in aggregate.js):
-// their day values are final, and nothing is stored for them again.
-import { frozenBefore, recompute } from './aggregate.js';
+// A day value whose detail a run removes is frozen from the start of that run (frozen_daily,
+// frozenValues in aggregate.js): it is final, and no reading is stored for it again. Only
+// those are frozen. An old day that has no frozen value takes readings like any other day;
+// the next run removes them and freezes the day values they gave.
+import { recompute } from './aggregate.js';
 import { recomputeIntensity } from './intensity.js';
 import { METRICS } from './metrics.js';
 import { localDay } from './time.js';
 
 const LAST_RUN = 'retention_last';
 const CONFIRMED = 'retention_confirmed';
+const SKIPPED_OVER = 7 * 86400;
 
 // Removing is not undone, so a number of days only counts once the owner has confirmed it.
 // The confirmation holds the number it was given for. A number saved by an earlier version,
@@ -75,10 +78,9 @@ export function* retentionSteps(db, { now = Date.now() / 1000, slice = 5000 } = 
   if (days == null) return;
   const before = Math.floor(now - days * 86400);
   const beforeDay = localDay(before, db.getSetting('last_tz', 0));
-  // Frozen from the first slice on, not from the last: between slices a day can already have
+  // Frozen before the first slice, not after the last: between slices a day can already have
   // lost its readings, and nothing may then work its day values out again.
-  const frozen = frozenBefore(db);
-  if (frozen == null || beforeDay > frozen) db.setSetting('frozen_before', beforeDay);
+  db.run('INSERT OR IGNORE INTO frozen_daily (day, metric) SELECT day, metric FROM daily WHERE day < ?', beforeDay);
   const removed = {};
   for (const [table, steps] of slices(db, beforeDay, before)) {
     removed[table] = 0;
@@ -113,14 +115,28 @@ export function retentionStatus(db) {
   };
 }
 
+// How many day values are frozen, and how many readings the last week of deliveries left out
+// because they were for one. For the health report: counts, not a problem.
+export function frozenStatus(db, now = Date.now() / 1000) {
+  return {
+    frozen_values: db.get('SELECT COUNT(*) AS n FROM frozen_daily').n,
+    skipped_records: db.get('SELECT COALESCE(SUM(skipped), 0) AS n FROM sync_runs WHERE started >= ?', Math.floor(now - SKIPPED_OVER)).n,
+    skipped_over_days: SKIPPED_OVER / 86400,
+  };
+}
+
 // Removes everything one provider delivered, or one device of it (source_id): readings,
 // workouts, events, what the provider computed itself, and its row in "sources". For a whole
 // provider the payloads it sent and its delivery log go too; those are kept per provider, so
 // they stay when only one device is forgotten. The day values the readings fed are worked out
 // again from what the other sources measured.
 //
-// Frozen days are the exception: their readings are gone, so nobody can tell what this source
-// added to them. Their day values stay, and the result says how many days that is at most.
+// Frozen day values are the exception: their readings are gone, so nobody can tell what this
+// source added to them. They stay, and the result says how many days that is at most.
+//
+// A workout is stored once, under the provider that sent it first. Forgetting that provider
+// removes it, also when another provider sent the same session. The result says how many
+// workouts went, so that is not silent.
 //
 // The connection and the send link are left alone: forgetting what a source sent is not the
 // same as disconnecting it. A source that keeps sending fills the archive again.
@@ -143,7 +159,6 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
   const theirs = whole ? `(provider = ? OR source_id IN (${list}))` : `source_id IN (${list})`;
   const arg = whole ? [name] : [];
   const removed = {};
-  const frozen = frozenBefore(db);
   let days = 0;
   db.tx(() => {
     const touched = new Map();
@@ -164,9 +179,11 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     drop('sources', `id IN (${list})`);
     recompute(db, touched);
     if (heartRateDays.size) recomputeIntensity(db, heartRateDays);
-    days = [...new Set([...heartRateDays, ...[...touched.values()].flatMap((set) => [...set])])].filter((day) => frozen == null || day >= frozen).length;
+    // These days still had readings, so their day values were not frozen.
+    days = new Set([...heartRateDays, ...[...touched.values()].flatMap((set) => [...set])]).size;
   });
-  const frozenDays = frozen == null ? 0 : db.get('SELECT COUNT(DISTINCT day) AS n FROM daily WHERE day < ?', frozen).n;
+  const frozenDays = db.get('SELECT COUNT(DISTINCT day) AS n FROM frozen_daily').n;
+  const workouts = removed.workouts;
   return {
     ok: true,
     provider: name,
@@ -176,7 +193,10 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     // Every frozen day with a day value could hold something of this source: an upper limit.
     frozen_days: frozenDays,
     ...(frozenDays
-      ? { frozen: `The day values of at most ${frozenDays} ${frozenDays === 1 ? 'day' : 'days'} before ${frozen} may still include what this source measured. They stay as they are: retention removed the readings of those days, so they cannot be worked out again.` }
+      ? { frozen: `The day values of at most ${frozenDays} ${frozenDays === 1 ? 'day' : 'days'} may still include what this source measured. They stay as they are: retention removed the readings of those days, so they cannot be worked out again.` }
+      : {}),
+    ...(workouts
+      ? { workouts: `${workouts} ${workouts === 1 ? 'workout was' : 'workouts were'} removed. A workout is stored once, under the provider that sent it first, so one that another provider also sent is gone too. It comes back when that provider sends it again.` }
       : {}),
     kept: whole
       ? 'The connection and the send link of this provider are left alone: it can still deliver, and what it sends from now on is stored again.'

@@ -33,7 +33,7 @@ async function boot(options = {}) {
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const owner = (path, opts = {}) => call(path, { ...opts, headers: { ...opts.headers, cookie } });
   const token = async (scope, name) => (await owner('/api/tokens', { method: 'POST', body: { scope, name } })).json.token;
-  return { db, base, call, owner, token, login, close: () => server.close() };
+  return { db, auth, base, call, owner, token, login, close: () => server.close() };
 }
 
 const bearer = (t) => ({ authorization: `Bearer ${t}` });
@@ -78,15 +78,23 @@ test('the session cookie is HttpOnly and SameSite=Strict, and login is throttled
     const cookie = s.login.headers.get('set-cookie');
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /SameSite=Strict/);
+    // Under the limit the right key signs in, and that wipes the count for the address, as
+    // it always did: eight more wrong keys are counted from zero.
+    for (let i = 0; i < 7; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 200);
     for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
-    // Wrong keys are refused for a while now. The right key still signs in: a stranger's
-    // guessing must not lock the owner out.
+    // Now this address is refused for a while, before the key is compared: the right key gets
+    // the same answer as a wrong one, so the answer says nothing about a guess.
     const refused = await s.call('/api/login', { method: 'POST', body: { key: 'nope' } });
     assert.equal(refused.status, 429);
     assert.ok(Number(refused.headers.get('retry-after')) > 0);
-    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 200);
-    // Signing in with the right key wipes the count for that address, as it always did.
-    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
+    const right = await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } });
+    assert.equal(right.status, 429);
+    assert.equal(right.headers.get('set-cookie'), null);
+    assert.equal(right.text, refused.text);
+    // The session from before still works, and the right key signs in from another address.
+    assert.equal((await s.owner('/api/status')).status, 200);
+    assert.ok(s.auth.login(OWNER_KEY, 'another address').session);
     const foreign = await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read' }, headers: { origin: 'https://evil.example' } });
     assert.equal(foreign.status, 403);
   } finally {
@@ -309,8 +317,8 @@ test('without being told about a proxy, the address in a header is not believed'
     for (let i = 0; i < 8; i++) assert.equal((await attempt('nope', `203.0.113.${i}`)).status, 401);
     // Eight wrong keys came from one connection, whatever each of them claimed.
     assert.equal((await attempt('nope', '198.51.100.7')).status, 429);
-    // The right key is looked at first, so it always works.
-    assert.equal((await attempt(OWNER_KEY, '198.51.100.8')).status, 200);
+    // This address is over its own limit, so the right key is refused from it as well.
+    assert.equal((await attempt(OWNER_KEY, '198.51.100.8')).status, 429);
   } finally {
     s.close();
   }
@@ -624,15 +632,19 @@ test('the phone app pairs with a single-use code and receives a write-only token
     const second = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
     assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: first } })).status, 401);
 
+    // A name that is not text is no name, not a crash.
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: second, name: { toString: 1 } } })).status, 200);
+    const third = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
+
     // Guessing is cut off. The code that was being guessed stays: anyone can send wrong
     // codes, and that must not stop the owner's phone from pairing.
     // Three wrong codes came before; seven more make ten.
     for (let i = 0; i < 7; i++) assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 401);
     assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 429);
-    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: second } })).status, 200);
-    // A name that is not text is no name, not a crash.
-    const third = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
-    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: third, name: { toString: 1 } } })).status, 200);
+    // The address that guessed is refused with the right code too. The code itself stays
+    // valid: the owner's phone, on its own address, pairs with it.
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: third } })).status, 429);
+    assert.match(s.auth.redeemPairing(third, 'iPhone', Date.now(), 'the phone').token, /^hale_w_/);
     assert.equal((await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read', name: { toString: 1 } } })).status, 201);
   } finally {
     s.close();

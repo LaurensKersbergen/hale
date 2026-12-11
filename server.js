@@ -7,7 +7,7 @@ import { createApp, VERSION } from './src/app.js';
 import { startScheduler } from './src/scheduler.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
-import { dropPrivileges, railwayWithoutVolume } from './src/privileges.js';
+import { dropPrivileges, railwayWithoutVolume, trustsProxy } from './src/privileges.js';
 import * as logger from './src/log.js';
 
 // On Railway the data folder is the attached volume, and the public address is known.
@@ -63,8 +63,9 @@ const app = createApp({
   dataDir,
   iosAppUrl: process.env.IOS_APP_URL || null,
   // Behind a proxy the caller's address is in a header. Anyone can write that header, so it
-  // is only believed when the server is told a proxy is there.
-  trustProxy: process.env.TRUST_PROXY === '1',
+  // is only believed when the server is told a proxy is there, or runs on Railway, where one
+  // always is. TRUST_PROXY=0 turns it off.
+  trustProxy: trustsProxy(process.env),
 });
 
 // Without a public address the server only knows where it is from what a caller says, and
