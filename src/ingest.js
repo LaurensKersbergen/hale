@@ -405,12 +405,16 @@ export function ingest(db, body, opts = {}) {
   });
 
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
-  if (removed) parts.push(`removed ${removed}`);
+
   return {
     ok: true,
     received,
     ...(removed ? { deleted: removed } : {}),
     warnings,
-    message: parts.length ? `Synced ${parts.join(', ')}.` : 'Nothing to sync: the request contained no health samples.',
+    message: parts.length
+      ? `Synced ${parts.join(', ')}${removed ? `; removed ${removed}` : ''}.`
+      : removed
+        ? `Removed ${removed} ${removed === 1 ? 'record' : 'records'}.`
+        : 'Nothing to sync: the request contained no health samples.',
   };
 }
