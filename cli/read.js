@@ -17,7 +17,8 @@ export default function commands(h) {
                               (use * for all metrics); --reset goes back to the built-in order
   retention [days|forever] [--apply]
                               show or set how long readings are kept; --apply removes what is
-                              older now (it also happens once a day). Day values are kept
+                              older now (it also happens once a day). Day values are kept.
+                              A number of days removes data for good and needs --yes
   forget <provider> [source id] --yes
                               remove everything one provider (or one device of it) delivered
   profile [name=value ...]    show or set birth_year, max_hr and exercise_minutes_from
@@ -26,16 +27,21 @@ export default function commands(h) {
       // How long readings are kept, and removing what is older. The server acts on the setting
       // once a day; --apply does it now.
       async retention() {
-        let { retention_days: days } = await h.api('/api/status');
+        let { retention_days: days, retention_confirmed: confirmed } = await h.api('/api/status');
         if (h.rest[0]) {
           const wanted = /^(forever|off|all)$/i.test(h.rest[0]) ? null : Number(h.rest[0]);
           if (wanted !== null && !Number.isInteger(wanted)) h.fail('Give a number of days, or "forever".');
-          days = (await h.api('/api/retention', { method: 'PUT', body: { days: wanted } })).retention_days;
+          if (wanted !== null && !h.flags.has('--yes')) {
+            h.fail(`This removes readings, workouts, events, provider values, stored payloads and delivery log rows older than ${wanted} days: a first time within minutes, then once a day. It cannot be undone. The day values stay. To go ahead: node hale retention ${wanted} --yes`);
+          }
+          days = (await h.api('/api/retention', { method: 'PUT', body: { days: wanted, ...(wanted !== null ? { confirm: true } : {}) } })).retention_days;
+          confirmed = days != null;
         }
         const applied = h.flags.has('--apply') ? await h.api('/api/retention/apply', { method: 'POST', body: {} }) : null;
         const last = applied ? applied.retention : (await h.api('/api/health')).retention;
-        if (h.asJson) return console.log(JSON.stringify({ retention_days: days, ...(applied ? { applied: applied.applied } : {}), last_run: last?.last_run ?? null, removed_before: last?.removed_before ?? null, removed: last?.removed ?? null }));
+        if (h.asJson) return console.log(JSON.stringify({ retention_days: days, retention_confirmed: confirmed, ...(applied ? { applied: applied.applied } : {}), last_run: last?.last_run ?? null, removed_before: last?.removed_before ?? null, removed: last?.removed ?? null }));
         if (days == null) return console.log('Everything is kept. Nothing is removed while no number of days is set.');
+        if (!confirmed) return console.log(`Retention is set to ${h.num(days)} days but not confirmed; nothing is removed until you confirm.\nTo confirm: node hale retention ${days} --yes. To keep everything: node hale retention forever`);
         console.log(`Readings, workouts, events, provider values, stored payloads and the delivery log are kept for ${h.num(days)} days. What is older is removed once a day; the day values stay.`);
         if (last?.last_run == null) return console.log('Nothing has been removed yet. To do it now: node hale retention --apply');
         const parts = Object.entries(last.removed).filter(([, n]) => n > 0).map(([table, n]) => `${h.num(n)} ${table}`);
@@ -52,6 +58,7 @@ export default function commands(h) {
         const parts = Object.entries(done.removed).filter(([, n]) => n > 0).map(([table, n]) => `${h.num(n)} ${table}`);
         console.log(`Removed from ${done.provider}: ${parts.join(', ') || 'nothing'}. ${h.plural(done.recomputed_days, 'day')} worked out again.`);
         console.log(done.kept);
+        if (done.frozen) console.log(done.frozen);
       },
 
       async profile() {

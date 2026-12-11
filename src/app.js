@@ -12,6 +12,7 @@ import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { handleMcp } from './mcp.js';
 import { openapi } from './openapi.js';
+import { retentionConfirmed, setRetention } from './retention.js';
 import { clampDays, metricsTable, today, workouts } from './query.js';
 import { handle as providerRoutes } from './routes/providers.js';
 import { handle as readRoutes } from './routes/read.js';
@@ -293,6 +294,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
           ios_app_url: iosAppUrl,
           schema_version: db.getSetting('schema_version', null),
           retention_days: db.getSetting('retention_days', null),
+          retention_confirmed: retentionConfirmed(db),
           raw_storage: db.getSetting('raw_storage', 'on'),
           sources: db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, app_id, first_seen, last_seen FROM sources ORDER BY provider, name'),
           sync: syncStatus(db),
@@ -343,10 +345,9 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       }
       // How long readings are kept. Older detail is removed once a day; the day values stay.
       if (method === 'PUT' && path === '/api/retention') {
-        const { days } = await readJson(req);
-        if (days != null && !(Number.isInteger(days) && days >= 30 && days <= 36500)) throw new HttpError(400, 'days must be a whole number from 30 to 36500, or null to keep everything.');
-        db.setSetting('retention_days', days ?? null);
-        return send(res, 200, { ok: true, retention_days: days ?? null });
+        // A number of days needs "confirm": true, because what it removes does not come back.
+        const { days, confirm } = await readJson(req);
+        return send(res, 200, { ok: true, retention_days: setRetention(db, days, { confirm }) });
       }
       if (method === 'PUT' && path === '/api/raw-storage') {
         const { enabled } = await readJson(req);

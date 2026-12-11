@@ -304,7 +304,7 @@ test('the owner can take everything out: an export that needs no Hale, and a cop
     assert.equal((await fetch(`${s.base}/api/backup`)).status, 401);
 
     assert.equal((await s.owner('/api/retention', { method: 'PUT', body: { days: 5 } })).status, 400);
-    assert.deepEqual(await (await s.owner('/api/retention', { method: 'PUT', body: { days: 730 } })).json(), { ok: true, retention_days: 730 });
+    assert.deepEqual(await (await s.owner('/api/retention', { method: 'PUT', body: { days: 730, confirm: true } })).json(), { ok: true, retention_days: 730 });
 
     // What the owner uploads by hand is not kept a second time as a raw payload.
     await s.owner('/ingest', { method: 'POST', body: { samples: [{ metric: 'heart_rate', start: at(11), value: 64 }] } });
