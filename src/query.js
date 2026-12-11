@@ -34,9 +34,11 @@ export function requestedDay(db, value, name, now) {
 // some providers send nothing else. Those fill the days Hale has no value of its own for.
 const PROVIDER_FILLS = new Set(['resting_hr', 'hrv_rmssd']);
 
-export function series(db, metric, from, to) {
+// Only the briefing asks for the fill: a table of day values stays what Hale computed, and
+// what a provider computed is read as such (computed_by: provider).
+export function series(db, metric, from, to, { fill = false } = {}) {
   const own = db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
-  if (!PROVIDER_FILLS.has(metric)) return own;
+  if (!fill || !PROVIDER_FILLS.has(metric)) return own;
   const theirs = db.all(
     `SELECT p.day, p.value, so.provider, so.device_type FROM provider_daily p LEFT JOIN sources so ON so.id = p.source_id
      WHERE p.metric = ? AND p.day >= ? AND p.day <= ? ORDER BY p.day, p.updated DESC`,

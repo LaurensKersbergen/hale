@@ -5,6 +5,7 @@ import { createAuth, loadOwnerKey } from './src/auth.js';
 import { createSecrets, loadMasterKeys, weakKey } from './src/secrets.js';
 import { createApp } from './src/app.js';
 import { startScheduler } from './src/scheduler.js';
+import { backfillDerived } from './src/intensity.js';
 
 // On Railway the data folder is the attached volume, and the public address is known.
 const dataDir = resolve(process.env.DATA_DIR || process.env.RAILWAY_VOLUME_MOUNT_PATH || './data');
@@ -29,6 +30,7 @@ if (process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_VOLUME_MOUNT_PATH) {
 }
 
 const db = openDb(dbFile(dataDir, process.env.HALE_USER || 'default'));
+backfillDerived(db);
 const owner = loadOwnerKey(dataDir);
 const secrets = createSecrets(loadMasterKeys(dataDir));
 const resealed = secrets.reseal(db);
