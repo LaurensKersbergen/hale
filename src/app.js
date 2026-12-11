@@ -1,12 +1,23 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable, pipeline } from 'node:stream';
+import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { eraseData, exportLines, recordRun, snapshot, syncStatus } from './archive.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { handleMcp } from './mcp.js';
 import { openapi } from './openapi.js';
 import { clampDays, metricsTable, today, workouts } from './query.js';
+import { handle as providerRoutes } from './routes/providers.js';
+import { handle as readRoutes } from './routes/read.js';
+import { handle as replayRoutes } from './routes/replay.js';
 import { addDays } from './time.js';
+
+// Each part of Hale outside the core keeps its routes in a file of its own.
+const EXTENSIONS = [readRoutes, providerRoutes, replayRoutes];
 
 const MAX_BODY = 32 * 1024 * 1024;
 // Sign-in and pairing are open to anyone, so they read only a few bytes.
@@ -80,7 +91,7 @@ export function lanAddress(interfaces = networkInterfaces()) {
   return found.find((a) => a.startsWith('192.168.')) || found.find((a) => a.startsWith('10.')) || found[0] || null;
 }
 
-export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = false }) {
+export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUrl = null, dev = false }) {
   const baseUrl = (req) => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '');
     const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http';
@@ -173,7 +184,22 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       const who = identify(req, source[1]);
       need(who, 'write');
       if (!who.token) sameOrigin(req);
-      return send(res, 200, ingest(db, await readJson(req)));
+      // The send link names the provider; the sender may say what kind of delivery this is.
+      const header = (name) => String(req.headers[name] || '').slice(0, 64);
+      const kind = header('x-hale-sync-type');
+      return send(
+        res,
+        200,
+        ingest(db, await readJson(req), {
+          provider: who.token?.name || 'owner',
+          kind: ['live', 'historical', 'import', 'fetch'].includes(kind) ? kind : who.token ? 'live' : 'import',
+          cause: header('x-hale-sync-cause'),
+          session: header('x-hale-sync-session'),
+          // What the owner uploads by hand is an import of a file they still have; keeping a
+          // second copy of an export with millions of records would only fill the disk.
+          raw: who.token ? undefined : false,
+        }),
+      );
     }
 
     // --- agents: REST ------------------------------------------------------
@@ -211,6 +237,17 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) });
     }
 
+    // --- a source or an agent disconnecting itself ----------------------------
+    // The phone app calls this when the user disconnects, so the server can tell "disconnected"
+    // from "gone quiet".
+    if (method === 'DELETE' && path === '/api/token') {
+      const who = identify(req);
+      if (!who.token) throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
+      auth.revokeToken(who.token.id);
+      if (who.token.scope === 'write') recordRun(db, { provider: who.token.name, cause: 'disconnect', started: Date.now() / 1000, status: 'disconnected' });
+      return send(res, 200, { ok: true });
+    }
+
     // --- owner: sign-in ----------------------------------------------------
     if (method === 'POST' && path === '/api/login') {
       sameOrigin(req);
@@ -225,6 +262,10 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
     if (method === 'POST' && path === '/api/logout') {
       return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
     }
+
+    // --- everything outside the core ------------------------------------------
+    const ctx = { req, res, url, path, method, db, auth, secrets, send, need, identify, readJson, sameOrigin, baseUrl, HttpError };
+    for (const extension of EXTENSIONS) if (await extension(ctx)) return;
 
     // --- owner: management -------------------------------------------------
     if (path.startsWith('/api/')) {
@@ -244,7 +285,68 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
           tokens: auth.listTokens(),
           targets: getTargets(db),
           ios_app_url: iosAppUrl,
+          schema_version: db.getSetting('schema_version', null),
+          retention_days: db.getSetting('retention_days', null),
+          raw_storage: db.getSetting('raw_storage', 'on'),
+          sources: db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, app_id, first_seen, last_seen FROM sources ORDER BY provider, name'),
+          sync: syncStatus(db),
+          archive: {
+            readings: db.get('SELECT COUNT(*) AS n FROM samples').n,
+            kinds: db.get('SELECT COUNT(DISTINCT metric) AS n FROM samples').n,
+            events: db.get('SELECT COUNT(*) AS n FROM events').n,
+            raw_payloads: db.get('SELECT COUNT(*) AS n FROM raw').n,
+            raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n,
+          },
         });
+      }
+      if (method === 'GET' && path === '/api/sync-runs') {
+        const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 50), 1), 500);
+        const provider = url.searchParams.get('provider');
+        const rows = provider
+          ? db.all('SELECT * FROM sync_runs WHERE provider = ? ORDER BY id DESC LIMIT ?', provider, limit)
+          : db.all('SELECT * FROM sync_runs ORDER BY id DESC LIMIT ?', limit);
+        return send(res, 200, { runs: rows.map((r) => ({ ...r, received: JSON.parse(r.received) })) });
+      }
+      // Everything about the user as JSON lines, gzipped: the way out that needs no Hale.
+      if (method === 'GET' && path === '/api/export') {
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="hale-export.ndjson.gz"' });
+        // pipeline, not pipe: a row that cannot be read ends the download instead of the server.
+        pipeline(Readable.from(exportLines(db, { raw: url.searchParams.get('raw') === '1' })), createGzip(), res, (err) => {
+          if (err) console.error('[error] export stopped:', err.message);
+        });
+        return;
+      }
+      // A consistent copy of the database file itself, for backups.
+      if (method === 'GET' && path === '/api/backup') {
+        const dir = mkdtempSync(join(tmpdir(), 'hale-backup-'));
+        const file = join(dir, 'hale.db');
+        const clean = () => rmSync(dir, { recursive: true, force: true });
+        try {
+          snapshot(db, file);
+        } catch (err) {
+          clean();
+          throw err;
+        }
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', 'Content-Type': 'application/vnd.sqlite3', 'Content-Disposition': 'attachment; filename="hale.db"' });
+        createReadStream(file).on('close', clean).on('error', () => res.destroy()).pipe(res);
+        return;
+      }
+      // How long readings are kept. Stored now so the choice is on record; nothing is removed yet.
+      if (method === 'PUT' && path === '/api/retention') {
+        const { days } = await readJson(req);
+        if (days != null && !(Number.isInteger(days) && days >= 30 && days <= 36500)) throw new HttpError(400, 'days must be a whole number from 30 to 36500, or null to keep everything.');
+        db.setSetting('retention_days', days ?? null);
+        return send(res, 200, { ok: true, retention_days: days ?? null });
+      }
+      if (method === 'PUT' && path === '/api/raw-storage') {
+        const { enabled } = await readJson(req);
+        if (typeof enabled !== 'boolean') throw new HttpError(400, 'enabled must be true or false.');
+        db.setSetting('raw_storage', enabled ? 'on' : 'off');
+        return send(res, 200, { ok: true, raw_storage: enabled ? 'on' : 'off' });
+      }
+      if (method === 'DELETE' && path === '/api/tokens') {
+        const n = db.run('DELETE FROM tokens').changes;
+        return send(res, 200, { ok: true, revoked: Number(n) });
       }
       if (method === 'POST' && path === '/api/pairing') {
         const { code, expires_in } = auth.createPairing();
@@ -263,10 +365,7 @@ export function createApp({ db, auth, publicUrl = null, iosAppUrl = null, dev = 
       }
       if (method === 'PUT' && path === '/api/targets') return send(res, 200, setTargets(db, await readJson(req)));
       if (method === 'DELETE' && path === '/api/data') {
-        db.tx(() => {
-          for (const table of ['samples', 'workouts', 'daily']) db.run(`DELETE FROM ${table}`);
-          db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until')");
-        });
+        eraseData(db);
         return send(res, 200, { ok: true });
       }
     }

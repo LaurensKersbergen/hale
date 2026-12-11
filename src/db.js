@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { KNOWN_TYPES } from './registry.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS samples (
@@ -12,7 +13,11 @@ CREATE TABLE IF NOT EXISTS samples (
   value  REAL NOT NULL,
   source TEXT NOT NULL DEFAULT '',
   prio   INTEGER NOT NULL DEFAULT 0, -- 1 = Apple Watch, preferred when sources overlap
-  PRIMARY KEY (metric, start, end, source)
+  unit   TEXT,                      -- only set when it differs from the unit of the metric type
+  source_id   INTEGER NOT NULL DEFAULT 0,
+  external_id TEXT,                 -- the id the source itself gave this reading
+  provider    TEXT NOT NULL DEFAULT '', -- who delivered it; part of the key, so one provider cannot overwrite another's reading
+  PRIMARY KEY (metric, start, end, source, provider)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
 
@@ -25,6 +30,9 @@ CREATE TABLE IF NOT EXISTS workouts (
   strength INTEGER NOT NULL,
   minutes  REAL NOT NULL,
   source   TEXT NOT NULL DEFAULT '',
+  source_id   INTEGER NOT NULL DEFAULT 0,
+  external_id TEXT,
+  details  TEXT NOT NULL DEFAULT '{}', -- JSON: energy_kcal, distance_m, avg_hr, max_hr, ...
   PRIMARY KEY (start, type)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS workouts_day ON workouts (day);
@@ -49,11 +57,186 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 ) WITHOUT ROWID;
+
+-- The archive: everything a source sends is kept, also what the briefing does not use.
+
+-- Where a reading came from. "provider" is who delivered it (the name of the send link or
+-- connection), the other columns describe the device or app that measured it.
+CREATE TABLE IF NOT EXISTS sources (
+  id           INTEGER PRIMARY KEY,
+  provider     TEXT NOT NULL,
+  name         TEXT NOT NULL DEFAULT '',
+  device_type  TEXT NOT NULL DEFAULT 'unknown', -- watch, band, ring, phone, scale, ... (see registry.js)
+  device_model TEXT NOT NULL DEFAULT '',
+  manufacturer TEXT NOT NULL DEFAULT '',
+  software     TEXT NOT NULL DEFAULT '',
+  app_id       TEXT NOT NULL DEFAULT '',
+  first_seen   INTEGER NOT NULL,
+  last_seen    INTEGER NOT NULL,
+  UNIQUE (provider, name, device_model, app_id)
+);
+
+-- Every kind of reading that has ever arrived, with its unit and how a day of it adds up.
+CREATE TABLE IF NOT EXISTS metric_types (
+  code       TEXT PRIMARY KEY,
+  unit       TEXT NOT NULL DEFAULT '',
+  agg        TEXT NOT NULL DEFAULT 'avg' CHECK (agg IN ('sum', 'avg', 'max', 'min', 'last')),
+  category   TEXT NOT NULL DEFAULT 'other',
+  known      INTEGER NOT NULL DEFAULT 0,       -- 1 = from the built-in list, 0 = first seen in a payload
+  first_seen INTEGER
+) WITHOUT ROWID;
+
+-- Things with a beginning and an end that are more than one number: a night as the provider
+-- summarised it, a meal, a cycle. Workouts keep their own table.
+CREATE TABLE IF NOT EXISTS events (
+  id          INTEGER PRIMARY KEY,
+  category    TEXT NOT NULL,                   -- sleep, meal, menstrual_cycle, activity, ...
+  type        TEXT NOT NULL DEFAULT '',
+  start       INTEGER NOT NULL,
+  end         INTEGER NOT NULL,
+  tz          INTEGER NOT NULL,
+  day         TEXT NOT NULL,
+  source_id   INTEGER NOT NULL DEFAULT 0,
+  external_id TEXT NOT NULL DEFAULT '',
+  final       INTEGER NOT NULL DEFAULT 1,      -- 0 while the provider may still add to it
+  details     TEXT NOT NULL DEFAULT '{}',
+  updated     INTEGER NOT NULL,
+  UNIQUE (category, source_id, external_id, type, start)
+);
+CREATE INDEX IF NOT EXISTS events_day ON events (category, day);
+
+-- Day values a provider computed itself. Never mixed with "daily", which Hale computes.
+CREATE TABLE IF NOT EXISTS provider_daily (
+  day       TEXT NOT NULL,
+  metric    TEXT NOT NULL,
+  source_id INTEGER NOT NULL DEFAULT 0,
+  value     REAL NOT NULL,
+  unit      TEXT NOT NULL DEFAULT '',
+  updated   INTEGER NOT NULL,
+  PRIMARY KEY (day, metric, source_id)
+) WITHOUT ROWID;
+
+-- Scores a provider computed (readiness, sleep score, ...), stored as reported.
+CREATE TABLE IF NOT EXISTS provider_scores (
+  day        TEXT NOT NULL,
+  category   TEXT NOT NULL,
+  source_id  INTEGER NOT NULL DEFAULT 0,
+  value      REAL,
+  qualifier  TEXT NOT NULL DEFAULT '',
+  components TEXT NOT NULL DEFAULT '{}',
+  updated    INTEGER NOT NULL,
+  PRIMARY KEY (day, category, source_id)
+) WITHOUT ROWID;
+
+-- Which source counts when several measured the same thing. '*' matches anything; the most
+-- specific row wins, and a lower rank is preferred. Empty means the built-in order.
+CREATE TABLE IF NOT EXISTS priorities (
+  metric      TEXT NOT NULL DEFAULT '*',
+  provider    TEXT NOT NULL DEFAULT '*',
+  device_type TEXT NOT NULL DEFAULT '*',
+  rank        INTEGER NOT NULL,
+  PRIMARY KEY (metric, provider, device_type)
+) WITHOUT ROWID;
+
+-- One row per delivery or fetch: what arrived, when, and what went wrong.
+CREATE TABLE IF NOT EXISTS sync_runs (
+  id           INTEGER PRIMARY KEY,
+  provider     TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'live',   -- live, historical, import, fetch
+  cause        TEXT NOT NULL DEFAULT '',       -- what started it: observer, app_open, schedule, ...
+  session      TEXT NOT NULL DEFAULT '',       -- groups the requests of one sync
+  started      INTEGER NOT NULL,
+  ended        INTEGER,
+  status       TEXT NOT NULL,                  -- ok, error
+  received     TEXT NOT NULL DEFAULT '{}',     -- JSON: count per kind of record
+  deleted      INTEGER NOT NULL DEFAULT 0,
+  window_start INTEGER,
+  window_end   INTEGER,
+  error        TEXT,
+  raw_id       INTEGER
+);
+CREATE INDEX IF NOT EXISTS sync_runs_provider ON sync_runs (provider, started);
+
+-- The payload exactly as it arrived, gzipped. Parsing can be redone from this.
+CREATE TABLE IF NOT EXISTS raw (
+  id       INTEGER PRIMARY KEY,
+  received INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  kind     TEXT NOT NULL DEFAULT 'ingest',
+  sha256   TEXT NOT NULL UNIQUE,
+  bytes    INTEGER NOT NULL,                   -- size before compression
+  payload  BLOB NOT NULL
+);
+
+-- An account at a provider that Hale fetches from itself. "secret" is encrypted (secrets.js).
+CREATE TABLE IF NOT EXISTS connections (
+  provider    TEXT PRIMARY KEY,
+  account     TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'active',
+  secret      BLOB,
+  scopes      TEXT NOT NULL DEFAULT '',
+  cursor      TEXT NOT NULL DEFAULT '{}',
+  connected   INTEGER NOT NULL,
+  last_synced INTEGER,
+  last_error  TEXT
+) WITHOUT ROWID;
 `;
+
+export const SCHEMA_VERSION = 2;
+
+// Tables that hold health data, as opposed to keys, settings and connections.
+export const DATA_TABLES = ['samples', 'workouts', 'daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
+
+// Columns added to tables that already existed in version 1, and the indexes on them.
+function migrate(db) {
+  const has = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+  const add = (table, column, type) => {
+    if (!has(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  add('samples', 'unit', 'TEXT');
+  add('samples', 'source_id', 'INTEGER NOT NULL DEFAULT 0');
+  add('samples', 'external_id', 'TEXT');
+  add('workouts', 'source_id', 'INTEGER NOT NULL DEFAULT 0');
+  add('workouts', 'external_id', 'TEXT');
+  add('workouts', 'details', "TEXT NOT NULL DEFAULT '{}'");
+  // The provider became part of the key of a reading. SQLite cannot change a key in place,
+  // so the table is rebuilt once; readings from before keep an empty provider and are
+  // adopted by the provider that sends them again.
+  if (!has('samples', 'provider')) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE samples_rebuilt (
+        metric TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, tz INTEGER NOT NULL, day TEXT NOT NULL,
+        value REAL NOT NULL, source TEXT NOT NULL DEFAULT '', prio INTEGER NOT NULL DEFAULT 0, unit TEXT,
+        source_id INTEGER NOT NULL DEFAULT 0, external_id TEXT, provider TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (metric, start, end, source, provider)
+      ) WITHOUT ROWID;
+      INSERT INTO samples_rebuilt (metric, start, end, tz, day, value, source, prio, unit, source_id, external_id, provider)
+        SELECT metric, start, end, tz, day, value, source, prio, unit, source_id, external_id,
+               COALESCE((SELECT provider FROM sources WHERE sources.id = samples.source_id), '')
+        FROM samples;
+      DROP TABLE samples;
+      ALTER TABLE samples_rebuilt RENAME TO samples;
+      COMMIT;
+    `);
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
+    CREATE INDEX IF NOT EXISTS samples_external ON samples (external_id) WHERE external_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS samples_time ON samples (metric, start);
+    CREATE INDEX IF NOT EXISTS workouts_external ON workouts (external_id) WHERE external_id IS NOT NULL;
+  `);
+}
 
 // Where the database lives in a data folder. A folder from before the project was
 // called Hale holds vitals.db; it is carried over once, together with its journal.
-export function dbFile(dataDir) {
+// Each user has a database file of their own. The first user's file sits directly in the
+// data folder, where it has always been; any other user gets a folder under users/.
+export function dbFile(dataDir, user = 'default') {
+  if (user && user !== 'default') {
+    if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(user)) throw new Error('A user name is 1 to 40 characters: a-z, 0-9, - and _.');
+    return join(dataDir, 'users', user, 'hale.db');
+  }
   const file = join(dataDir, 'hale.db');
   const old = join(dataDir, 'vitals.db');
   if (!existsSync(file) && existsSync(old)) {
@@ -67,6 +250,14 @@ export function openDb(path) {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  migrate(db);
+  // The built-in kinds of readings are written to the database, so it describes itself.
+  const seed = db.prepare(
+    `INSERT INTO metric_types (code, unit, agg, category, known) VALUES (?, ?, ?, ?, 1)
+     ON CONFLICT(code) DO UPDATE SET unit = excluded.unit, agg = excluded.agg, category = excluded.category, known = 1`,
+  );
+  for (const t of KNOWN_TYPES) seed.run(t.code, t.unit, t.agg, t.category);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(SCHEMA_VERSION));
 
   const stmts = new Map();
   const prep = (sql) => {
