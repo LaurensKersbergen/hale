@@ -3,6 +3,7 @@ import { addDays, dayDiff, hhmm, weekdayIndex } from './time.js';
 import { clampDays, display, requestedDay } from './query.js';
 import { listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
+import { dedupedPieces } from './aggregate.js';
 import { listPriorities, preference } from './priorities.js';
 
 // What the agents read, shared by the MCP tools and the REST endpoints: the kinds that have
@@ -131,6 +132,22 @@ function bestPerDay(rows, metric, prefs) {
   return rows.filter((r) => chosen.get(r.day) === r.source_id);
 }
 
+// Readings of an additive kind as the pieces of the merge: one reading per stretch of time,
+// valued for that stretch only.
+function mergedPieces(rows, metric, prefs) {
+  const byDay = new Map();
+  for (const r of rows) {
+    const pref = (1e6 - preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' })) * 10 + Math.min(r.prio || 0, 9);
+    if (!byDay.has(r.day)) byDay.set(r.day, []);
+    byDay.get(r.day).push({ ...r, pref });
+  }
+  const out = [];
+  for (const [day, own] of byDay) {
+    for (const p of dedupedPieces(own)) out.push({ start: p.from, end: p.to, tz: p.tz, day, value: p.amount, source_id: 0 });
+  }
+  return out;
+}
+
 function checkArgs(db, a) {
   const bucket = a.bucket ?? a.group ?? 'day';
   if (!BUCKETS.includes(bucket)) throw new RangeError(`bucket must be one of ${BUCKETS.join(', ')}`);
@@ -203,7 +220,11 @@ export function readings(db, a = {}) {
     const sameUnit = rows.filter((r) => r.unit == null);
     leftOut += rows.length - sameUnit.length;
     let use = sameUnit;
-    if (source === 'best') use = bestPerDay(use, metric, prefs);
+    // Additive kinds below a day are cut from the same merge as the day value: each instant
+    // counts once, from the preferred source recording it, so the hours add up to the day.
+    const merged = source === 'best' && type.agg === 'sum' && bucket in STEP;
+    if (merged) use = mergedPieces(use, metric, prefs);
+    else if (source === 'best') use = bestPerDay(use, metric, prefs);
     else if (source !== 'all') use = use.filter((r) => (r.provider ?? '').toLowerCase() === source.toLowerCase());
 
     const labels = labeller(new Map(use.map((r) => [r.source_id, r])));

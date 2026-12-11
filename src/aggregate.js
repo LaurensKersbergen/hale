@@ -6,17 +6,22 @@ import { appliesTo, preference } from './priorities.js';
 // activity (iPhone and Apple Watch both count steps). At every instant only one
 // sample counts: the preferred source (pref, from the priorities table, when there is one,
 // else the ingest prio), then the highest rate.
-export function dedupedSum(samples) {
-  if (samples.length === 0) return 0;
+export const dedupedSum = (samples) => dedupedPieces(samples).reduce((total, p) => total + p.amount, 0);
+
+// The same merge as dedupedSum, as the pieces it adds up: { from, to, amount, tz, day } for
+// every stretch of time, taken from the one sample that counts there. The hour buckets of a
+// day are made from these, so they add up to the day value.
+export function dedupedPieces(samples) {
+  const pieces = [];
+  if (samples.length === 0) return pieces;
   const items = samples
     .map((s) => {
       const dur = Math.max(s.end - s.start, 1);
-      return { s: s.start, e: s.start + dur, rate: s.value / dur, prio: s.pref ?? (s.prio || 0) };
+      return { s: s.start, e: s.start + dur, rate: s.value / dur, prio: s.pref ?? (s.prio || 0), tz: s.tz, day: s.day };
     })
     .sort((a, b) => a.s - b.s);
   const points = [...new Set(items.flatMap((i) => [i.s, i.e]))].sort((a, b) => a - b);
 
-  let total = 0;
   let next = 0;
   let active = [];
   for (let p = 0; p < points.length - 1; p++) {
@@ -28,9 +33,9 @@ export function dedupedSum(samples) {
     for (const i of active) {
       if (!best || i.prio > best.prio || (i.prio === best.prio && i.rate > best.rate)) best = i;
     }
-    if (best) total += best.rate * (to - from);
+    if (best) pieces.push({ from, to, amount: best.rate * (to - from), tz: best.tz, day: best.day });
   }
-  return total;
+  return pieces;
 }
 
 function mergeIntervals(intervals, maxGap = 0) {
@@ -175,7 +180,7 @@ export function recomputeFor(db, metrics) {
     for (const metric of wanted) {
       const rows = db.all(
         `SELECT day FROM samples INDEXED BY samples_day WHERE metric = ? GROUP BY day
-         HAVING COUNT(DISTINCT source || '|' || source_id) > 1`,
+         HAVING COUNT(DISTINCT source || '|' || COALESCE(source_id, 0)) > 1`,
         metric,
       );
       if (rows.length) touched.set(metric, new Set(rows.map((r) => r.day)));
