@@ -301,7 +301,8 @@ export function ingest(db, body, opts = {}) {
       if (!touched.has(metric)) touched.set(metric, new Set());
       touched.get(metric).add(day);
     };
-    const anything = samples.length + workouts.length + events.length + daily.length + scores.length > 0;
+    // A payload that only removes records is kept too: replaying the others without it would bring them back.
+    const anything = samples.length + workouts.length + events.length + daily.length + scores.length + deleted.length > 0;
     const rawId = anything && opts.raw !== false && db.getSetting('raw_storage', 'on') !== 'off' ? storeRaw(db, provider, body, now, opts.kind === 'import' ? 'import' : 'ingest') : null;
     const sourceOf = sourceResolver(db, provider, now);
     const registered = new Set();
@@ -314,8 +315,8 @@ export function ingest(db, body, opts = {}) {
     // Removals first: a record that was deleted and sent again in one request stays.
     const mine = '(SELECT id FROM sources WHERE provider = ?)';
     for (const id of deleted) {
-      for (const row of db.all(`SELECT metric, day FROM samples WHERE external_id = ? AND source_id IN ${mine}`, id, provider)) touch(row.metric, row.day);
-      removed += Number(db.run(`DELETE FROM samples WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
+      for (const row of db.all('SELECT metric, day FROM samples WHERE external_id = ? AND provider = ?', id, provider)) touch(row.metric, row.day);
+      removed += Number(db.run('DELETE FROM samples WHERE external_id = ? AND provider = ?', id, provider).changes);
       removed += Number(db.run(`DELETE FROM workouts WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
       removed += Number(db.run(`DELETE FROM events WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
     }
@@ -324,13 +325,17 @@ export function ingest(db, body, opts = {}) {
       register(s.type);
       // A sample that is sent again from another time zone can move to a different local day;
       // the day it leaves has to be recalculated as well.
-      const before = db.get('SELECT day FROM samples WHERE metric = ? AND start = ? AND end = ? AND source = ?', s.metric, s.start, s.end, s.source);
+      const before = db.get("SELECT day, provider FROM samples WHERE metric = ? AND start = ? AND end = ? AND source = ? AND provider IN (?, '') ORDER BY provider DESC", s.metric, s.start, s.end, s.source, provider);
       if (before && before.day !== s.day) touch(s.metric, before.day);
+      // A reading from before providers were recorded belongs to whoever sends it again.
+      if (before && before.provider === '' && provider !== '') {
+        db.run("UPDATE samples SET provider = ? WHERE metric = ? AND start = ? AND end = ? AND source = ? AND provider = ''", provider, s.metric, s.start, s.end, s.source);
+      }
       db.run(
-        `INSERT INTO samples (metric, start, end, tz, day, value, source, prio, unit, source_id, external_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(metric, start, end, source) DO UPDATE SET value = excluded.value, tz = excluded.tz, day = excluded.day, prio = excluded.prio,
+        `INSERT INTO samples (metric, start, end, tz, day, value, source, prio, unit, source_id, external_id, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(metric, start, end, source, provider) DO UPDATE SET value = excluded.value, tz = excluded.tz, day = excluded.day, prio = excluded.prio,
            unit = excluded.unit, source_id = excluded.source_id, external_id = COALESCE(excluded.external_id, external_id)`,
-        s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio, s.unit, sourceOf(s.source, s.device, s.app), s.external_id,
+        s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio, s.unit, sourceOf(s.source, s.device, s.app), s.external_id, provider,
       );
       touch(s.metric, s.day);
       count(s.metric);
