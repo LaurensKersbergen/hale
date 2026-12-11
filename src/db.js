@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { KNOWN_TYPES } from './registry.js';
 
@@ -182,7 +182,7 @@ CREATE TABLE IF NOT EXISTS connections (
 ) WITHOUT ROWID;
 `;
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
 export const DATA_TABLES = ['samples', 'workouts', 'daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
@@ -245,9 +245,32 @@ export function dbFile(dataDir, user = 'default') {
   return file;
 }
 
+// Before a database from an older version is changed, a copy of it is put next to it. An
+// upgrade that goes wrong halfway then costs a file rename, not the data. Only the newest
+// copy is kept. Returns the path of the copy, or null when none was needed or possible.
+function copyBeforeUpgrade(db, path) {
+  try {
+    const has = (table) => Boolean(db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+    if (!has('samples')) return null;
+    const row = has('settings') ? db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get() : null;
+    const version = row ? Number(JSON.parse(row.value)) : 1;
+    if (version >= SCHEMA_VERSION) return null;
+    const copy = `${path}.before-upgrade`;
+    rmSync(copy, { force: true });
+    db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+    return copy;
+  } catch (err) {
+    // No room for a copy must not keep the server down; say so and go on.
+    console.error(`[warn] No copy could be made before the upgrade: ${err.message}`);
+    return null;
+  }
+}
+
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const existed = path !== ':memory:' && existsSync(path);
   const db = new DatabaseSync(path);
+  const copiedTo = existed ? copyBeforeUpgrade(db, path) : null;
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
   migrate(db);
@@ -268,6 +291,8 @@ export function openDb(path) {
 
   return {
     raw: db,
+    path,
+    copiedTo,
     all: (sql, ...params) => prep(sql).all(...params),
     get: (sql, ...params) => prep(sql).get(...params),
     run: (sql, ...params) => prep(sql).run(...params),

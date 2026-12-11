@@ -38,3 +38,10 @@ fi
 ls -1t "$dir"/hale-*.db "$dir"/hale-*.db.enc 2>/dev/null | tail -n +"$((keep + 1))" | while IFS= read -r old; do rm -f "$old"; done
 
 echo "Saved $file ($summary)."
+
+# While here every night: ask the server how it is doing, and say so when something is wrong.
+# The copy is made either way; a problem shows in the output and in the exit status.
+if ! report="$(node --disable-warning=ExperimentalWarning "$here/hale.js" health 2>&1)"; then
+  echo "$report" | sed -n '/Needs attention/,$p'
+  exit 2
+fi

@@ -32,6 +32,7 @@ export default function commands(h) {
           ['max_hr', p.max_hr ?? (p.max_hr_used ? `not set; ${p.max_hr_used} from your age` : 'not set')],
           ['exercise_minutes_from', p.exercise_minutes_from],
         ].map(([k, v]) => [k, String(v)])));
+        if (p.recounting) console.log('\nActive minutes are being counted again in the background: node hale health shows when it is done.');
         if (!p.max_hr_used) console.log('\nWithout a birth year or a maximum heart rate, active minutes cannot be counted from heart rate.');
       },
 

@@ -31,6 +31,8 @@ const USAGE = `Usage: node hale <command>
   export [file] [--raw]       everything you have stored as JSON lines, readable without Hale
   backup [file]               a copy of the database itself, safe to take while it runs
   retention [days|forever]    show or set how long readings are kept
+  health                      how the server is doing: version, disk, deliveries, what needs
+                              attention. Ends with status 1 when something does
   rotate [--tokens]           print fresh keys and how to put them in place; --tokens also
                               disconnects every agent and source
 
@@ -288,6 +290,23 @@ const commands = {
     const file = rest[0] || `hale-backup-${stamp()}.db`;
     const bytes = await download('/api/backup', file);
     console.log(asJson ? JSON.stringify({ ok: true, file, bytes }) : `Backup saved to ${file} (${size(bytes)}). To restore, put it in the data folder as hale.db.`);
+  },
+
+  async health() {
+    const h = await api('/api/health');
+    if (asJson) console.log(JSON.stringify(h));
+    else {
+      const gb = (n) => (n == null ? 'unknown' : `${(n / 1073741824).toFixed(2)} GB`);
+      console.log(table([
+        ['Version', `${h.version}, schema ${h.schema_version}, up ${Math.round(h.uptime_seconds / 3600)} h, ${h.memory_mb} MB memory`],
+        ['Disk', h.disk ? `${Math.round(h.disk.used * 100)}% used, ${gb(h.disk.free_bytes)} free of ${gb(h.disk.total_bytes)}` : 'unknown'],
+        ['Database', h.database ? `${size(h.database.bytes ?? 0)}, ${num(h.database.readings)} readings, ${size(h.database.raw_bytes)} of stored payloads` : 'unknown'],
+        ['Deliveries', h.providers.map((p) => `${p.provider} ${p.disconnected ? 'disconnected' : p.quiet ? 'QUIET' : p.failing ? 'FAILING' : `ok ${ago(p.last_ok)}`}`).join(', ') || 'none yet'],
+        ['Background', h.jobs.filter((j) => j.status === 'running').map((j) => `${j.name} (${num(j.done)} days done)`).join(', ') || 'nothing running'],
+      ]));
+      console.log(h.ok ? '\nNothing needs attention.' : `\nNeeds attention:\n${h.problems.map((p) => `  - ${p}`).join('\n')}`);
+    }
+    if (!h.ok) process.exit(1);
   },
 
   async retention() {

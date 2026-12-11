@@ -214,7 +214,7 @@ tailscale funnel --bg 4319    # gives a fixed address: https://<machine>.<tailne
 
 Open Hale through that address and pair from there.
 
-**On Railway.** One service and one volume; [`docs/railway.md`](docs/railway.md) has the steps, the three variables to set, and a script that pulls a backup to your own computer every night. Railway's Hobby plan does not back up volumes, so do not skip that last part.
+**On Railway.** One service and one volume; [`docs/railway.md`](docs/railway.md) has the steps, how a version goes live by tagging it, and a script that pulls a backup to your own computer every night. Railway's Hobby plan does not back up volumes, so do not skip that last part.
 
 **At any other host.** Anything that runs a Docker image with a disk works:
 
@@ -315,6 +315,10 @@ All optional.
 | `HALE_USER` | `default` | whose database file to open; any other name lives in `data/users/<name>/hale.db` |
 | `PUBLIC_URL` | taken from the request, or from `RAILWAY_PUBLIC_DOMAIN` | the address the server is reachable on from outside |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
+| `HALE_DROP_TO` | none; `node` in the Docker image | started as root, the server gives the data folder to this user and continues as that user |
+| `LOG_FORMAT` | plain lines | `json` for one JSON object per line |
+| `ACCESS_LOG` | `slow` | `all` logs every request, `off` none; `slow` only those over two seconds |
+| `HALE_ALLOW_EPHEMERAL` | none | `1` lets the server start on Railway without a volume |
 
 ## Development
 
@@ -366,7 +370,7 @@ Verified:
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
-- **Docker**: the steps of the Dockerfile were carried out inside the `node:22-alpine` image, and the server ran there as the unprivileged user.
+- **Docker**: CI builds the image and starts it as a host does, as root with a disk owned by root (`scripts/docker-check.sh`): the server comes up, runs as the user `node`, owns its data, and refuses a weak owner key. Giving up root's rights is also covered by a test outside Docker.
 - **The archive**: by the automated tests: readings of any kind, provenance, deletions, provider values kept apart, stored payloads, the delivery log, export, backup and restore, encrypted credentials and replacing the master key. A database from before the archive is carried over in a test, and the briefing was compared before and after on 120 days of sample data, on a fresh and on a carried-over database: identical.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
@@ -376,8 +380,7 @@ Not verified, because it needs hardware and accounts the development environment
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
-- `docker build` itself.
-- **Railway.** `railway.json` and `docs/railway.md` follow Railway's documentation; no deploy was made. The two things known to break a first deploy there are handled: the Dockerfile has no `VOLUME` line, and the docs set `RAILWAY_RUN_UID=0`.
+- **Railway.** `railway.json` and `docs/railway.md` follow Railway's documentation; no deploy was made. What is known to break a first deploy there is handled: the Dockerfile has no `VOLUME` line, the server takes a disk mounted as root without running as root, and it refuses to start without a volume.
 
 ## License
 
