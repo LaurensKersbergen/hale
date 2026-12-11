@@ -65,7 +65,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const stopped = behind && stale;
   const last7 = behind ? `the 7 days up to ${day}` : 'the last 7 days';
   const targets = getTargets(db);
-  const vals = (metric, fromOffset, toOffset = 0, base = day) => series(db, metric, addDays(base, fromOffset), addDays(base, toOffset));
+  const vals = (metric, fromOffset, toOffset = 0, base = day) => series(db, metric, addDays(base, fromOffset), addDays(base, toOffset), { fill: true });
   const nums = (metric, fromOffset, toOffset = 0, base = day) => vals(metric, fromOffset, toOffset, base).map((r) => r.value);
   // The week that is running now, whatever day the numbers stop.
   const daysLeft = 7 - weekdayIndex(asked);
@@ -211,11 +211,13 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const p = { id: 'aerobic' };
     // Two ways to count the same thing: the device's own exercise minutes, or minutes Hale
     // counts from heart rate, which mean the same on every device. Heart rate is used when
-    // the user asked for it, or when no device minutes arrive (a wearable without them).
+    // the user asked for it, or when no device minutes arrived this week: a wearable without
+    // them, or the week after changing to one. Looking back further would keep counting on a
+    // device that is in a drawer.
     const wanted = getProfile(db).exercise_minutes_from;
     const hasDevice = nums('exercise_min', -29).length > 0;
     const hasHeart = nums('intensity_min', -29).length > 0;
-    const fromHeart = hasHeart && (wanted === 'heart_rate' || (wanted === 'auto' && !hasDevice));
+    const fromHeart = hasHeart && (wanted === 'heart_rate' || (wanted === 'auto' && nums('exercise_min', -6).length === 0));
     if (!fromHeart && !hasDevice) {
       // Heart rate arrives but cannot be judged without a maximum to compare it with.
       const waiting = !hasHeart && wanted !== 'device' && db.get("SELECT 1 AS x FROM samples WHERE metric = 'heart_rate' AND day >= ? LIMIT 1", addDays(day, -29));
@@ -324,9 +326,9 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
 
     const parts = [];
     if (hrv != null) parts.push(`HRV${rmssd ? ' (RMSSD)' : ''} 7-day average ${Math.round(hrv)} ms` + (hrvPct != null ? ` (${signed(hrvPct)}% vs 60-day baseline ${Math.round(hrvBase)})` : ''));
-    // After a change of device the old baseline says nothing about the new numbers.
+    // The baseline of the other kind says nothing about these numbers.
     const restarted = hrv != null && hrvBase == null && nums(other, -66, -7).length >= 14;
-    if (restarted) parts.push(`HRV is measured differently since the change of device, so its baseline starts again (${hrvBaseVals.length} of 14 days)`);
+    if (restarted) parts.push(`HRV now arrives as ${rmssd ? 'RMSSD' : 'SDNN'}, which cannot be compared with the earlier ${rmssd ? 'SDNN' : 'RMSSD'}, so its baseline starts again (${hrvBaseVals.length} of 14 days)`);
     if (rhr != null) parts.push(`resting HR ${Math.round(rhr)} bpm` + (rhrDelta != null ? ` (${signed(rhrDelta)} vs baseline ${Math.round(rhrBase)})` : ''));
 
     let status = 'info';

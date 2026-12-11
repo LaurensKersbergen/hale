@@ -12,6 +12,7 @@
 // What this cannot see: a device that only samples every few minutes at rest reports few
 // minutes of a brisk walk it did not record as a workout. Minutes from heart rate are
 // therefore a floor, and usually lower than a brand's own count.
+import { recompute } from './aggregate.js';
 import { INTENSITY_DAILY } from './metrics.js';
 import { preference } from './priorities.js';
 
@@ -123,4 +124,17 @@ export function recomputeIntensity(db, days) {
     upsert(day, 'intensity_vigorous_min', vigorous);
   }
   return list.length;
+}
+
+// Day values that exist since this version are worked out once for the readings that were
+// already stored: RMSSD as a day value, and active minutes when a profile is set.
+export function backfillDerived(db) {
+  if (db.getSetting('derived_days', 0) >= 1) return false;
+  db.tx(() => {
+    const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'hrv_rmssd'").map((r) => r.day);
+    if (days.length) recompute(db, new Map([['hrv_rmssd', new Set(days)]]));
+    recomputeIntensity(db);
+    db.setSetting('derived_days', 1);
+  });
+  return true;
 }
