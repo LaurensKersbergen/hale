@@ -366,8 +366,11 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     const save = h('button', { cls: 'btn btn-small', type: 'button' }, 'Save');
     save.addEventListener('click', async () => {
       try {
-        const res = await api('/api/retention', { method: 'PUT', body: { days: keep.value === 'all' ? null : Number(days.value) } });
+        const wanted = keep.value === 'all' ? null : Number(days.value);
+        if (wanted != null && !confirm(`Keep readings for ${wanted} days? Once a day, readings, workouts and events older than that are removed for good. The day values stay, so trends keep working.`)) return;
+        const res = await api('/api/retention', { method: 'PUT', body: wanted == null ? { days: null } : { days: wanted, confirm: true } });
         state.status.retention_days = res.retention_days;
+        state.status.retention_confirmed = wanted != null;
         flash(saved, 'Saved');
       } catch (err) {
         flash(saved, err.message, true);
@@ -392,7 +395,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     const exportLink = h('a', { cls: 'btn btn-small', href: '/api/export', download: 'hale-export.ndjson.gz' }, 'Download');
     return section('Keeping and leaving', 'What Hale keeps, and the ways to take it with you.',
       h('ul', { cls: 'list' },
-        row([h('div', { cls: 'setting-name' }, 'How long to keep readings'), h('div', { cls: 'setting-sub' }, 'Older readings are removed once a day. The day values stay, so trends keep working.')], saved, keep, days, save),
+        row([h('div', { cls: 'setting-name' }, 'How long to keep readings'), h('div', { cls: 'setting-sub' }, s.retention_days != null && !s.retention_confirmed ? 'A number of days was set earlier, but nothing is removed until you save it again here.' : 'Older readings are removed once a day. The day values stay, so trends keep working.')], saved, keep, days, save),
         row([h('div', { cls: 'setting-name' }, 'Export everything'), h('div', { cls: 'setting-sub' }, 'One file of JSON lines, gzipped. It needs no Hale to read.'), h('label', { cls: 'check', for: 'export-raw' }, rawBox, ' Include the original payloads')], exportLink),
         row([h('div', { cls: 'setting-name' }, 'Back up the database'), h('div', { cls: 'setting-sub' }, 'A consistent copy of the database file.')], h('a', { cls: 'btn btn-small', href: '/api/backup', download: 'hale.db' }, 'Download')),
         row([h('div', { cls: 'setting-name' }, 'Keep original payloads'), rawNote], raw),

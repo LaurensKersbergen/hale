@@ -213,9 +213,9 @@ export function openapi(baseUrl) {
       '/api/events': {
         get: {
           operationId: 'getEvents',
-          summary: 'Things that are more than one number, with their details: meals with nutrients (category meal), the menstrual cycle (category menstrual_cycle), nights as a provider summarised them (category sleep). At most 500, the newest; total and capped say when it was cut. Default 30 days.',
+          summary: 'Meals with nutrients (category meal), the menstrual cycle (menstrual_cycle), nights as a provider summarised them (sleep), with details. At most 500 events and 256 KB of details, the newest; capped, details_cut and note say what was left out or cut and how to get it. Default 30 days.',
           parameters: [q('category', 'meal, menstrual_cycle, sleep or another category a source sent. Defaults to all.'), ...range],
-          responses: ok('from, to, categories, events, total, capped.'),
+          responses: ok('from, to, categories, events, total, capped, details_cut, note.'),
         },
       },
       '/api/sources': {

@@ -102,7 +102,8 @@ export function eraseData(db) {
     for (const table of DATA_TABLES) db.run(`DELETE FROM ${table}`);
     db.run('DELETE FROM metric_types WHERE known = 0');
     db.run("UPDATE connections SET cursor = '{}', last_synced = NULL");
-    db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until')");
+    // The day values are gone too, so no day is frozen any more and history can be sent again.
+    db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until', 'retention_last', 'frozen_before')");
   });
 }
 

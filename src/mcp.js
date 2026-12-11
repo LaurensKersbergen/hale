@@ -108,7 +108,7 @@ export const TOOLS = [
     title: 'Meals, the menstrual cycle and other events',
     description:
       'Things the user logged that are more than one number, as CSV with a details column (JSON, as the source sent it). category meal: a food entry with its nutrients. category menstrual_cycle: flow and the related entries, type is the kind (menstrual_flow, ovulation_test_result, ...). category sleep: a night as a provider summarised it. ' +
-      'Without a category all are listed. Default last 30 days. At most 500 events come back, the newest: the answer says when it was cut.',
+      'Without a category all are listed. Default last 30 days. At most 500 events and 256 KB of details come back, the newest first in line: the answer says when events were left out or details were cut, and how to get the rest.',
     inputSchema: {
       type: 'object',
       properties: {

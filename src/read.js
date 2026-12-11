@@ -18,6 +18,13 @@ const BUCKETS = ['raw', '5min', '15min', 'hour', 'day', 'week', 'month'];
 const STEP = { raw: 1, '5min': 300, '15min': 900, hour: 3600 };
 // An event carries its details as JSON, so fewer of them fit in one answer than rows of numbers.
 export const MAX_EVENTS = 500;
+// One event can carry 256 KB of details, so the count alone does not bound an answer. The
+// details of one answer together stay under this many bytes. When they would not, details
+// larger than EVENT_DETAILS_BYTES are cut to their first EVENT_DETAILS_CHARS characters (at
+// most that many bytes), and if that is still too much the oldest events are left out.
+export const EVENTS_BUDGET_BYTES = 256 * 1024;
+export const EVENT_DETAILS_BYTES = 4000;
+const EVENT_DETAILS_CHARS = 1000;
 // Every day value Hale computes. The nap is in none of the default tables: asking for it by
 // name, or get_sleep, shows it.
 const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY];
@@ -420,6 +427,8 @@ export function sourcesText(db, a = {}, now) {
 
 // Things that are more than one number: a meal with its nutrients, an entry in the cycle log,
 // a night as a provider summarised it. The newest come first when there are more than fit.
+// The answer has a budget in bytes as well as in events (EVENTS_BUDGET_BYTES): details that
+// were cut are { cut: true, bytes, starts_with }, and "note" says how to get them whole.
 export function events(db, a = {}) {
   const { from, to } = range(db, a, 30);
   const category = a.category == null || a.category === '' ? null : String(a.category).toLowerCase();
@@ -427,24 +436,54 @@ export function events(db, a = {}) {
   const where = `e.day >= ? AND e.day <= ?${category ? ' AND e.category = ?' : ''}`;
   const params = category ? [from, to, category] : [from, to];
   const total = db.get(`SELECT COUNT(*) AS n FROM events e WHERE ${where}`, ...params).n;
+
+  // The sizes first, newest first, so that large details are never read into memory only to
+  // be thrown away.
+  const sizes = db.all(`SELECT LENGTH(CAST(e.details AS BLOB)) AS bytes FROM events e WHERE ${where} ORDER BY e.start DESC, e.id DESC LIMIT ?`, ...params, MAX_EVENTS).map((r) => r.bytes);
+  const cutting = sizes.reduce((sum, n) => sum + n, 0) > EVENTS_BUDGET_BYTES;
+  let keep = sizes.length;
+  if (cutting) {
+    let used = 0;
+    keep = 0;
+    for (const bytes of sizes) {
+      used += Math.min(bytes, EVENT_DETAILS_BYTES);
+      if (keep > 0 && used > EVENTS_BUDGET_BYTES) break;
+      keep++;
+    }
+  }
   const rows = db.all(
-    `SELECT e.category, e.type, e.start, e.end, e.tz, e.day, e.final, e.details, so.provider, so.name
+    `SELECT e.category, e.type, e.start, e.end, e.tz, e.day, e.final, so.provider, so.name, LENGTH(CAST(e.details AS BLOB)) AS bytes,
+            CASE WHEN LENGTH(CAST(e.details AS BLOB)) > ? THEN SUBSTR(e.details, 1, ?) ELSE e.details END AS details
      FROM events e LEFT JOIN sources so ON so.id = e.source_id WHERE ${where} ORDER BY e.start DESC, e.id DESC LIMIT ?`,
-    ...params, MAX_EVENTS,
+    cutting ? EVENT_DETAILS_BYTES : Number.MAX_SAFE_INTEGER, EVENT_DETAILS_CHARS, ...params, keep,
   );
-  const list = rows.reverse().map((e) => ({
-    day: e.day,
-    category: e.category,
-    type: e.type,
-    start: local(e.start, e.tz),
-    end: local(e.end, e.tz),
-    provider: e.provider ?? 'unknown',
-    source: e.name ?? '',
-    final: e.final === 1,
-    details: JSON.parse(e.details || '{}'),
-  }));
+  let detailsCut = 0;
+  const list = rows.reverse().map((e) => {
+    const cut = cutting && e.bytes > EVENT_DETAILS_BYTES;
+    if (cut) detailsCut++;
+    return {
+      day: e.day,
+      category: e.category,
+      type: e.type,
+      start: local(e.start, e.tz),
+      end: local(e.end, e.tz),
+      provider: e.provider ?? 'unknown',
+      source: e.name ?? '',
+      final: e.final === 1,
+      details: cut ? { cut: true, bytes: e.bytes, starts_with: e.details } : JSON.parse(e.details || '{}'),
+    };
+  });
   const categories = category ? [category] : db.all('SELECT DISTINCT category FROM events ORDER BY category').map((r) => r.category);
-  return { from, to, category, categories, events: list, total, capped: total > list.length };
+  const capped = total > list.length;
+  const notes = [];
+  if (capped) notes.push(`Showing the newest ${list.length} of ${total} events, from ${list[0].day} on. To see the others, ask for fewer days, an earlier end, or one category.`);
+  if (detailsCut) {
+    notes.push(
+      `The details of ${detailsCut} ${detailsCut === 1 ? 'event are' : 'events are'} cut to their first ${EVENT_DETAILS_CHARS} characters, because one answer holds at most ${EVENTS_BUDGET_BYTES / 1024} KB of details. ` +
+        'To get them whole, ask for a shorter range, such as one day and one category: an answer that fits is never cut. The export (node hale export) has everything.',
+    );
+  }
+  return { from, to, category, categories, events: list, total, capped, details_cut: detailsCut, ...(notes.length ? { note: notes.join(' ') } : {}) };
 }
 
 export function eventsText(db, a = {}) {
@@ -454,8 +493,9 @@ export function eventsText(db, a = {}) {
     const others = db.all('SELECT DISTINCT category FROM events ORDER BY category').map((c) => c.category);
     return `No ${what} between ${r.from} and ${r.to}.${others.length ? ` Categories that have events: ${others.join(', ')}.` : ''}`;
   }
-  const rows = r.events.map((e) => ({ ...e, final: e.final ? 'yes' : 'no', details: Object.keys(e.details).length ? JSON.stringify(e.details) : '' }));
+  const details = (d) => (d.cut === true && typeof d.starts_with === 'string' && Number.isInteger(d.bytes) ? `${d.starts_with} ...[cut: ${d.bytes} bytes in full]` : Object.keys(d).length ? JSON.stringify(d) : '');
+  const rows = r.events.map((e) => ({ ...e, final: e.final ? 'yes' : 'no', details: details(e.details) }));
   const lines = [`${r.from} to ${r.to}, ${what}. start and end are local times; details are as the source sent them.`, csv(['day', 'start', 'end', 'category', 'type', 'provider', 'final', 'details'], rows)];
-  if (r.capped) lines.push(`Showing the newest ${r.events.length} of ${r.total} events, from ${r.events[0].day} on. To see the others, ask for fewer days, an earlier end, or one category.`);
+  if (r.note) lines.push(r.note);
   return lines.join('\n');
 }
