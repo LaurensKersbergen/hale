@@ -284,6 +284,18 @@ test('the owner can take everything out: an export that needs no Hale, and a cop
     assert.equal((await s.owner('/api/retention', { method: 'PUT', body: { days: 5 } })).status, 400);
     assert.deepEqual(await (await s.owner('/api/retention', { method: 'PUT', body: { days: 730 } })).json(), { ok: true, retention_days: 730 });
 
+    // What the owner uploads by hand is not kept a second time as a raw payload.
+    await s.owner('/ingest', { method: 'POST', body: { samples: [{ metric: 'heart_rate', start: at(11), value: 64 }] } });
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM raw').n, 1);
+    assert.deepEqual({ ...s.db.get('SELECT provider, kind, raw_id FROM sync_runs ORDER BY id DESC LIMIT 1') }, { provider: 'owner', kind: 'import', raw_id: null });
+
+    // A source can disconnect itself; after that its key is worth nothing, and the log says why it went quiet.
+    const phone = (await (await s.owner('/api/tokens', { method: 'POST', body: { scope: 'write', name: 'iPhone' } })).json()).token;
+    assert.equal((await fetch(`${s.base}/api/token`, { method: 'DELETE' })).status, 401);
+    assert.equal((await fetch(`${s.base}/api/token`, { method: 'DELETE', headers: { authorization: `Bearer ${phone}` } })).status, 200);
+    assert.equal((await fetch(`${s.base}/ingest`, { method: 'POST', headers: { authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+    assert.deepEqual({ ...s.db.get("SELECT status, cause FROM sync_runs WHERE provider = 'iPhone'") }, { status: 'disconnected', cause: 'disconnect' });
+
     // Erasing removes the archive as well; connections and settings stay.
     assert.equal((await s.owner('/api/data', { method: 'DELETE' })).status, 200);
     for (const table of ['samples', 'daily', 'raw', 'sync_runs', 'sources']) assert.equal(s.db.get(`SELECT COUNT(*) AS n FROM ${table}`).n, 0, table);
