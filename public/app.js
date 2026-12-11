@@ -867,7 +867,8 @@ function renderConnections() {
       keyLinksNote.textContent = err.message;
       keyLinksNote.className = 'saved is-on is-bad';
     }
-    setTimeout(() => keyLinksNote.classList.remove('is-on'), 1800);
+    // A confirmation fades; an error stays until the next try.
+    setTimeout(() => keyLinksNote.classList.contains('is-bad') || keyLinksNote.classList.remove('is-on'), 1800);
   });
 
   const tokens = state.status.tokens;
@@ -931,7 +932,7 @@ function renderSettings() {
         saved.className = 'saved is-on is-bad';
         input.value = state.status.targets[key];
       }
-      setTimeout(() => saved.classList.remove('is-on'), 1800);
+      setTimeout(() => saved.classList.contains('is-bad') || saved.classList.remove('is-on'), 1800);
     });
     return h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, name), h('div', { cls: 'setting-sub' }, unit)), saved, input);
   });
