@@ -66,7 +66,7 @@ test('nothing is readable or writable without credentials', async () => {
     assert.equal((await s.call('/api/briefing', { headers: { cookie: 'hale_session=9999999999.forged' } })).status, 401);
     // Public endpoints expose no data.
     assert.equal((await s.call('/healthz')).status, 200);
-    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 4);
+    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 8);
   } finally {
     s.close();
   }
@@ -236,7 +236,7 @@ test('an agent that only has the OpenAPI description can call everything it desc
     assert.deepEqual(taken.json.warnings, []);
     delete spec.paths['/ingest'];
 
-    const sample = { date: '2026-11-20', end: '2026-11-20', days: 30, metrics: 'steps,hrv' };
+    const sample = { date: '2026-11-20', end: '2026-11-20', days: 30, metrics: 'steps,hrv', from: '2026-11-01', to: '2026-11-20', source: 'best' };
     const ids = [];
     for (const [path, { get }] of Object.entries(spec.paths)) {
       ids.push(get.operationId);
@@ -257,7 +257,7 @@ test('an agent that only has the OpenAPI description can call everything it desc
         assert.match(res.headers.get('content-type'), /^application\/json/);
       }
     }
-    assert.deepEqual(ids, ['getLongevityBriefing', 'getMetrics', 'getWorkouts']);
+    assert.deepEqual(ids, ['getLongevityBriefing', 'getMetrics', 'getWorkouts', 'listMetricTypes', 'getReadings', 'getSleep', 'getSources']);
   } finally {
     s.close();
   }
@@ -291,7 +291,7 @@ test('an app that looks for OAuth before connecting is told plainly that there i
       body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     });
     assert.equal(listed.status, 200);
-    assert.equal(listed.json.result.tools.length, 3);
+    assert.equal(listed.json.result.tools.length, 6);
   } finally {
     s.close();
   }
@@ -315,7 +315,7 @@ test('an MCP client can initialize, list tools and call them', async () => {
     assert.equal((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
 
     const tools = (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json.result.tools;
-    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_metrics', 'get_workouts']);
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources']);
     assert.ok(tools.every((t) => t.inputSchema.type === 'object' && t.annotations.readOnlyHint === true));
 
     // The token may also travel in the path, for clients that only accept a URL.

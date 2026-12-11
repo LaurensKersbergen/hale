@@ -1,15 +1,17 @@
 import { METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { dayStartLocal } from './time.js';
+import { appliesTo, preference } from './priorities.js';
 
 // Sum of an additive metric where several devices may have recorded the same
 // activity (iPhone and Apple Watch both count steps). At every instant only one
-// sample counts: the preferred source if known, otherwise the highest rate.
+// sample counts: the preferred source (pref, from the priorities table, when there is one,
+// else the ingest prio), then the highest rate.
 export function dedupedSum(samples) {
   if (samples.length === 0) return 0;
   const items = samples
     .map((s) => {
       const dur = Math.max(s.end - s.start, 1);
-      return { s: s.start, e: s.start + dur, rate: s.value / dur, prio: s.prio || 0 };
+      return { s: s.start, e: s.start + dur, rate: s.value / dur, prio: s.pref ?? (s.prio || 0) };
     })
     .sort((a, b) => a.s - b.s);
   const points = [...new Set(items.flatMap((i) => [i.s, i.e]))].sort((a, b) => a - b);
@@ -50,6 +52,7 @@ const STAGED = [SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem];
 // Two trackers that record the same night disagree in the details, and merging them counts
 // minutes that one of them saw as awake as sleep. So a night comes from one source: one that
 // reports sleep stages before one that does not, then the Apple Watch, then the most sleep.
+// A source the user prefers (pref) is taken before all of those.
 function oneSource(samples) {
   const sources = new Map();
   for (const s of samples) {
@@ -60,11 +63,12 @@ function oneSource(samples) {
   const ranked = [...sources.values()]
     .map((own) => ({
       own,
+      pref: Math.max(...own.map((s) => s.pref ?? 0)),
       staged: own.some((s) => STAGED.includes(s.value)) ? 1 : 0,
       prio: Math.max(...own.map((s) => s.prio || 0)),
       asleep: unionSeconds(own.filter((s) => ASLEEP.includes(s.value)).map((s) => [s.start, s.end])),
     }))
-    .sort((a, b) => b.staged - a.staged || b.prio - a.prio || b.asleep - a.asleep);
+    .sort((a, b) => b.pref - a.pref || b.staged - a.staged || b.prio - a.prio || b.asleep - a.asleep);
   // When no source recorded sleep itself, the time in bed from all of them is the estimate.
   return ranked[0].asleep > 0 ? ranked[0].own : samples;
 }
@@ -98,8 +102,31 @@ export function summarizeNight(day, all) {
   };
 }
 
+// The samples of one metric on one day. With priorities that apply, each sample also carries
+// pref (higher is better): the configured preference first, the ingest prio as the tie-breaker.
+function dayRows(db, metric, day, prefs) {
+  if (!appliesTo(prefs, metric)) return db.all('SELECT start, end, tz, value, prio, source FROM samples INDEXED BY samples_day WHERE metric = ? AND day = ? ORDER BY start', metric, day);
+  const rows = db.all(
+    `SELECT s.start, s.end, s.tz, s.value, s.prio, s.source, so.provider, so.device_type
+     FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
+     WHERE s.metric = ? AND s.day = ? ORDER BY s.start`,
+    metric, day,
+  );
+  for (const r of rows) r.pref = (1e6 - preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' })) * 10 + Math.min(r.prio || 0, 9);
+  return rows;
+}
+
+// Averages and last readings have no overlap to settle, so with a preference only the
+// preferred source's readings are used.
+function preferred(rows) {
+  if (!rows.length || rows[0].pref === undefined) return rows;
+  const top = Math.max(...rows.map((r) => Math.floor(r.pref / 10)));
+  return rows.filter((r) => Math.floor(r.pref / 10) === top);
+}
+
 // Rebuilds the per-day values for every (metric, day) touched by an ingest.
 export function recompute(db, touched) {
+  const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
   const upsert = (day, metric, value) =>
     db.run(
       'INSERT INTO daily (day, metric, value) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value',
@@ -112,7 +139,7 @@ export function recompute(db, touched) {
   for (const [metric, days] of touched) {
     const def = METRICS[metric];
     for (const day of days) {
-      const rows = db.all('SELECT start, end, tz, value, prio, source FROM samples INDEXED BY samples_day WHERE metric = ? AND day = ? ORDER BY start', metric, day);
+      let rows = dayRows(db, metric, day, prefs);
       if (def.kind === 'sleep') {
         const night = rows.length ? summarizeNight(day, rows) : null;
         for (const key of SLEEP_DAILY) {
@@ -121,6 +148,7 @@ export function recompute(db, touched) {
         }
         continue;
       }
+      if (def.kind !== 'sum') rows = preferred(rows);
       if (rows.length === 0) {
         remove(day, metric);
         continue;
@@ -134,4 +162,26 @@ export function recompute(db, touched) {
       upsert(day, metric, value);
     }
   }
+}
+
+// Recomputes the day values of some pillar metrics after the priorities changed. Only days
+// where more than one source reported can come out differently. Returns how many days it did.
+export function recomputeFor(db, metrics) {
+  const wanted = [...new Set(metrics)].filter((m) => METRICS[m]);
+  if (wanted.length === 0) return 0;
+  const touched = new Map();
+  let days = 0;
+  db.tx(() => {
+    for (const metric of wanted) {
+      const rows = db.all(
+        `SELECT day FROM samples INDEXED BY samples_day WHERE metric = ? GROUP BY day
+         HAVING COUNT(DISTINCT source || '|' || source_id) > 1`,
+        metric,
+      );
+      if (rows.length) touched.set(metric, new Set(rows.map((r) => r.day)));
+      days += rows.length;
+    }
+    recompute(db, touched);
+  });
+  return days;
 }
