@@ -232,6 +232,8 @@ body {
   font-size: var(--text-ui);
   font-weight: var(--weight-regular);
   line-height: var(--leading-body);
+  /* The page may run under a notch or a home bar; its content keeps clear of them. */
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 h1, h2, h3, p, ol, ul { margin: 0; }
 ol, ul { padding: 0; list-style: none; }
@@ -281,7 +283,7 @@ main:focus { outline: none; }
 .btn-small { min-height: var(--control-sm); padding: 0 var(--space-2); font-size: var(--text-caption); border-radius: var(--radius-sm); }
 .btn-large { min-height: var(--control-lg); padding: 0 var(--space-5); }
 .btn.is-done { color: var(--color-success-text); }
-.link { display: inline; padding: 0; border: 0; background: none; color: var(--color-text-secondary); font: inherit; text-decoration: underline; text-underline-position: from-font; cursor: pointer; }
+.link { display: inline-block; padding: var(--space-1) 0; border: 0; background: none; color: var(--color-text-secondary); font: inherit; text-decoration: underline; text-underline-position: from-font; cursor: pointer; }
 .icon-btn { display: inline-grid; place-items: center; flex: none; width: var(--control-md); height: var(--control-md); padding: 0; border: 0; border-radius: var(--radius-md); background: none; color: var(--color-text-secondary); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .icon-btn svg { width: var(--space-4); height: var(--space-4); fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 @media (hover: hover) {
@@ -309,16 +311,19 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 input[type="checkbox"] { flex: none; width: var(--space-4); height: var(--space-4); margin: 0; accent-color: var(--color-accent-solid); }
 .field { display: grid; gap: var(--space-1); min-width: 0; text-align: start; }
 .field > input { width: 100%; }
+/* The file field itself is out of sight; its label is the button and shows its focus. */
+.file-pick { flex: none; position: relative; }
+.file-pick:focus-within .btn { outline: var(--ring-width) solid var(--color-focus-ring); outline-offset: var(--ring-width); }
 .field-label { font-size: var(--text-caption); line-height: var(--leading-caption); font-weight: var(--weight-medium); color: var(--color-text-secondary); }
 label.field > .field-label, .field > label.field-label { font-size: var(--text-ui); color: var(--color-text-primary); }
-.check { display: flex; align-items: flex-start; gap: var(--space-2); text-align: start; cursor: pointer; }
+.check { display: flex; align-items: flex-start; gap: var(--space-2); min-height: var(--space-5); text-align: start; cursor: pointer; }
 .check input { margin-block-start: calc((var(--leading-body) * 1em - var(--space-4)) / 2); }
 /* A setting that applies at once is a switch: the thumb moves and the track fills. */
 input.switch {
-  appearance: none; width: var(--control-md); height: calc(var(--space-4) + var(--space-1)); border-radius: var(--radius-full);
+  appearance: none; width: calc(var(--control-md) + var(--space-1)); height: var(--space-5); border-radius: var(--radius-full);
   background-color: var(--color-border);
   background-image: radial-gradient(circle closest-side, var(--color-text-on-accent) calc(100% - var(--ring-width) - var(--hairline)), transparent calc(100% - var(--ring-width)));
-  background-repeat: no-repeat; background-size: calc(var(--space-4) + var(--space-1)) 100%; background-position: left center;
+  background-repeat: no-repeat; background-size: var(--space-5) 100%; background-position: left center;
   cursor: pointer;
   transition: background-color var(--duration-fast) var(--ease-out), background-position var(--duration-fast) var(--ease-out);
 }
@@ -397,7 +402,7 @@ section > .muted.small { margin-block-end: var(--space-2); max-width: var(--meas
 .alert { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); }
 .alert h2 { font-size: var(--text-ui); line-height: var(--leading-body); }
 .alert ul { display: grid; gap: var(--space-1); }
-.alert a { width: fit-content; }
+.alert a { width: fit-content; padding-block: var(--space-1); }
 
 /* Empty states */
 .empty { display: grid; justify-items: start; gap: var(--space-2); padding-block: var(--space-5); }
@@ -419,7 +424,7 @@ svg.spark circle { fill: var(--color-text-secondary); }
 .dots { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .dots i { width: var(--size-mark); height: var(--size-mark); border-radius: var(--radius-full); box-shadow: inset 0 0 0 var(--hairline) var(--color-border); }
 .dots i.is-on { background: var(--color-text-secondary); box-shadow: none; }
-summary { width: fit-content; color: var(--color-text-secondary); cursor: pointer; }
+summary { width: fit-content; padding-block: var(--space-1); color: var(--color-text-secondary); cursor: pointer; }
 pre { margin: var(--space-3) 0 0; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--color-bg-sunken); white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--leading-body); }
 
 /* Sources and deliveries */
@@ -525,6 +530,7 @@ table.values thead th { color: var(--color-text-secondary); font-weight: var(--w
 .dialog::backdrop { background: var(--color-bg-scrim); }
 .dialog-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); }
 .dialog-body { min-height: 0; padding: var(--space-1) var(--space-5) var(--space-5); overflow-y: auto; overscroll-behavior: contain; }
+.dialog-foot { flex: none; padding: var(--space-3) var(--space-5) var(--space-4); border-block-start: var(--hairline) solid var(--color-separator); }
 
 /* The privacy statement, the terms and the security page, and the plain pages the server
    answers with. Long text: body size, a capped line length. */
@@ -552,6 +558,13 @@ table.values thead th { color: var(--color-text-secondary); font-weight: var(--w
   @starting-style { .dialog[open] { scale: 0.98; } }
 }
 
+.no-transitions *, .no-transitions *::before, .no-transitions *::after { transition: none !important; }
+
+/* Where the system draws its own colours, the switch is the plain checkbox again. */
+@media (forced-colors: active) {
+  input.switch { appearance: auto; width: var(--space-4); height: var(--space-4); background: none; }
+}
+
 /* Touch: fields at 16px so the page does not zoom, and targets a finger can hit. */
 @media (pointer: coarse) {
   input[type="password"], input[type="number"], input[type="text"], select { min-height: var(--target-touch); font-size: var(--text-body); }
@@ -560,7 +573,7 @@ table.values thead th { color: var(--color-text-secondary); font-weight: var(--w
   .btn-small { padding-inline: var(--space-3); }
   .check, summary, .link { display: flex; align-items: center; min-height: var(--target-touch); }
   .check input { margin-block-start: 0; }
-  .hint .link, p > .link { display: inline; min-height: 0; padding-block: var(--space-3); }
+  .hint .link, p > .link { display: inline-block; min-height: 0; padding-block: var(--space-3); }
 }
 
 /* Narrow pages. The width is in em, so larger text switches earlier. */
@@ -568,7 +581,7 @@ table.values thead th { color: var(--color-text-secondary); font-weight: var(--w
   .shell { padding-inline: var(--space-4); }
   .doc { padding-inline: var(--space-4); }
   /* Five links do not fit beside the name, so the navigation gets a row of its own. */
-  .top { padding-block-start: var(--space-2); }
+  .top { padding-block: var(--space-2); }
   .top nav { width: 100%; justify-content: space-between; margin-inline: calc(-1 * var(--space-2)); width: calc(100% + 2 * var(--space-2)); }
   .top nav a { padding-inline: var(--space-2); }
   .spark { display: none; }
@@ -576,6 +589,6 @@ table.values thead th { color: var(--color-text-secondary); font-weight: var(--w
   .pair-text { width: 100%; }
   .list > li.run { flex-wrap: wrap; }
   .dialog-head { padding-inline-start: var(--space-4); }
-  .dialog-body { padding-inline: var(--space-4); }
+  .dialog-body, .dialog-foot { padding-inline: var(--space-4); }
   .card { padding: var(--space-4); }
 }

@@ -41,6 +41,15 @@ const hm = (min) => `${Math.floor(Math.round(min) / 60)}h${String(Math.round(min
 const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
 const shiftDay = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
+// The names people know for kinds of readings. Every screen takes them from here; a kind
+// that is not listed gets its code with spaces and a capital.
+const METRIC_NAMES = {
+  vo2max: 'VO₂ max', hrv: 'HRV', spo2: 'SpO₂', resting_hr: 'Resting heart rate', heart_rate: 'Heart rate',
+  exercise_min: 'Exercise minutes', sleep_min: 'Sleep', body_fat: 'Body fat', bmi: 'BMI',
+  respiratory_rate: 'Breathing rate', active_energy: 'Active energy', resting_energy: 'Resting energy',
+};
+const metricName = (code) => METRIC_NAMES[code] || code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
 function ago(epoch) {
   if (!epoch) return 'never';
   const min = Math.max(0, Math.round((Date.now() / 1000 - epoch) / 60));
@@ -68,12 +77,25 @@ function copyField(label, value, { secret = false } = {}) {
   return h('div', { cls: 'field' }, h('div', { cls: 'field-label' }, label), h('div', { cls: 'field-box' }, h('code', { cls: secret ? 'is-secret' : '' }, value), btn));
 }
 
-function openDialog(title, body, { onClose } = {}) {
+// A text field under its visible label. The error line, when given, belongs to the field.
+function textField(label, input, error) {
+  if (error) {
+    error.id = `${input.id}-error`;
+    input.setAttribute('aria-describedby', error.id);
+  }
+  return h('div', { cls: 'field' }, h('label', { cls: 'field-label', for: input.id }, label), input, error);
+}
+
+const mark = () => h('img', { src: '/icon.svg', alt: '', width: 40, height: 40 });
+
+// actions: the buttons that decide. They sit under the text and stay in view while it scrolls.
+function openDialog(title, body, { onClose, actions } = {}) {
   const dialog = h('dialog', { cls: 'dialog', 'aria-label': title });
   const close = () => dialog.close();
   dialog.append(
-    h('div', { cls: 'dialog-head' }, h('h2', {}, title), h('button', { cls: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '×')),
+    h('div', { cls: 'dialog-head' }, h('h2', {}, title), h('button', { cls: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))),
     h('div', { cls: 'dialog-body' }, body),
+    ...(actions ? [h('div', { cls: 'dialog-foot consent-actions' }, actions)] : []),
   );
   dialog.addEventListener('click', (e) => e.target === dialog && close());
   dialog.addEventListener('close', () => {
@@ -144,18 +166,19 @@ async function load() {
 
 const hasData = () => state.status.coverage.length > 0 || state.status.workouts.n > 0;
 const PAGES = ['data', 'sources', 'connections', 'settings'];
+const PAGE_TITLES = { today: 'Today', data: 'Data', sources: 'Sources', connections: 'Connections', settings: 'Settings' };
 const route = () => (PAGES.includes(location.hash.slice(2)) ? location.hash.slice(2) : 'today');
 
-const views = createViews({ h, api, num, plural, ago, copyField, openDialog, state, refresh: (force) => refresh(force), addCleanup: (fn) => cleanups.push(fn) });
+const views = createViews({ h, api, num, plural, ago, metricName, copyField, openDialog, state, refresh: (force) => refresh(force), addCleanup: (fn) => cleanups.push(fn) });
 
 // ------------------------------------------------------------------ login
 
 const tooMany = 'Too many attempts. Try again in 15 minutes.';
 
 function renderLogin(message) {
-  const input = h('input', { id: 'owner-key', type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your key', 'aria-label': 'Your key' });
+  const input = h('input', { id: 'owner-key', name: 'key', type: 'password', autocomplete: 'current-password', required: true });
   const error = h('p', { cls: 'error', role: 'alert' }, message || '');
-  const form = h('form', { cls: 'login-form' }, input, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Continue'), error);
+  const form = h('form', { cls: 'login-form' }, textField('Your key', input, error), h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Sign in'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
@@ -163,7 +186,7 @@ function renderLogin(message) {
       await api('/api/login', { method: 'POST', body: { key: input.value.trim() } });
       await start();
     } catch (err) {
-      error.textContent = err.status === 401 ? 'That key is not right.' : err.status === 429 ? tooMany : err.message;
+      error.textContent = err.status === 401 ? 'That key is not right. Check it and try again.' : err.status === 429 ? tooMany : err.message;
     }
   });
   const join = h('button', { cls: 'link', type: 'button', id: 'show-join' }, 'Join with an invitation code');
@@ -172,14 +195,16 @@ function renderLogin(message) {
   lost.addEventListener('click', () => renderReset());
   root.replaceChildren(
     h('main', { cls: 'login' },
-      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      mark(),
       h('h1', {}, 'Hale'),
       h('p', { cls: 'muted' }, 'Your Apple Health data, for your own agents.'),
       consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.'),
       form,
-      h('p', { cls: 'hint' }, 'If you run this server: the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
-      h('p', { cls: 'hint' }, 'Invited by someone who runs it? ', join),
-      h('p', { cls: 'hint' }, lost),
+      h('p', { cls: 'hint' }, join, ' · ', lost),
+      h('details', { cls: 'more' },
+        h('summary', {}, 'Where to find your key'),
+        h('p', { cls: 'hint more-body' }, 'If you run this server, the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '. If someone invited you, your key was shown once when you joined.'),
+      ),
       legalLinks(),
     ),
   );
@@ -196,17 +221,18 @@ const endedText = (ended) => (ended ? ` ${ended.keys} ${ended.keys === 1 ? 'key'
 // A member who lost their key asks the admin for a reset code and trades it here for a new
 // key. The server makes the key and shows it once, on the next screen.
 function renderReset() {
-  const codeInput = h('input', { id: 'reset-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Reset code', 'aria-label': 'Reset code' });
+  const codeInput = h('input', { id: 'reset-code', name: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true });
   const error = h('p', { cls: 'error', role: 'alert' });
   // On unless the member turns it off: a key someone else made while they had the account
   // would otherwise keep reading after the reset.
   const endAgents = h('input', { type: 'checkbox', id: 'reset-end-agents', checked: true });
   const form = h('form', { cls: 'login-form' },
-    codeInput,
-    h('label', { cls: 'check', for: 'reset-end-agents' }, endAgents, ' Also end every agent key, send key and connected agent'),
-    h('p', { cls: 'muted' }, END_AGENTS_WHY),
+    textField('Reset code', codeInput, error),
+    h('div', { cls: 'field' },
+      h('label', { cls: 'check', for: 'reset-end-agents' }, endAgents, h('span', {}, 'Also end every agent key, send key and connected agent')),
+      h('p', { cls: 'hint' }, END_AGENTS_WHY),
+    ),
     h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Get a new key'),
-    error,
   );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -222,7 +248,7 @@ function renderReset() {
   back.addEventListener('click', () => renderLogin(''));
   root.replaceChildren(
     h('main', { cls: 'login' },
-      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      mark(),
       h('h1', {}, 'I lost my key'),
       h('p', { cls: 'muted' }, 'Ask the person who runs this server for a reset code. It works once, for 24 hours. Enter it here and you get a new key. Your old key stops working and you are signed out everywhere. Your data stays.'),
       form,
@@ -237,11 +263,11 @@ function renderReset() {
 // Someone who was given an invitation code makes their account here. The server answers
 // with their key once, so the page does not move on until they say they saved it.
 function renderJoin(code) {
-  const codeInput = h('input', { id: 'join-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Invitation code', 'aria-label': 'Invitation code', value: code || null });
-  const nameInput = h('input', { id: 'join-name', type: 'text', autocomplete: 'name', required: true, maxlength: 40, placeholder: 'Your name', 'aria-label': 'Your name' });
+  const codeInput = h('input', { id: 'join-code', name: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, value: code || null });
+  const nameInput = h('input', { id: 'join-name', name: 'name', type: 'text', autocomplete: 'name', required: true, maxlength: 40 });
   const error = h('p', { cls: 'error', role: 'alert' });
   const consent = consentBlock('join-consent');
-  const form = h('form', { cls: 'login-form' }, codeInput, nameInput, consent.el, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Join'), error);
+  const form = h('form', { cls: 'login-form' }, textField('Invitation code', codeInput), textField('Your name', nameInput), consent.el, error, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Join'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
@@ -258,7 +284,7 @@ function renderJoin(code) {
   back.addEventListener('click', () => renderLogin(''));
   root.replaceChildren(
     h('main', { cls: 'login login-join' },
-      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      mark(),
       h('h1', {}, 'Join Hale'),
       h('p', { cls: 'muted' }, 'You get a place of your own on this server. Nobody else who signs in here can read your data, also not the person who invited you. Whoever runs the server itself could still read its disk.'),
       form,
@@ -276,7 +302,7 @@ function renderDataConsent() {
   const consent = consentBlock('data-consent', { admin });
   const error = h('p', { cls: 'error', role: 'alert' });
   const go = h('button', { cls: 'btn btn-primary btn-large', type: 'submit', id: 'consent-continue' }, 'Continue');
-  const form = h('form', { cls: 'login-form' }, consent.el, go, error);
+  const form = h('form', { cls: 'login-form' }, consent.el, error, go);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
@@ -300,7 +326,7 @@ function renderDataConsent() {
   });
   root.replaceChildren(
     h('main', { cls: 'login login-join' },
-      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      mark(),
       h('h1', {}, 'Your health data on this server'),
       h('p', { cls: 'muted' }, admin ? 'More than you now use this server, or it is run as a service. Hale asks everyone, once, to agree to the storing of their health data. That includes you.' : 'Hale now asks everyone, once, to agree to the storing of their health data. Nobody else who signs in here can read yours. Whoever runs the server itself could still read its disk.'),
       form,
@@ -325,13 +351,13 @@ function renderNewKey({ name, key, title = `Welcome, ${name}`, note = '' }) {
   });
   root.replaceChildren(
     h('main', { cls: 'login login-wide' },
-      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      mark(),
       h('h1', {}, title),
-      h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.', note),
+      h('p', { cls: 'notice is-warn', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.', note),
       copyField('Your key', key),
-      h('label', { cls: 'check', for: 'key-saved' }, saved, ' I saved my key somewhere safe'),
-      go,
+      h('label', { cls: 'check', for: 'key-saved' }, saved, h('span', {}, 'I saved my key somewhere safe')),
       error,
+      go,
     ),
   );
 }
@@ -345,7 +371,7 @@ const consentQuery = location.pathname === '/oauth/authorize' ? location.search 
 // Shows who is asking and what they get, and waits for the person to approve or refuse.
 // Everything the app says about itself is put on the page as text.
 async function renderConsent() {
-  const frame = (...body) => root.replaceChildren(h('main', { cls: 'login login-wide consent' }, h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }), ...body));
+  const frame = (...body) => root.replaceChildren(h('main', { cls: 'login login-wide consent' }, mark(), ...body));
   let info;
   try {
     info = await api('/api/oauth/consent', { method: 'POST', body: { query: consentQuery } });
@@ -386,11 +412,11 @@ async function renderConsent() {
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person),
     ),
-    h('p', { cls: 'notice' }, info.loopback
+    h('p', { cls: 'notice is-warn' }, info.loopback
       ? 'This app runs on the computer your browser is on, and Hale cannot check which app it is. The name above is what it says about itself. Approve only if you started this yourself a moment ago.'
       : 'The name above is what the app says about itself. Approve only if you started this yourself and the address above belongs to that app.'),
-    h('div', { cls: 'consent-actions' }, refuse, approve),
     error,
+    h('div', { cls: 'consent-actions' }, refuse, approve),
     h('p', { cls: 'hint' }, 'You can end this at any time under Connections. ', other),
     legalLinks(),
   );
@@ -467,7 +493,7 @@ function pairPanel({ onPaired } = {}) {
         h('li', {}, h('strong', {}, 'Point your iPhone camera at the code.'), ' ', h('span', { cls: 'muted' }, 'Tap the link that appears. iOS then asks what Hale may read from Health: the app sends every kind you allow there.')),
       ),
       openLink,
-      h('div', { cls: 'manual' }, h('div', { cls: 'muted' }, 'Or type it in the app'), h('div', { cls: 'manual-grid' }, h('span', {}, 'Server'), serverLine, h('span', {}, 'Code'), codeLine)),
+      h('div', { cls: 'manual' }, h('div', { cls: 'field-label' }, 'Or type it in the app'), h('div', { cls: 'manual-grid' }, h('span', {}, 'Server'), serverLine, h('span', {}, 'Code'), codeLine)),
       reachLine,
       statusLine,
     ),
@@ -553,7 +579,7 @@ const LINKS = {
 function linkPanel(scope, { onCreated } = {}) {
   const def = LINKS[scope];
   const body = h('div', { cls: 'agent-body' });
-  const reach = scope === 'read' && state.status.reach !== 'public' && h('p', { cls: 'notice' }, 'Assistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet. The README shows a free way to add it; links you create now keep working afterwards.');
+  const reach = scope === 'read' && state.status.reach !== 'public' && h('p', { cls: 'notice is-warn' }, 'Assistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet. The README shows a free way to add it; links you create now keep working afterwards.');
   const name = h('input', { type: 'text', placeholder: def.placeholder, 'aria-label': 'Name', maxlength: 40, autocomplete: 'off' });
   const create = h('button', { cls: 'btn btn-primary', type: 'submit' }, def.button);
   const error = h('p', { cls: 'error', role: 'alert' });
@@ -694,10 +720,10 @@ const PILLARS = {
       f.exercise_min_7d != null ? [num(f.exercise_min_7d), 'min in 7 days']
       : f.steps_avg_7d != null ? [num(f.steps_avg_7d), 'steps per day']
       : f.steps_today != null ? [num(f.steps_today), 'steps today']
-      : [num(f.vo2max, 1), 'VO₂max'],
+      : [num(f.vo2max, 1), metricName('vo2max')],
     sub: (f) => {
       const steps = f.steps_avg_7d != null ? `${num(f.steps_avg_7d)} steps a day` : f.steps_today != null && `${num(f.steps_today)} steps today`;
-      const fitness = f.vo2max != null && `VO₂max ${num(f.vo2max, 1)}`;
+      const fitness = f.vo2max != null && `${metricName('vo2max')} ${num(f.vo2max, 1)}`;
       if (f.exercise_min_7d != null) return [steps, fitness];
       if (steps) return [fitness];
       return [f.vo2max_change_pct != null ? `${signed(f.vo2max_change_pct, 1)}% vs 2–5 months ago` : 'Trend needs more history'];
@@ -710,10 +736,10 @@ const PILLARS = {
     chart: (s) => weekDots(s),
   },
   recovery: {
-    value: (f) => (f.hrv_7d_ms != null ? [num(f.hrv_7d_ms), 'ms HRV'] : [num(f.resting_hr_7d), 'bpm resting']),
+    value: (f) => (f.hrv_7d_ms != null ? [num(f.hrv_7d_ms), `ms ${metricName('hrv')}`] : [num(f.resting_hr_7d), 'bpm resting']),
     sub: (f) => [
       f.hrv_change_pct != null ? `${signed(f.hrv_change_pct)}% vs your baseline` : f.hrv_7d_ms != null && 'Baseline needs 14 days',
-      f.hrv_7d_ms != null && f.resting_hr_7d != null && `resting HR ${f.resting_hr_7d}${f.resting_hr_delta != null ? ` (${signed(Math.round(f.resting_hr_delta))})` : ''}`,
+      f.hrv_7d_ms != null && f.resting_hr_7d != null && `resting heart rate ${f.resting_hr_7d}${f.resting_hr_delta != null ? ` (${signed(Math.round(f.resting_hr_delta))})` : ''}`,
     ],
     chart: (s) => sparkline(seriesOf(seriesOf('hrv').length > 1 ? 'hrv' : 'resting_hr'), s),
   },
@@ -765,7 +791,7 @@ function renderToday() {
 
   return h('main', { cls: 'page' },
     head,
-    behind && h('p', { cls: 'notice' }, `No data since ${asOf}. Open Hale on your iPhone to sync.`),
+    behind && h('p', { cls: 'notice is-warn' }, `No data since ${asOf}. Open Hale on your iPhone to sync.`),
     !behind && h('section', {}, h('h2', { cls: 'section-title' }, 'Focus today'), h('ol', { cls: 'focus' }, focus)),
     h('section', {}, h('h2', { cls: 'section-title' }, behind ? `Pillars on ${asOf}` : 'Pillars'), h('ul', { cls: 'list' }, rows)),
     h('details', { cls: 'agent-view' }, h('summary', {}, 'What your agent sees'), h('pre', {}, b.text)),
@@ -777,13 +803,12 @@ function renderToday() {
 function renderConnections() {
   const row = (t) =>
     h('li', { cls: 'conn' },
-      h('span', { cls: `avatar ${t.scope}`, 'aria-hidden': 'true' }, t.name.slice(0, 1).toUpperCase()),
       h('div', { cls: 'conn-main' },
         h('div', { cls: 'conn-name' }, t.name),
         h('div', { cls: 'conn-meta' }, t.scope === 'write' ? 'Can only send data' : 'Can only read', ' · ', t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'),
       ),
       h('button', {
-        cls: 'btn btn-small btn-quiet-danger', type: 'button',
+        cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Revoke ${t.name}`,
         onclick: async () => {
           if (!confirm(`Revoke access for “${t.name}”? It stops working immediately.`)) return;
           await api(`/api/tokens/${t.id}`, { method: 'DELETE' });
@@ -791,9 +816,9 @@ function renderConnections() {
         },
       }, 'Revoke'),
     );
-  const group = (title, hint, tokens, button, emptyText) =>
+  const group = (title, tokens, button, emptyText) =>
     h('section', {},
-      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, title), h('p', { cls: 'muted small' }, hint)), button),
+      h('div', { cls: 'section-row' }, h('h2', { cls: 'section-title' }, title), button),
       tokens.length ? h('ul', { cls: 'list' }, tokens.map(row)) : h('div', { cls: 'empty empty-small' }, emptyText),
     );
 
@@ -816,7 +841,6 @@ function renderConnections() {
   // Agents that signed in through OAuth: the name the app gave, when it connected, when it last read.
   const agentRow = (a) =>
     h('li', { cls: 'conn' },
-      h('span', { cls: 'avatar read', 'aria-hidden': 'true' }, a.name.slice(0, 1).toUpperCase()),
       h('div', { cls: 'conn-main' },
         h('div', { cls: 'conn-name' }, a.name),
         h('div', { cls: 'conn-meta' }, 'Can only read', ' · ', `connected ${new Date(a.created * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`, ' · ', a.last_used ? `last used ${ago(a.last_used)}` : 'not used yet'),
@@ -831,7 +855,7 @@ function renderConnections() {
       }, 'Revoke'),
     );
   const agents = state.status.agents || [];
-  const keyLinks = h('input', { type: 'checkbox', id: 'key-in-link', checked: state.status.key_in_link !== 'off' });
+  const keyLinks = h('input', { type: 'checkbox', role: 'switch', cls: 'switch', id: 'key-in-link', checked: state.status.key_in_link !== 'off' });
   const keyLinksNote = h('span', { cls: 'saved', 'aria-live': 'polite' });
   keyLinks.addEventListener('change', async () => {
     try {
@@ -849,15 +873,16 @@ function renderConnections() {
   const tokens = state.status.tokens;
   return h('main', { cls: 'page' },
     h('header', { cls: 'page-head' }, h('h1', {}, 'Connections')),
-    group('Sources', 'Where your measurements come from. A source can only send.', tokens.filter((t) => t.scope === 'write'), h('div', { cls: 'actions' }, linkBtn('Other source', 'Other source', 'write'), pairBtn), 'No source connected yet.'),
+    group('Sources', tokens.filter((t) => t.scope === 'write'), h('div', { cls: 'actions' }, linkBtn('Other source', 'Other source', 'write'), pairBtn), 'No source connected yet.'),
     h('section', { id: 'connected-agents' },
-      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, 'Connected agents'), h('p', { cls: 'muted small' }, 'Agents that signed in and that you approved. Each can only read, and you can revoke each one on its own.')), linkBtn('Connect agent', 'Connect an agent', 'read')),
+      h('div', { cls: 'section-row' }, h('h2', { cls: 'section-title' }, 'Connected agents'), linkBtn('Connect agent', 'Connect an agent', 'read')),
       agents.length ? h('ul', { cls: 'list' }, agents.map(agentRow)) : h('div', { cls: 'empty empty-small' }, 'No agent has signed in yet.'),
     ),
     h('section', { id: 'agent-keys' },
-      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, 'Agent keys'), h('p', { cls: 'muted small' }, 'The older way, for agents that cannot sign in: a key that can only read.'))),
-      tokens.some((t) => t.scope === 'read') ? h('ul', { cls: 'list' }, tokens.filter((t) => t.scope === 'read').map(row)) : h('div', { cls: 'empty empty-small' }, 'No agent key.'),
+      h('h2', { cls: 'section-title' }, 'Agent keys'),
+      h('p', { cls: 'muted small' }, 'For agents that cannot sign in. A key can only read.'),
       h('ul', { cls: 'list' },
+        tokens.filter((t) => t.scope === 'read').map(row),
         h('li', { cls: 'setting' },
           h('div', { cls: 'setting-main' },
             h('label', { cls: 'setting-name', for: 'key-in-link' }, 'Allow links with a key in them'),
@@ -952,13 +977,12 @@ function renderSettings() {
   const isMember = state.me?.role === 'member';
   const leave = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', id: 'remove-account' }, 'Remove');
   leave.addEventListener('click', () => {
-    const key = h('input', { type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your key', 'aria-label': 'Your key' });
+    const key = h('input', { id: 'remove-key', name: 'key', type: 'password', autocomplete: 'current-password', required: true });
     const error = h('p', { cls: 'error', role: 'alert' });
     const form = h('form', { cls: 'stack' },
       h('p', {}, 'This deletes your account and everything stored for you on this server: readings, keys and connections. It cannot be undone. Take an export first if you want to keep your data.'),
-      key,
-      h('button', { cls: 'btn btn-danger', type: 'submit' }, 'Remove my account and data'),
-      error,
+      textField('Your key', key, error),
+      h('div', { cls: 'consent-actions' }, h('button', { cls: 'btn btn-danger', type: 'submit' }, 'Remove my account and data')),
     );
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -979,23 +1003,24 @@ function renderSettings() {
   // A member replaces their own key; it asks for the one they have. The new key is shown once.
   const changeKey = h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key' }, 'Change');
   changeKey.addEventListener('click', () => {
-    const key = h('input', { type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your current key', 'aria-label': 'Your current key' });
+    const key = h('input', { id: 'current-key', name: 'key', type: 'password', autocomplete: 'current-password', required: true });
     const error = h('p', { cls: 'error', role: 'alert' });
     const endAgents = h('input', { type: 'checkbox', id: 'key-end-agents' });
     const form = h('form', { cls: 'stack' },
       h('p', {}, 'You get a new key, shown once. Your current key stops working and you are signed out on your other devices. Your data stays, and so do your connections unless you tick the box.'),
-      key,
-      h('label', { cls: 'check', for: 'key-end-agents' }, endAgents, ' Also end every agent key, send key and connected agent'),
-      h('p', { cls: 'muted' }, END_AGENTS_WHY),
-      h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Make a new key'),
-      error,
+      textField('Your current key', key, error),
+      h('div', { cls: 'field' },
+        h('label', { cls: 'check', for: 'key-end-agents' }, endAgents, h('span', {}, 'Also end every agent key, send key and connected agent')),
+        h('p', { cls: 'hint' }, END_AGENTS_WHY),
+      ),
+      h('div', { cls: 'consent-actions' }, h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Make a new key')),
     );
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
         const made = await api('/api/account/key', { method: 'POST', body: { key: key.value.trim(), end_agents: endAgents.checked } });
         form.replaceChildren(
-          h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ` It is how you sign in from now on, and it is shown this one time.${endedText(made.ended)}`),
+          h('p', { cls: 'notice is-warn', role: 'status' }, h('strong', {}, 'Save this key now.'), ` It is how you sign in from now on, and it is shown this one time.${endedText(made.ended)}`),
           copyField('Your new key', made.key, { secret: true }),
         );
         state.me = await api('/api/me').catch(() => state.me);
@@ -1028,7 +1053,7 @@ function renderSettings() {
       h('h2', { cls: 'section-title' }, 'Data'),
       h('p', { cls: 'muted small' }, summary),
       h('ul', { cls: 'list' },
-        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Import Health export'), importState), file, h('label', { cls: 'btn btn-small', for: 'export-file' }, 'Choose file')),
+        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Import Health export'), importState), h('span', { cls: 'file-pick' }, file, h('label', { cls: 'btn btn-small', for: 'export-file' }, 'Choose file'))),
         h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Delete all health data'), h('div', { cls: 'setting-sub' }, 'Removes every stored measurement from this server. Your account, your keys and the record of your consent stay.')), wipe),
       ),
     ),
@@ -1059,21 +1084,25 @@ function render() {
     return;
   }
   const current = route();
+  document.title = `${PAGE_TITLES[current]} · Hale`;
   const link = (id, label) => h('a', { href: id === 'today' ? '#/' : `#/${id}`, cls: current === id ? 'is-active' : '', 'aria-current': current === id ? 'page' : null }, label);
   // Plain HTTP is fine on a home network, but not for an address the whole internet can reach.
   const insecure = location.protocol !== 'https:' && state.status.reach === 'public';
   root.replaceChildren(
     h('div', { cls: 'shell' },
+      h('button', { cls: 'btn skip-link', type: 'button', onclick: () => root.querySelector('main')?.focus() }, 'Skip to content'),
       h('header', { cls: 'top' },
         h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 22, height: 22 }), 'Hale'),
         h('nav', { 'aria-label': 'Main' }, link('today', 'Today'), link('data', 'Data'), link('sources', 'Sources'), link('connections', 'Connections'), link('settings', 'Settings')),
       ),
       views.attention(),
-      insecure && h('p', { cls: 'notice notice-bar' }, 'This address is public but not served over HTTPS, so keys and health data travel unprotected. Put HTTPS in front of the server.'),
+      insecure && h('p', { cls: 'notice is-warn' }, 'This address is public but not served over HTTPS, so keys and health data travel unprotected. Put HTTPS in front of the server.'),
       current === 'data' ? views.renderData() : current === 'sources' ? views.renderSources() : current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings() : renderToday(),
       h('footer', { cls: 'foot' }, legalLinks()),
     ),
   );
+  // Not a stop for the Tab key, but a place focus can be sent to.
+  root.querySelector('main')?.setAttribute('tabindex', '-1');
 }
 
 async function refresh(force = false) {
@@ -1128,7 +1157,20 @@ async function start() {
 
 window.addEventListener('hashchange', () => {
   if (location.hash.startsWith('#key=') || location.hash.startsWith('#join=')) start();
-  else if (state.status && !state.onboarding && !askingConsent) render();
+  else if (state.status && !state.onboarding && !askingConsent) {
+    render();
+    // A new page starts at its top, and a screen reader starts reading there.
+    scrollTo(0, 0);
+    root.querySelector('main')?.focus({ preventScroll: true });
+  }
+});
+// When the system switches between light and dark, every colour changes at once. Colour
+// transitions are held for that moment, so the page does not smear from one to the other.
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  const page = document.documentElement;
+  page.classList.add('no-transitions');
+  void document.body.offsetHeight;
+  requestAnimationFrame(() => requestAnimationFrame(() => page.classList.remove('no-transitions')));
 });
 setInterval(() => {
   if (state.status && document.visibilityState === 'visible') refresh().catch(() => {});
