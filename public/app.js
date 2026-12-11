@@ -85,10 +85,43 @@ function openDialog(title, body, { onClose } = {}) {
   return { close };
 }
 
+// ------------------------------------------------- the papers, and consent
+
+// The privacy statement, the terms and the security page are pages of this server. They open
+// next to this one, so a half-filled form is not lost.
+const paper = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
+const legalLinks = () => h('p', { cls: 'legal' }, paper('/privacy', 'Privacy statement'), ' · ', paper('/terms', 'Terms'), ' · ', paper('/security', 'Security'));
+
+const CONSENT_MISSING = 'Hale stores health data only with your consent. Tick the box to agree.';
+
+// What a person is told before they agree, and the box they tick. Never ticked for them.
+//   admin  the person runs this server, so there is no account of theirs to remove
+function consentBlock(id, { admin = false } = {}) {
+  const box = h('input', { type: 'checkbox', id });
+  const el = h('div', { cls: 'consent-data' },
+    h('p', {}, h('strong', {}, 'What Hale stores for you on this server')),
+    h('ul', { cls: 'plain consent-facts' },
+      h('li', {}, 'The health data your sources send: from the iPhone app every kind you allow in Apple Health, with sleep and workouts, and what you connect or upload yourself. When you allow them, that includes kinds that say a lot about a person, such as the cycle log, pregnancy, blood glucose and blood pressure.'),
+      h('li', {}, 'With each reading: the time, the unit and the device or app that measured it. A device name can hold a first name.'),
+      h('li', {}, 'Day values Hale works out from it, a log of deliveries, and your settings.'),
+      h('li', {}, 'Your name, when you agreed here and to which version of the privacy statement. Keys are kept as hashes.'),
+    ),
+    h('p', {}, 'It is kept in a database file of your own until you remove it. The agents you connect can read it; nobody else who signs in here can.'),
+    h('p', {}, admin
+      ? 'You can take your consent back at any time. You run this server, so that means deleting all health data under Settings, or the data folder of the server.'
+      : 'You can take your consent back at any time by removing your account under Settings. That deletes everything stored for you.'),
+    h('p', {}, 'The details are in the ', paper('/privacy', 'privacy statement'), ' and the ', paper('/terms', 'terms'), '.'),
+    h('label', { cls: 'check consent-check', for: id }, box, h('span', {}, 'I agree that Hale stores and processes my health data on this server, as the privacy statement describes.')),
+  );
+  return { el, box };
+}
+
 // ------------------------------------------------------------------ state
 
 const root = document.getElementById('root');
 const state = { status: null, briefing: null, health: null, me: null, series: [], strengthDays: new Set(), onboarding: null };
+// True while the screen that asks for consent is up: nothing draws over it.
+let askingConsent = false;
 let cleanup = null;
 // Things a page starts (timers, observers) and must stop when it is drawn again.
 const cleanups = [];
@@ -144,6 +177,7 @@ function renderLogin(message) {
       form,
       h('p', { cls: 'hint' }, 'If you run this server: the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
       h('p', { cls: 'hint' }, 'Invited by someone who runs it? ', join),
+      legalLinks(),
     ),
   );
   input.focus();
@@ -157,12 +191,15 @@ function renderJoin(code) {
   const codeInput = h('input', { id: 'join-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Invitation code', 'aria-label': 'Invitation code', value: code || null });
   const nameInput = h('input', { id: 'join-name', type: 'text', autocomplete: 'name', required: true, maxlength: 40, placeholder: 'Your name', 'aria-label': 'Your name' });
   const error = h('p', { cls: 'error', role: 'alert' });
-  const form = h('form', { cls: 'login-form' }, codeInput, nameInput, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Join'), error);
+  const consent = consentBlock('join-consent');
+  const form = h('form', { cls: 'login-form' }, codeInput, nameInput, consent.el, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Join'), error);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
+    // The server refuses a join without it as well.
+    if (!consent.box.checked) return void (error.textContent = CONSENT_MISSING);
     try {
-      const joined = await api('/api/join', { method: 'POST', body: { code: codeInput.value.trim(), name: nameInput.value.trim() } });
+      const joined = await api('/api/join', { method: 'POST', body: { code: codeInput.value.trim(), name: nameInput.value.trim(), consent: true } });
       renderNewKey(joined);
     } catch (err) {
       error.textContent = err.status === 401 ? 'That code is not right, was used already or has expired. Ask for a new one.' : err.status === 429 ? 'Too many attempts. Try again later.' : err.status === 404 ? 'This server does not take new people.' : err.message;
@@ -171,15 +208,55 @@ function renderJoin(code) {
   const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
   back.addEventListener('click', () => renderLogin(''));
   root.replaceChildren(
-    h('main', { cls: 'login' },
+    h('main', { cls: 'login login-join' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
       h('h1', {}, 'Join Hale'),
       h('p', { cls: 'muted' }, 'You get a place of your own on this server. Nobody else who signs in here can read your data, also not the person who invited you. Whoever runs the server itself could still read its disk.'),
       form,
       h('p', { cls: 'hint' }, 'Already joined? ', back),
+      legalLinks(),
     ),
   );
   (code ? nameInput : codeInput).focus();
+}
+
+// Someone who was on this server before consent was asked sees this once, after signing in.
+function renderDataConsent() {
+  askingConsent = true;
+  const admin = state.me?.role === 'admin';
+  const consent = consentBlock('data-consent', { admin });
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const go = h('button', { cls: 'btn btn-primary btn-large', type: 'submit', id: 'consent-continue' }, 'Continue');
+  const form = h('form', { cls: 'login-form' }, consent.el, go, error);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    if (!consent.box.checked) return void (error.textContent = CONSENT_MISSING);
+    try {
+      const done = await api('/api/consent', { method: 'POST', body: { consent: true } });
+      state.me = { ...state.me, consent: done.consent };
+      askingConsent = false;
+      render();
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  });
+  const out = h('button', { cls: 'link', type: 'button' }, 'Sign out');
+  out.addEventListener('click', async () => {
+    await api('/api/logout', { method: 'POST', body: {} });
+    askingConsent = false;
+    renderLogin('');
+  });
+  root.replaceChildren(
+    h('main', { cls: 'login login-join' },
+      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      h('h1', {}, 'Your health data on this server'),
+      h('p', { cls: 'muted' }, admin ? 'More than you now use this server, or it is run as a service. Hale asks everyone, once, to agree to the storing of their health data. That includes you.' : 'Hale now asks everyone, once, to agree to the storing of their health data. Nobody else who signs in here can read yours. Whoever runs the server itself could still read its disk.'),
+      form,
+      h('p', { cls: 'hint' }, 'Not now? ', out),
+      legalLinks(),
+    ),
+  );
 }
 
 function renderNewKey({ name, key }) {
@@ -264,6 +341,7 @@ async function renderConsent() {
     h('div', { cls: 'consent-actions' }, refuse, approve),
     error,
     h('p', { cls: 'hint' }, 'You can end this at any time under Connections. ', other),
+    legalLinks(),
   );
 }
 
@@ -335,7 +413,7 @@ function pairPanel({ onPaired } = {}) {
       h('ol', { cls: 'steps' },
         h('li', {}, h('strong', {}, 'Install Hale on your iPhone.'), ' ',
           appUrl ? h('a', { href: appUrl, target: '_blank', rel: 'noopener' }, 'Get the app') : h('span', { cls: 'muted' }, 'Build it once from the ios folder; the README shows how.')),
-        h('li', {}, h('strong', {}, 'Point your iPhone camera at the code.'), ' ', h('span', { cls: 'muted' }, 'Tap the link that appears and allow access to Health.')),
+        h('li', {}, h('strong', {}, 'Point your iPhone camera at the code.'), ' ', h('span', { cls: 'muted' }, 'Tap the link that appears. iOS then asks what Hale may read from Health: the app sends every kind you allow there.')),
       ),
       openLink,
       h('div', { cls: 'manual' }, h('div', { cls: 'muted' }, 'Or type it in the app'), h('div', { cls: 'manual-grid' }, h('span', {}, 'Server'), serverLine, h('span', {}, 'Code'), codeLine)),
@@ -489,7 +567,7 @@ function renderOnboarding() {
     return h('main', { cls: 'onboarding' },
       dots,
       h('h1', {}, 'Connect your iPhone'),
-      h('p', { cls: 'lead' }, 'Hale sends the few Apple Health measurements behind your four pillars to this server. Nothing else leaves your phone.'),
+      h('p', { cls: 'lead' }, 'The Hale app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts and the name of the device that measured it. What you do not allow there stays on your phone.'),
       h('div', { cls: 'card' }, panel.el),
       h('div', { cls: 'onboarding-foot' }, skip, next),
     );
@@ -838,6 +916,9 @@ function renderSettings() {
     openDialog('Remove your account', form);
     key.focus();
   });
+  // The record of consent, for whoever gave it: when, and for which version of the statement.
+  const given = state.me?.consent;
+  const agreed = given?.given_at ? `You agreed to the storing of your health data on ${new Date(given.given_at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}, with version ${given.version} of the privacy statement.` : null;
   const signOut = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   signOut.addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST', body: {} });
@@ -863,8 +944,8 @@ function renderSettings() {
     h('section', {},
       h('h2', { cls: 'section-title' }, 'Session'),
       h('ul', { cls: 'list' },
-        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.')), signOut),
-        isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Remove my account'), h('div', { cls: 'setting-sub' }, 'Deletes your account and everything stored for you on this server.')), leave),
+        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.'), agreed && h('div', { cls: 'setting-sub', id: 'consent-record' }, agreed)), signOut),
+        isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Remove my account'), h('div', { cls: 'setting-sub' }, 'Deletes your account and everything stored for you on this server. This is also how you take back your consent.')), leave),
       ),
     ),
   );
@@ -873,6 +954,7 @@ function renderSettings() {
 // ------------------------------------------------------------------ shell
 
 function render() {
+  if (askingConsent) return;
   cleanup?.();
   cleanup = null;
   cleanups.splice(0).forEach((fn) => fn());
@@ -893,6 +975,7 @@ function render() {
       views.attention(),
       insecure && h('p', { cls: 'notice notice-bar' }, 'This address is public but not served over HTTPS, so keys and health data travel unprotected. Put HTTPS in front of the server.'),
       current === 'data' ? views.renderData() : current === 'sources' ? views.renderSources() : current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings() : renderToday(),
+      h('footer', { cls: 'foot' }, legalLinks()),
     ),
   );
 }
@@ -927,12 +1010,14 @@ async function start() {
     return renderLogin(err.status === 401 ? '' : 'The server cannot be reached. Try again in a moment.');
   }
   if (!hasData() && state.status.tokens.length === 0 && !(state.status.agents || []).length && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
+  askingConsent = false;
+  if (state.me?.consent?.needed) return renderDataConsent();
   render();
 }
 
 window.addEventListener('hashchange', () => {
   if (location.hash.startsWith('#key=') || location.hash.startsWith('#join=')) start();
-  else if (state.status && !state.onboarding) render();
+  else if (state.status && !state.onboarding && !askingConsent) render();
 });
 setInterval(() => {
   if (state.status && document.visibilityState === 'visible') refresh().catch(() => {});

@@ -65,6 +65,9 @@ const app = createApp({
   // Behind a proxy the caller's address is in a header. Anyone can write that header, so it
   // is only believed when the server is told a proxy is there.
   trustProxy: process.env.TRUST_PROXY === '1',
+  // Run as a service for other people: consent is asked of everyone, and the admin hears it
+  // while the privacy statement is unfinished.
+  hosted: process.env.HOSTED === '1',
 });
 
 const scheduler = startScheduler({ people: accounts, secrets, log: (line) => logger.warn(line) });

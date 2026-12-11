@@ -25,7 +25,7 @@ Hale keeps the health data you send it and shows it to you and to the AI agents 
 
 ## Your account
 
-- You need an invitation to make an account. <!-- verify at release -->
+- You need an invitation to make an account.
 - An account is for one person and holds that person's data only. Do not send another person's health data to your account.
 - You must be [DECISION: minimum age] or older.
 - A link or key that gives access is like a password. Whoever has it can use it until you revoke it. Keep it to yourself and revoke it under *Connections* when it may have leaked.
@@ -49,8 +49,8 @@ To report a weakness you found, see [security.md](security.md).
 ## Your data stays yours
 
 - You keep all rights to your data. We use it only to run the service for you, as the [privacy statement](privacy.md) says.
-- You can take out everything at any time with *Settings › Export*. <!-- verify at release -->
-- You can remove your account and everything in it at any time with *Settings › Remove account*. <!-- verify at release -->
+- You can take out your data at any time with *Settings › Export everything*.
+- You can remove your account and everything in it at any time with *Settings › Remove my account*.
 
 ## Availability
 
@@ -64,7 +64,7 @@ To report a weakness you found, see [security.md](security.md).
 
 ## Ending
 
-- You can stop at any time by removing your account. <!-- verify at release -->
+- You can stop at any time by removing your account.
 - We may end or pause an account that breaks these terms. Where we can, we warn first and give you time to take out your data.
 
 ## Liability

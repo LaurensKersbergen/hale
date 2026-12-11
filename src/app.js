@@ -7,6 +7,7 @@ import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, snapshot, syncStatus } from './archive.js';
 import { healthReport } from './health.js';
+import { LEGAL_PAGES, createLegal } from './legal.js';
 import * as logger from './log.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
@@ -124,6 +125,13 @@ function installOfOne(db, auth) {
     redeemPairing: (code, name, now, client) => auth.redeemPairing(code, name, now, client),
     acquireById: handle,
     acquireByToken: handle,
+    peopleCount: () => 1,
+    // With one person the record of consent sits in their own settings.
+    consentOf: () => db.getSetting('consent', null),
+    recordConsent(_user, version, now = Date.now()) {
+      db.setSetting('consent', { at: Math.floor(now / 1000), version: String(version).slice(0, 40) });
+      return db.getSetting('consent', null);
+    },
   };
 }
 
@@ -137,8 +145,19 @@ function installOfOne(db, auth) {
 //   oauthRateLimit  requests per minute from one address to the sign-in addresses for agents:
 //               { discovery, authorize, token, register }
 //   clientDocuments  looks up an OAuth client by the address of its metadata document
-export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, clientDocuments = createDocumentClients() }) {
+//   hosted      this server is run as a service for other people (HOSTED=1): everyone is asked
+//               for consent, also when one person is here, and the admin is told while the
+//               privacy statement is unfinished
+//   legal       the privacy statement, the terms and the security page (src/legal.js)
+export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, clientDocuments = createDocumentClients(), hosted = false, legal = createLegal() }) {
   const people = accounts || installOfOne(db, auth);
+  // Consent for health data: when it was given and for which version of the privacy statement.
+  // It is asked of whoever has no record yet, on a server with more than one person or a
+  // hosted one. Someone who runs Hale for themselves alone is not asked.
+  const consentState = (user) => {
+    const given = people.consentOf(user);
+    return { given_at: given?.at ?? null, version: given?.version ?? null, current_version: legal.privacy().version, needed: !given && (hosted || people.peopleCount() > 1) };
+  };
   const limiter = createRateLimiter({ max: rateLimit });
   const oauthLimits = { ...OAUTH_PER_MINUTE, ...oauthRateLimit };
   const oauthLimiters = Object.fromEntries(Object.entries(oauthLimits).map(([kind, max]) => [kind, createRateLimiter({ max })]));
@@ -253,6 +272,12 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // For the host's health check: says the server is up and which version it is, nothing more.
     if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true, version: VERSION });
     if (method === 'GET' && path === '/openapi.json') return send(res, 200, openapi(baseUrl(req)));
+    // The privacy statement, the terms and the security page, for anyone, signed in or not.
+    if (method === 'GET' && LEGAL_PAGES[path]) {
+      const html = legal.page(path);
+      if (html == null) throw new HttpError(404, 'Not found.');
+      return send(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+    }
 
     // --- agents: MCP -------------------------------------------------------
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
@@ -375,11 +400,14 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // to save first.
     if (method === 'POST' && path === '/api/join' && people.multi) {
       sameOrigin(req);
-      const { code, name } = await readJson(req, MAX_BODY_SIGNED_OUT);
-      const result = people.join(code, name, clientAddress(req));
+      // consent must be exactly true: the box for health data on the join screen, ticked by
+      // the person. It is stored with the moment and the version of the privacy statement.
+      const { code, name, consent } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      const result = people.join(code, name, clientAddress(req), Date.now(), { consent: consent === true ? legal.privacy().version : null });
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
       if (result.error === 'name') throw new HttpError(400, 'Give a name of 1 to 40 characters.');
       if (result.error === 'reserved') throw new HttpError(409, 'That name is kept for the admin of this server. Choose another name.');
+      if (result.error === 'consent') throw new HttpError(400, 'Hale stores health data only with your consent. Tick the box to agree, or do not join.');
       if (result.error) throw new HttpError(401, 'This invitation code is wrong, used or has expired.');
       logger.info('a person joined', { people: people.serverSummary().people });
       return send(res, 201, { ok: true, name: result.user.name, key: result.key });
@@ -418,7 +446,16 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       const { db, auth, grants, user } = need(identify(req), 'owner');
       if (method !== 'GET') sameOrigin(req);
 
-      if (method === 'GET' && path === '/api/me') return send(res, 200, user ? { name: user.name, role: user.role } : { name: 'Owner', role: 'admin' });
+      if (method === 'GET' && path === '/api/me') return send(res, 200, { ...(user ? { name: user.name, role: user.role } : { name: 'Owner', role: 'admin' }), consent: consentState(user) });
+
+      // Someone who was here before consent was asked gives it once, on the screen the page
+      // shows them. Taking it back is removing the account, so there is no call for that.
+      if (method === 'POST' && path === '/api/consent') {
+        const { consent } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        if (consent !== true) throw new HttpError(400, 'Hale stores health data only with your consent. Tick the box to agree.');
+        if (!people.consentOf(user)) people.recordConsent(user, legal.privacy().version);
+        return send(res, 200, { ok: true, consent: consentState(user) });
+      }
 
       // A person removes their own account and everything stored for them. It asks for
       // their key again, so an open browser tab is not enough.
@@ -509,6 +546,15 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         // A member sees their own data only; the disk and the number of people are the admin's.
         const isAdmin = !user || user.role === 'admin';
         const report = healthReport({ db, dataDir: dataDir || tmpdir(), file: db.path, version: VERSION, owner: user?.id ?? null, disk: isAdmin });
+        // Whoever runs a hosted server hears it while the privacy statement is unfinished.
+        if (isAdmin && hosted) {
+          const privacy = legal.privacy();
+          report.privacy = privacy;
+          if (privacy.open_decisions !== 0) {
+            report.problems.push(privacy.open_decisions == null ? 'The privacy statement is missing: docs/privacy.md was not found.' : `The privacy statement still has open decisions (${privacy.open_decisions}). Fill in every [DECISION] in docs/privacy.md before people join.`);
+            report.ok = false;
+          }
+        }
         return send(res, 200, people.multi && isAdmin ? { ...report, server: people.serverSummary() } : report);
       }
       if (method === 'GET' && path === '/api/sync-runs') {

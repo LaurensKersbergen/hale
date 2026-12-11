@@ -27,7 +27,7 @@ Fixes go into the newest release. [DECISION: whether older versions get fixes]
 | The session cookie | Signed with a secret derived from the owner key. `HttpOnly`, `SameSite=Strict`, and `Secure` on HTTPS. Valid for 30 days. | `src/auth.js`, `src/app.js` |
 | The key on the iPhone | In the iOS Keychain, readable after the first unlock, on that device only. It can send data and nothing else. | `ios/Hale/Connection.swift` |
 | Backups | Encrypted with AES-256 (openssl, PBKDF2) only when `BACKUP_PASSPHRASE` is set. | `scripts/backup.sh` |
-| Agent sign-in | Through OAuth. An agent gets a token of its own, and no key sits in a link. <!-- verify at release --> | |
+| Agent sign-in | Through OAuth. An agent gets a token of its own, stored as a hash, and no key sits in a link. A link with a key in it still exists for agents that cannot sign in; a person can turn those off under *Connections*. | `src/oauth.js`, `src/routes/oauth.js` |
 
 ## What is not encrypted
 
@@ -35,7 +35,7 @@ Be clear about this before you trust Hale with your data.
 
 - **The database file at rest.** Readings, stored payloads, the delivery log, settings and the address of a connected Google account are plain SQLite. Payloads are compressed, not encrypted. Anyone who can read the disk can read them. That includes the operator and the host. Encrypt the disk if you run a server yourself. For the hosted service: [DECISION: whether the host encrypts the disk at rest, with a link to where the host says so].
 - **The owner key and the master key.** They are plain values, in the host's variables or in the files `owner-key` and `master-key` in the data folder (readable by the service user only). When the master key file sits next to the database, a copy of the whole data folder holds both the sealed credentials and the key that opens them. Keep the master key in a variable at the host to keep them apart.
-- **Removed data, for a while.** Removing rows does not wipe the space they used. Until SQLite reuses that space, a removed reading can still be found in the file by someone who reads the disk. It also stays in older backups until those are replaced, and in a copy made before an upgrade (`hale.db.before-upgrade`).
+- **Removed data, in backups.** In the database file itself a removed row is overwritten with zeros (`PRAGMA secure_delete`), so it cannot be read back from free space in the file. Deleting all health data also empties the write-ahead log next to the file. Removed data does stay in older backups until those are replaced. It also stays in the copy made before an upgrade (`hale.db.before-upgrade`) for at most 14 days: the server removes that copy after 14 days, at once when a person deletes all health data, and with the account when a person is removed. What the disk or the file system below SQLite keeps of overwritten blocks is outside Hale.
 - **Traffic, unless HTTPS is in front.** The server speaks plain HTTP and expects the host or a proxy to add HTTPS. The iPhone app uses HTTPS for every address outside a home network.
 - **Backups without a passphrase.**
 
@@ -43,9 +43,9 @@ There is no end-to-end encryption. The server has to read your data to work out 
 
 ## Who can do what
 
-- **Three kinds of access.** A person's own sign-in manages everything in their account. A source can only send. An agent can only read. A leaked agent access cannot change anything, and a leaked send key cannot read anything. <!-- verify at release -->
-- **One file per person.** Each person on a server has a database file of their own, and a sign-in reaches only that file. <!-- verify at release -->
-- **People join by invitation.** <!-- verify at release -->
+- **Three kinds of access.** A person's own sign-in manages everything in their account. A source can only send. An agent can only read. A leaked agent access cannot change anything, and a leaked send key cannot read anything.
+- **One file per person.** Each person on a server has a database file of their own, and a sign-in reaches only that file.
+- **People join by invitation.** A code works once, for seven days. Joining needs a tick for the storing of health data, and the server keeps when it was given and for which version of the privacy statement.
 - **Pairing codes** work once, for ten minutes, and stop after ten wrong guesses.
 - **Sign-in** stops after eight wrong keys from one address, or a hundred in total, within 15 minutes.
 - **A source can only delete what it delivered itself.**
@@ -66,7 +66,7 @@ There is no end-to-end encryption. The server has to read your data to work out 
 - After the copy, the script asks the server how it is doing and ends with status 2 when something needs attention.
 - To restore: put a copy in the data folder as `hale.db` and start the server.
 
-For the hosted service: [DECISION: where backups are kept, who can reach them, how often they are made, how many are kept, and that `BACKUP_PASSPHRASE` is set]. With several people on one server, each person's file needs its own copy. <!-- verify at release -->
+For the hosted service: [DECISION: where backups are kept, who can reach them, how often they are made, how many are kept, and that `BACKUP_PASSPHRASE` is set]. With several people on one server, each person's file needs its own copy: `scripts/backup.sh` copies only the file of the person whose key it runs with. A copy of the whole data folder, taken while the server is stopped, holds everyone.
 
 Try a restore before launch and after every change to how backups are made. A backup that was never restored is a guess.
 

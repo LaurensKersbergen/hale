@@ -18,7 +18,7 @@ struct PairView: View {
             Text("Hale")
                 .font(.largeTitle.weight(.semibold))
                 .padding(.top, 20)
-            Text("Sends the few Apple Health measurements that matter for a long, healthy life to your own server. Nothing else leaves this iPhone.")
+            Text("Sends your Apple Health data to the Hale server you pair with: every kind you allow on the Health permission screen, with sleep and workouts. What you do not allow there stays on this iPhone.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 8)
@@ -61,6 +61,11 @@ struct PairView: View {
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 20)
+            Text("The privacy statement of a Hale server is at its address, followed by /privacy.")
+                .font(.footnote)
+                .foregroundStyle(.tertiary)
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
         }
         .padding(24)
         .sheet(isPresented: $isScanning, onDismiss: pairWithEntered) {

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { KNOWN_TYPES } from './registry.js';
 
@@ -266,9 +266,40 @@ export function dbFile(dataDir, user = 'default') {
   return file;
 }
 
+// The copy made before an upgrade holds everything from before it, also what the person has
+// removed since. So it does not stay: after this many days the server takes it away.
+export const UPGRADE_COPY_DAYS = 14;
+export const upgradeCopyOf = (path) => `${path}.before-upgrade`;
+
+// The copy next to a database: { path, bytes, made, remove_after } in epoch seconds, or null.
+export function upgradeCopy(path) {
+  if (!path || path === ':memory:') return null;
+  try {
+    const s = statSync(upgradeCopyOf(path));
+    const made = Math.floor(s.mtimeMs / 1000);
+    return { path: upgradeCopyOf(path), bytes: s.size, made, remove_after: made + UPGRADE_COPY_DAYS * 86400 };
+  } catch {
+    return null;
+  }
+}
+
+// Takes the copy away once it is older than UPGRADE_COPY_DAYS, or at once with force.
+// True when a copy was removed.
+export function removeUpgradeCopy(path, { now = Date.now() / 1000, force = false } = {}) {
+  const copy = upgradeCopy(path);
+  if (!copy || (!force && now < copy.remove_after)) return false;
+  try {
+    rmSync(copy.path, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Before a database from an older version is changed, a copy of it is put next to it. An
 // upgrade that goes wrong halfway then costs a file rename, not the data. Only the newest
-// copy is kept. Returns the path of the copy, or null when none was needed or possible.
+// copy is kept, for UPGRADE_COPY_DAYS days. Returns the path of the copy, or null when none
+// was needed or possible.
 function copyBeforeUpgrade(db, path) {
   try {
     const has = (table) => Boolean(db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
@@ -276,7 +307,7 @@ function copyBeforeUpgrade(db, path) {
     const row = has('settings') ? db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get() : null;
     const version = row ? Number(JSON.parse(row.value)) : 1;
     if (version >= SCHEMA_VERSION) return null;
-    const copy = `${path}.before-upgrade`;
+    const copy = upgradeCopyOf(path);
     rmSync(copy, { force: true });
     db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
     return copy;
@@ -292,7 +323,11 @@ export function openDb(path) {
   const existed = path !== ':memory:' && existsSync(path);
   const db = new DatabaseSync(path);
   const copiedTo = existed ? copyBeforeUpgrade(db, path) : null;
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+  // A copy from an upgrade long ago goes whenever the database is opened.
+  if (existed && !copiedTo) removeUpgradeCopy(path);
+  // secure_delete: what is removed is overwritten with zeros in the file, not just marked as
+  // free space. It has to be asked for on every connection.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
   db.exec(SCHEMA);
   migrate(db);
   // The built-in kinds of readings are written to the database, so it describes itself.

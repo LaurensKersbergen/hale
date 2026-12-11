@@ -92,7 +92,7 @@ async function bootSeveral({ dataDir = mkdtempSync(join(tmpdir(), 'hale-oauth-')
   const admin = await c.signIn(OWNER_KEY);
   const member = async (name) => {
     const invitation = (await admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
-    const joined = await c.call('/api/join', { method: 'POST', body: { code: invitation.code, name } });
+    const joined = await c.call('/api/join', { method: 'POST', body: { code: invitation.code, name, consent: true } });
     assert.equal(joined.status, 201);
     const as = await c.signIn(joined.json.key);
     const id = (await admin('/api/admin/users')).json.users.find((u) => u.name === name).id;

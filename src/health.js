@@ -1,4 +1,5 @@
 import { statSync, statfsSync } from 'node:fs';
+import { upgradeCopy } from './db.js';
 import { listJobs } from './jobs.js';
 import { retentionConfirmed, retentionStatus, unconfirmedNote } from './retention.js';
 
@@ -66,6 +67,10 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
     problems.push(`Readings are kept for ${retention.days} days, but nothing has been removed for ${Math.round((now - retention.last_run) / 86400)} days. To do it now: node hale retention --apply`);
   }
 
+  // The copy from before an upgrade, for as long as there is one. It is not a problem: it
+  // goes by itself. It is named so that nobody is surprised by a second file with their data.
+  const copy = upgradeCopy(file);
+
   return {
     ok: problems.length === 0,
     problems,
@@ -79,5 +84,6 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
     connections,
     retention,
     jobs,
+    ...(copy ? { upgrade_copy: { bytes: copy.bytes, made: copy.made, remove_after: copy.remove_after } } : {}),
   };
 }

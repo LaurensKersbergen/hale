@@ -4,6 +4,8 @@ COPY package.json server.js hale.js ./
 COPY src ./src
 COPY cli ./cli
 COPY public ./public
+# The privacy statement, the terms and the security page, which the server shows itself.
+COPY docs/privacy.md docs/terms.md docs/security.md ./docs/
 ENV NODE_ENV=production DATA_DIR=/data PORT=4319 HALE_DROP_TO=node
 # No VOLUME line: Railway refuses images that have one. Mount a volume or a disk at /data.
 # No USER line either: the server starts as root so it can take a disk that a host mounted

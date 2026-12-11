@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { DATA_TABLES } from './db.js';
+import { DATA_TABLES, removeUpgradeCopy } from './db.js';
 import { DEVICE_TYPES } from './registry.js';
 
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -105,6 +105,13 @@ export function eraseData(db) {
     // The day values are gone too, so no day is frozen any more and history can be sent again.
     db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until', 'retention_last', 'frozen_before')");
   });
+  // The copy from before an upgrade holds the readings that were just removed. It goes too.
+  removeUpgradeCopy(db.path, { force: true });
+  // The write-ahead log can still hold pages from before the removal. Folding it into the
+  // file and emptying it leaves no second place where the removed readings sit.
+  try {
+    db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {}
 }
 
 const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs'];
