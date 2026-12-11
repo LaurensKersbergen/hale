@@ -180,6 +180,27 @@ CREATE TABLE IF NOT EXISTS connections (
   last_synced INTEGER,
   last_error  TEXT
 ) WITHOUT ROWID;
+
+-- An agent this person approved through OAuth sign-in: which client, for which address.
+CREATE TABLE IF NOT EXISTS oauth_grants (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT, -- never used twice, so an old token cannot fit a new grant
+  client_id   TEXT NOT NULL,
+  client_name TEXT NOT NULL,
+  resource    TEXT NOT NULL,                  -- the MCP address its tokens are for
+  scope       TEXT NOT NULL DEFAULT 'read',
+  created     INTEGER NOT NULL,
+  last_used   INTEGER
+);
+-- The tokens of a grant, as hashes. A refresh token that was traded in stays, marked spent,
+-- so that seeing it a second time can end the grant.
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  hash     TEXT PRIMARY KEY,
+  grant_id INTEGER NOT NULL,
+  kind     TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  expires  INTEGER NOT NULL,
+  spent    INTEGER
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
 `;
 
 export const SCHEMA_VERSION = 3;

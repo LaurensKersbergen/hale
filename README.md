@@ -8,9 +8,9 @@ Underneath the briefing sits an archive. Everything a source sends is kept, with
 
 The name is an old English word for healthy and strong, said mostly of people who stay that way as they age.
 
-It comes down to two links:
+It comes down to two connections:
 
-- **An agent link** gives an agent your pillars, read-only. Paste it into Claude, ChatGPT, Grok or your own bot.
+- **An agent** reads your pillars, read-only. Give Claude, ChatGPT, Grok or your own bot the MCP address of your server and approve it on the web page.
 - **A send link** lets a source deliver measurements, write-only. The iPhone app gets its own by scanning a code.
 
 ![The daily view: focus for today and the four pillars](docs/today.png)
@@ -35,9 +35,11 @@ The page shows a code. Open the Hale app on your iPhone, scan it, and allow acce
 
 ![Pairing: scan the code with the iPhone app](docs/pair.png)
 
-**3. Give your agents the link**
+**3. Give your agents the address**
 
-Press *Create agent link* and paste the link where your agent asks for an MCP server or connector. Then ask it: "How am I doing today?"
+Press *Connect agent*, copy the MCP address and paste it where your agent asks for an MCP server or connector. The agent sends you back to the page, where you sign in and approve it. Then ask it: "How am I doing today?"
+
+An agent that cannot sign in gets a link with a key in it instead: the older way, under the same button.
 
 ![One link for every agent](docs/agent-link.png)
 
@@ -54,7 +56,8 @@ Everything the page does is also a command, so a script or an agent can do the w
 
 ```bash
 node hale pair            # shows the pairing code in the terminal and waits for the iPhone
-node hale agent Claude    # prints an agent link
+node hale agent           # prints the MCP address an agent signs in at
+node hale agent Claude    # for an agent that cannot sign in: prints a link with a key in it
 node hale source Garmin   # prints a send link for a source that is not the iPhone
 node hale status          # what is connected, and when it last synced
 node hale briefing        # the same briefing your agents get
@@ -111,10 +114,10 @@ PILLARS
 [ATTENTION] Recovery: HRV 7-day average 56 ms (-15% vs 60-day baseline 65); resting HR 55 bpm (+2 vs baseline 53)
 ```
 
-The agent link serves it in two ways, so it works for agents with and without MCP:
+The MCP address serves it in two ways, so it works for agents with and without MCP:
 
 - **As an MCP server.** Seven read-only tools. `get_longevity_briefing` is the text above, and where an agent starts. The other six open the archive when you ask for detail: `list_metrics` (which kinds of readings you have), `get_metrics` (any of them, from single readings to monthly averages), `get_sleep`, `get_workouts`, `get_events` (meals, cycle and other logged moments) and `get_sources` (which devices delivered what, and whether one has gone quiet). Answers are summaries by default and capped in size, so an agent receives no more of your data than the question needs.
-- **As plain text.** Anything that simply opens the link (a browser, `curl`, a scheduled script, an agent that can only fetch a web page) gets today's briefing as text.
+- **As plain text.** Anything that simply opens the address with a key (a browser, `curl`, a scheduled script, an agent that can only fetch a web page) gets today's briefing as text.
 
 ### Every day
 
@@ -239,10 +242,11 @@ node hale remove-user <name> --yes   # remove a person and everything stored for
 
 The same is under *Settings › People* on the web page, for the admin only.
 
-- **Joining.** The invited person opens the link (or chooses *Join with an invitation code* on the sign-in page), picks a name and gets a key of their own. The key is shown once. Only its hash is stored, so nobody can show it again: a lost key means a new invitation and an empty start.
+- **Joining.** The invited person opens the link (or chooses *Join with an invitation code* on the sign-in page), picks a name and gets a key of their own. The key is shown once. Only its hash is stored, so nobody can show it again.
+- **A lost key.** The admin makes a new one: *Settings › People › New key*, `node hale new-key <name> --yes`, or `POST /api/admin/users/key`. The old key stops working and the member is signed out everywhere; their data, agents and sources stay as they are. The route returns the key and nothing from the member's file. Be aware of what this means: until the admin has handed the key over, the admin holds a key that signs in as that member. Whoever does not trust the admin with that should not lose their key, and a member who finds their key no longer works knows a new one was issued.
 - **Their own everything.** A member signs in with their key and gets what the admin has for themselves: pairing a phone, agent links, send links, Fitbit, targets, retention, export, backup, erase. Their data lives in `data/users/<folder>/hale.db`; the server makes up the folder name. From a terminal a member sets `HALE_URL` and `HALE_KEY` (their own key).
 - **Each request reaches one database.** The server works out who a request is from (session, agent key, send key or pairing code) and opens that person's file for it. No address takes the id or name of a person to read data, so there is nothing to ask for on someone else's behalf.
-- **What the admin can do**: see the list of people (name, role, when they joined, when something last arrived, the size of their file), invite, withdraw an invitation, and remove a person. **What the admin cannot do**: read another person's readings, briefing, keys, payloads, export or backup. There is no route, tool or command for it.
+- **What the admin can do**: see the list of people (name, role, when they joined, when something last arrived, the size of their file), invite, withdraw an invitation, and remove a person. **What the admin cannot do** with their own sign-in: read another person's readings, briefing, keys, payloads, export or backup. There is no route, tool or command for it. The one thing that comes close is issuing a new key for a member (see *A lost key* above).
 - **Leaving.** A member removes their own account under *Settings › Session*, with their key once more (`DELETE /api/account`). The file, the keys and the sign-in are gone at once. The admin's account is the server itself and is not removed this way.
 - **Background work** runs per person: the hourly Fitbit fetch, retention and the jobs. `node hale health` shows a person only their own; the admin also sees how many people there are and how much room everything takes.
 
@@ -267,20 +271,52 @@ The day values behind the briefing are worked out again when you change this.
 
 ## Connecting agents
 
-One agent link works everywhere. Create as many as you like, one per agent, so you can revoke them one by one.
+There are two ways. Signing in is the one to use where it works; a key is for everything else.
 
-| For | What to enter |
-| --- | --- |
-| Claude, ChatGPT and other apps with a field for an MCP address | the agent link, `https://<your-address>/mcp/<agent-key>`, with no authentication |
-| Grok API, your own bots, anything that can send a header | MCP address `https://<your-address>/mcp` with `Authorization: Bearer <agent-key>` |
-| Agents without MCP that can fetch a web page | the agent link; it answers with today's briefing as text |
-| Agents without MCP that take an API schema, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
+### Signing in (OAuth)
+
+Give the agent the plain MCP address, `https://<your-address>/mcp`. There is no key in it. The agent finds out by itself that it has to sign in, opens the web page in your browser, and you approve it there:
+
+1. You sign in if you are not signed in yet.
+2. The page shows which app asks (the name it gives itself and the address your browser returns to), and what it gets: read access, nothing else.
+3. You choose *Approve* or *Refuse*.
+
+The agent then holds an access token that works for one hour and a refresh token it trades for a new pair when that hour is over. You see it under *Connections › Connected agents* with the day it connected and when it last read, and revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
 
 Where the field usually is. Menus move, and none of these apps has been tried against Hale:
 
 - Claude: Settings › Connectors › Add custom connector.
 - ChatGPT: Settings › Connectors, turn on developer mode, then Create.
-- Grok and your own bots: add Hale as a remote MCP server in the request.
+- Grok and your own bots: add Hale as a remote MCP server.
+
+For whoever builds a client. Hale is its own OAuth 2.1 authorization server, written against the MCP authorization specification of 2026-07-28:
+
+| | |
+| --- | --- |
+| Finding it | a `401` from `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="..."`; `/.well-known/oauth-protected-resource/mcp` (RFC 9728) names the authorization server, and `/.well-known/oauth-authorization-server` (RFC 8414) its addresses |
+| Clients | a client metadata document (the client id is the HTTPS address of the document), or dynamic registration at `POST /oauth/register` (RFC 7591), which the specification keeps for older clients. No client gets a secret |
+| Flow | authorization code with PKCE, `S256` only. The redirect address must be one the client registered, character for character; only the port of an address on `localhost`, `127.0.0.1` or `[::1]` may differ, as OAuth 2.1 asks. `state` comes back as given, with `iss` (RFC 9207) |
+| Redirect addresses | `https`, or `http` to this same computer. Other schemes (`myapp://...`) are refused |
+| Audience | tokens are for `https://<your-address>/mcp` (the `resource` parameter, RFC 8707) and are accepted there only, in the `Authorization` header only. Not on the REST API, not in a link |
+| Codes | work once, for 60 seconds, for the client, redirect address and PKCE challenge they were made for. A code used twice also ends what the first use got |
+| Tokens | access 1 hour, refresh 60 days. A refresh token works once; one that shows up a second time ends the grant, for everyone holding a copy |
+| Giving back | `POST /oauth/revoke` (RFC 7009) |
+| Limits | per address and minute: 60 requests to `/oauth/authorize`, 60 to `/oauth/token` and `/oauth/revoke` together, 10 registrations, 120 look-ups of the two descriptions. At most 1,000 registered clients are kept; the oldest that nobody approved go first |
+
+To read a client metadata document Hale makes one outgoing request to an address the client chose. That request is kept narrow: HTTPS on port 443 only, only to public addresses (every address the name has is checked, and the connection goes to the address that was checked), no redirects, five seconds, 16 kB. The answer is kept for as long as the document allows, between a minute and a day.
+
+### A key (the older way)
+
+For agents that cannot sign in, create a key: *Connect agent › Older way: a link with a key in it*, or `node hale agent <name>`. Create one per agent, so you can revoke them one by one.
+
+| For | What to enter |
+| --- | --- |
+| Apps with a field for an MCP address that cannot sign in | the agent link, `https://<your-address>/mcp/<agent-key>`, with no authentication |
+| Grok API, your own bots, anything that can send a header | MCP address `https://<your-address>/mcp` with `Authorization: Bearer <agent-key>` |
+| Agents without MCP that can fetch a web page | the agent link; it answers with today's briefing as text |
+| Agents without MCP that take an API schema, such as a custom GPT with Actions | schema `https://<your-address>/openapi.json`, Bearer authentication |
+
+A key in a link is part of the address, so it shows up in the request logs of whoever hosts the server. That is why it is the older way. To stop accepting such links, turn off *Allow links with a key in them* under *Connections*, or run `node hale key-links off`. Keys then work in an `Authorization` header only, and links you gave out before answer `403`. The setting is per person and is on unless you turn it off, so nothing changes for an install from before.
 
 For a bot you build yourself, add Hale as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
 
@@ -302,11 +338,12 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 
 ## Security
 
-- **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent link can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
+- **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent, signed in or with a key, can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
+- **Agents sign in without a key in a link.** You approve each one on the web page, where the name it gives itself and the address it returns to are shown as plain text. Approving takes a request from the page itself, checked three ways (the `SameSite=Strict` cookie, the origin of the request, and a ticket the page was handed for that one request), and the page cannot be put in a frame. Tokens are stored hashed, belong to one person, and are found the same way as keys: they reach that person's file and no other. Codes and tokens are never written to the log.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
-- **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies and makes no outgoing requests.
+- **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies. It makes outgoing requests in two cases only: to a provider you connected (Fitbit), and to read the client metadata document of an agent that signs in with one (see [Signing in](#signing-in-oauth)).
 - **Credentials for other services are encrypted** with a master key before they are stored, so a copy of the database alone does not give access to an account elsewhere.
 - **Keys can be replaced.** `node hale rotate` prints fresh keys and the order to put them in place; with `--tokens` it disconnects every agent and source as well. Use it when a host you run on reports a leak.
 - **A server on the internet refuses a weak owner key.** With `NODE_ENV=production` (the Docker image sets it) an `OWNER_KEY` that is short or a placeholder stops the start.
@@ -379,6 +416,8 @@ src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
 src/mcp.js           MCP server (Streamable HTTP, stateless)
+src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
+src/client-metadata.js  fetching a client's metadata document, guarded
 src/auth.js          owner key, pairing codes, tokens
 src/accounts.js      several people: who they are, invitations, and the right database for a request
 src/ratelimit.js     counting wrong attempts and requests per key
@@ -398,7 +437,8 @@ Verified:
 - **Several people**: by the automated tests, over HTTP against a server with a data folder on disk: joining with a code that works once and expires, a member's key and session, and every way the tests could think of to cross from one person to another (another member's key or session, the admin on a member's data through every read route, MCP tool, export and backup, a session signed with the owner key, a removed person's keys, session and pairing code, an index row that points at the wrong person). Inviting, joining and removing were also run in a real browser. Not tested: many people at once, and a server with more people than databases it keeps open under real load.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls the tools (the check was written for three; the list has since grown to seven and the updated check has not been run), reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. `scripts/mcp-check.py` passed in CI on GitHub against the current server.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the seven tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. It has not run in CI on GitHub since the sign-in was added.
+- **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Not tested: any real assistant (Claude, ChatGPT, Grok) signing in, and the fetch of a client metadata document from a real site on the internet.
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -266,6 +267,115 @@ test('several people: the admin invites, a member joins and sees only their own 
   });
 
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/401/.test(p)), []));
+});
+
+test('an agent signs in: the person signs in, sees who asks, approves, and can revoke', { skip: skip || false }, async (t) => {
+  const app = await boot();
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    app.close();
+  });
+  const problems = [];
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+
+  // The app returns to this same computer; the health check stands in for its callback page.
+  const redirect = `${app.base}/healthz`;
+  const NAME = '<b>Bold</b> <img src=x onerror="document.title=1"> Agent';
+  const registered = await (await fetch(`${app.base}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: NAME, redirect_uris: [redirect] }) })).json();
+  const verifier = randomBytes(32).toString('base64url');
+  const query = (state) => new URLSearchParams({ response_type: 'code', client_id: registered.client_id, redirect_uri: redirect, state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: `${app.base}/mcp` });
+
+  await t.test('not signed in: sign in first, then the request is shown', async () => {
+    await page.goto(`${app.base}/oauth/authorize?${query('state-1')}`);
+    await page.waitForSelector('#owner-key');
+    assert.match(await page.locator('main').innerText(), /An app wants to connect to your data/);
+    await page.fill('#owner-key', KEY);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('#consent-approve');
+  });
+
+  await t.test('the name and the address are shown as text, never as HTML', async () => {
+    assert.equal(await page.locator('#consent-client').innerText(), NAME);
+    assert.equal(await page.locator('#consent-client *').count(), 0);
+    assert.equal(await page.locator('main img[src=x]').count(), 0);
+    assert.equal(await page.title(), 'Hale');
+    assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
+    const text = await page.locator('main').innerText();
+    assert.match(text, /It cannot: change, add or delete anything/);
+    assert.match(text, /runs on the computer your browser is on/);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+  });
+
+  await t.test('refusing tells the app so', async () => {
+    await page.click('#consent-refuse');
+    await page.waitForURL(/\/healthz\?error=access_denied/);
+    assert.equal(new URL(page.url()).searchParams.get('state'), 'state-1');
+  });
+
+  await t.test('approving hands the app a code, and the agent is listed and can be revoked', async () => {
+    await page.goto(`${app.base}/oauth/authorize?${query('state-2')}`);
+    await page.click('#consent-approve');
+    await page.waitForURL(/\/healthz\?code=/);
+    const back = new URL(page.url());
+    assert.deepEqual([...back.searchParams.keys()].sort(), ['code', 'iss', 'state']);
+    assert.equal(back.searchParams.get('state'), 'state-2');
+    const tokens = await (await fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), code_verifier: verifier, client_id: registered.client_id, redirect_uri: redirect }) })).json();
+    const read = () => fetch(`${app.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    assert.equal((await read()).status, 200);
+
+    await page.goto(`${app.base}/#/connections`);
+    await page.getByRole('heading', { name: 'Connected agents' }).waitFor();
+    const row = page.locator('#connected-agents .conn');
+    assert.equal(await row.locator('.conn-name').innerText(), NAME);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can only read · connected \w+ \d+, \d{4} · last used just now/);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    page.once('dialog', (d) => d.accept());
+    await row.getByRole('button', { name: /^Revoke/ }).click();
+    await page.getByText('No agent has signed in yet.').waitFor();
+    assert.equal((await read()).status, 401);
+  });
+
+  await t.test('the plain address comes first, the link with a key is the older way, and it can be turned off', async () => {
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    const dialog = page.locator('dialog');
+    assert.equal(await dialog.locator('.field-box code').first().innerText(), `${app.base}/mcp`);
+    assert.equal(await dialog.locator('#key-link').getAttribute('open'), null, 'the older way is folded away');
+    await dialog.getByText('Older way: a link with a key in it').click();
+    assert.match(await dialog.locator('#key-link').innerText(), /shows up in the request logs of whoever hosts this server/);
+    await dialog.getByRole('button', { name: 'Create agent link' }).click();
+    await dialog.getByText('Agent link', { exact: true }).waitFor();
+    const link = await dialog.locator('.field-box code').first().innerText();
+    assert.match(link, /\/mcp\/hale_r_/);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    assert.equal((await fetch(link)).status, 200);
+
+    await page.getByRole('heading', { name: 'Agent keys' }).waitFor();
+    await page.uncheck('#key-in-link');
+    await page.getByText('Saved', { exact: true }).waitFor();
+    assert.equal((await fetch(link)).status, 403);
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    await page.locator('dialog').getByText('Older way: a link with a key in it').click();
+    assert.match(await page.locator('dialog #key-link').innerText(), /Links with a key in them are turned off/);
+    await page.locator('dialog').getByRole('button', { name: 'Create agent link' }).click();
+    await page.locator('dialog').getByText('Authorization header', { exact: true }).waitFor();
+    assert.equal(await page.locator('dialog').getByText('Agent link', { exact: true }).count(), 0);
+  });
+
+  await t.test('a request that cannot be shown says so and connects nothing', async () => {
+    const bad = query('state-3');
+    bad.set('redirect_uri', 'https://evil.example/cb');
+    const res = await page.goto(`${app.base}/oauth/authorize?${bad}`);
+    assert.equal(res.status(), 400);
+    assert.match(await page.locator('body').innerText(), /not one the app registered/);
+  });
+
+  // The stand-in callback and the plain-text refusal are pages without an icon, so the browser
+  // asks for /favicon.ico there and reports the 404. The 401 is the page finding out nobody is
+  // signed in, the 400 the refused request.
+  await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
 });
 
 test.after(() => browser?.close());

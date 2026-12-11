@@ -453,11 +453,33 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
               note.textContent = `${u.name} was removed.`;
             });
           });
+          // For a member who lost their key. The new key is shown once, here, to the admin.
+          const newKey = h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `New key for ${u.name}` }, 'New key');
+          newKey.addEventListener('click', async () => {
+            if (!confirm(`Make a new key for ${u.name}? Their current key stops working and they are signed out everywhere. Their data and connections stay as they are.`)) return;
+            newKey.disabled = true;
+            try {
+              const made = await api('/api/admin/users/key', { method: 'POST', body: { id: u.id } });
+              openDialog(
+                `New key for ${u.name}`,
+                h('div', { cls: 'stack' },
+                  h('p', {}, 'Give this key to them and to nobody else. It is shown only now.'),
+                  copyField('Their key', made.key, { secret: true }),
+                  h('p', { cls: 'muted small' }, 'Whoever holds this key can sign in as them, and that includes you until you have handed it over. Keep no copy.'),
+                ),
+              );
+              note.textContent = `${u.name} has a new key. The old one no longer works.`;
+            } catch (err) {
+              note.textContent = err.message;
+            }
+            newKey.disabled = false;
+          });
           return row(
             [
               h('div', { cls: 'setting-name' }, u.name, u.role === 'admin' && h('span', { cls: 'badge' }, 'Admin')),
               h('div', { cls: 'setting-sub' }, `Joined ${dayText(new Date(u.created * 1000).toISOString().slice(0, 10))} · last delivery ${ago(u.last_delivery)} · ${bytes(u.bytes)}`),
             ],
+            u.role === 'member' && newKey,
             u.role === 'member' && remove,
           );
         });
