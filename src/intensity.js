@@ -1,0 +1,140 @@
+// Active minutes worked out from heart rate, so the cardio pillar does not depend on how one
+// brand defines an "exercise minute". Every wearable reports heart rate the same way; what
+// each calls exercise, zone or intensity minutes it does not.
+//
+// A minute counts when its average heart rate reaches the moderate zone:
+//   moderate  64% of maximum heart rate or more
+//   vigorous  77% of maximum heart rate or more
+// These are the intensity ranges of the American College of Sports Medicine (Guidelines for
+// Exercise Testing and Prescription). Maximum heart rate is the user's own number when they
+// gave one, otherwise 208 - 0.7 x age (Tanaka et al., J Am Coll Cardiol, 2001).
+//
+// What this cannot see: a device that only samples every few minutes at rest reports few
+// minutes of a brisk walk it did not record as a workout. Minutes from heart rate are
+// therefore a floor, and usually lower than a brand's own count.
+import { recompute } from './aggregate.js';
+import { INTENSITY_DAILY } from './metrics.js';
+import { preference } from './priorities.js';
+
+export const MODERATE = 0.64;
+export const VIGOROUS = 0.77;
+
+export const PROFILE_LIMITS = { birth_year: [1900, 2025], max_hr: [100, 230] };
+const MINUTES_FROM = ['auto', 'heart_rate', 'device'];
+
+// What Hale knows about the person, as far as a calculation needs it. All optional.
+export function getProfile(db) {
+  return { birth_year: null, max_hr: null, exercise_minutes_from: 'auto', ...db.getSetting('profile', {}) };
+}
+
+export function setProfile(db, input) {
+  const next = getProfile(db);
+  for (const [key, [min, max]] of Object.entries(PROFILE_LIMITS)) {
+    if (!(key in (input || {}))) continue;
+    if (input[key] == null || input[key] === '') {
+      next[key] = null;
+      continue;
+    }
+    const n = Number(input[key]);
+    if (!Number.isInteger(n) || n < min || n > max) throw new RangeError(`${key} must be a whole number between ${min} and ${max}`);
+    next[key] = n;
+  }
+  if (input?.exercise_minutes_from != null) {
+    if (!MINUTES_FROM.includes(input.exercise_minutes_from)) throw new RangeError(`exercise_minutes_from must be one of ${MINUTES_FROM.join(', ')}`);
+    next.exercise_minutes_from = input.exercise_minutes_from;
+  }
+  const before = getProfile(db);
+  db.setSetting('profile', next);
+  // The zones moved, so every day with heart rate is counted again.
+  if (before.birth_year !== next.birth_year || before.max_hr !== next.max_hr) recomputeIntensity(db);
+  return next;
+}
+
+// Maximum heart rate on a given day, or null when nothing is known to base it on.
+export function maxHeartRate(profile, day) {
+  if (profile.max_hr) return profile.max_hr;
+  if (!profile.birth_year) return null;
+  const age = Number(day.slice(0, 4)) - profile.birth_year;
+  return age >= 5 && age <= 110 ? Math.round(208 - 0.7 * age) : null;
+}
+
+// Minutes in the moderate zone or above, and in the vigorous zone, from readings of one
+// source: [{ start, value }]. A minute is judged by the average of its readings.
+export function activeMinutes(readings, maxHr) {
+  const minutes = new Map();
+  for (const r of readings) {
+    const m = Math.floor(r.start / 60);
+    const cell = minutes.get(m);
+    if (cell) (cell.sum += r.value), cell.n++;
+    else minutes.set(m, { sum: r.value, n: 1 });
+  }
+  let active = 0;
+  let vigorous = 0;
+  for (const { sum, n } of minutes.values()) {
+    const share = sum / n / maxHr;
+    if (share >= MODERATE) active++;
+    if (share >= VIGOROUS) vigorous++;
+  }
+  return { active, vigorous };
+}
+
+// The heart rate of one day comes from one source: the preferred one, and when the user has
+// no preference the one that recorded most of the day.
+function oneSource(rows, prefs) {
+  const bySource = new Map();
+  for (const r of rows) {
+    const key = `${r.provider ?? ''}\u0000${r.source}`;
+    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, 'heart_rate', { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' }) });
+    bySource.get(key).rows.push(r);
+  }
+  return [...bySource.values()].sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length)[0].rows;
+}
+
+// Works out the active minutes of the given days again (all days with heart rate when none
+// are given) and stores them as day values. Without a maximum heart rate there is nothing to
+// measure against, and the day values are removed.
+export function recomputeIntensity(db, days) {
+  const profile = getProfile(db);
+  const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
+  const list = days ? [...days] : db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'heart_rate'").map((r) => r.day);
+  const remove = (day) => db.run(`DELETE FROM daily WHERE day = ? AND metric IN (${INTENSITY_DAILY.map(() => '?').join(',')})`, day, ...INTENSITY_DAILY);
+  const upsert = (day, metric, value) =>
+    db.run('INSERT INTO daily (day, metric, value) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value', day, metric, value);
+
+  if (!profile.max_hr && !profile.birth_year) {
+    if (!days) db.run(`DELETE FROM daily WHERE metric IN (${INTENSITY_DAILY.map(() => '?').join(',')})`, ...INTENSITY_DAILY);
+    return 0;
+  }
+  for (const day of list) {
+    const maxHr = maxHeartRate(profile, day);
+    const rows = maxHr
+      ? db.all(
+          `SELECT s.start, s.value, s.source, so.provider, so.device_type
+           FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
+           WHERE s.metric = 'heart_rate' AND s.day = ? AND s.unit IS NULL`,
+          day,
+        )
+      : [];
+    if (rows.length === 0) {
+      remove(day);
+      continue;
+    }
+    const { active, vigorous } = activeMinutes(oneSource(rows, prefs), maxHr);
+    upsert(day, 'intensity_min', active);
+    upsert(day, 'intensity_vigorous_min', vigorous);
+  }
+  return list.length;
+}
+
+// Day values that exist since this version are worked out once for the readings that were
+// already stored: RMSSD as a day value, and active minutes when a profile is set.
+export function backfillDerived(db) {
+  if (db.getSetting('derived_days', 0) >= 1) return false;
+  db.tx(() => {
+    const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'hrv_rmssd'").map((r) => r.day);
+    if (days.length) recompute(db, new Map([['hrv_rmssd', new Set(days)]]));
+    recomputeIntensity(db);
+    db.setSetting('derived_days', 1);
+  });
+  return true;
+}
