@@ -20,13 +20,14 @@ The first version meant for a service that other people join.
 - You can connect an agent by giving it the plain MCP address of your server. It sends you to the web page, you sign in and approve it, and no key sits in a link.
 - You see every agent that signed in under *Connections*, with when it connected and when it last read, and you can revoke each one on its own.
 - A link with a key in it still works for agents that cannot sign in. You can turn those links off.
+- If you lose your key, the admin gives you a reset code that works once, for 24 hours. You trade it for a new key yourself; the admin never sees a key. Your page shows every time your key was replaced, so it cannot happen unseen. You can also change your key yourself.
 
 ## 2.4
 
 - Several people can use one server. Each has a database file of their own, and nobody can read another person's data through the web page, an agent or a command.
 - The admin invites someone with a code that works once, for seven days. The invited person picks a name and gets a key of their own.
 - A member has everything the admin has for themselves: pairing a phone, agents, send links, Fitbit, targets, retention, export and backup.
-- A member can remove their own account and everything stored for them. The admin can remove a person, and can give a member who lost their key a new one.
+- A member can remove their own account and everything stored for them. The admin can remove a person.
 
 ## 2.3
 
