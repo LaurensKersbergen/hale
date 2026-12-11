@@ -70,9 +70,16 @@ struct Check {
         let dayA = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: Date()))!
         let dayB = calendar.date(byAdding: .day, value: -1, to: dayA)!
         func at(_ day: Date, _ hour: Int, _ minute: Int = 0) -> Date { calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)! }
-        func quantity(_ id: HKQuantityTypeIdentifier, _ value: Double, _ start: Date, _ end: Date? = nil, zone: String? = nil, source: HKSourceRevision = watchSource) {
-            health.add(HKQuantitySample(type: HKQuantityType(id), quantity: HKQuantity(unit: .count(), doubleValue: value), start: start, end: end ?? start, metadata: zone.map { [HKMetadataKeyTimeZone: $0] }, source: source))
+        @discardableResult
+        func quantity(_ id: HKQuantityTypeIdentifier, _ value: Double, _ start: Date, _ end: Date? = nil, zone: String? = nil, source: HKSourceRevision = watchSource, device: HKDevice? = nil) -> HKSample {
+            let sample = HKQuantitySample(type: HKQuantityType(id), quantity: HKQuantity(unit: .count(), doubleValue: value), start: start, end: end ?? start, metadata: zone.map { [HKMetadataKeyTimeZone: $0] }, source: source, device: device)
+            health.add(sample)
+            return sample
         }
+        // Another app wrote these to Health on the iPhone. The iPhone measured nothing.
+        let withings = HKSourceRevision(source: "Withings", productType: "iPhone16,1", bundle: "com.withings.wiscaleNG")
+        let oura = HKSourceRevision(source: "Oura", productType: "iPhone16,1", bundle: "com.ouraring.oura")
+        let ring = HKDevice(name: "Oura Ring", manufacturer: "Oura", model: "Oura Ring Gen3", hardwareVersion: nil, firmwareVersion: nil, softwareVersion: "3.1", localIdentifier: nil, udiDeviceIdentifier: nil)
         func sleep(_ stage: Int, _ start: Date, _ end: Date) { health.add(HKCategorySample(type: HKCategoryType(.sleepAnalysis), value: stage, start: start, end: end)) }
 
         quantity(.stepCount, 900, at(dayA, 8, 10), at(dayA, 8, 20))
@@ -82,13 +89,24 @@ struct Check {
         quantity(.appleExerciseTime, 22, at(dayA, 8, 5), at(dayA, 8, 27))
         quantity(.restingHeartRate, 52, at(dayA, 7))
         quantity(.vo2Max, 46.2, at(dayB, 18))
-        quantity(.bodyMass, 78.0, at(dayA, 7), source: HKSourceRevision(source: "Withings", productType: nil))
+        quantity(.bodyMass, 78.0, at(dayA, 7), source: withings)
         // Weighed in Los Angeles at a moment that is already dayA here but still dayB over there.
         let abroad = at(dayA, 6, 30)
-        quantity(.bodyMass, 78.4, abroad, zone: "America/Los_Angeles", source: HKSourceRevision(source: "Withings", productType: nil))
+        quantity(.bodyMass, 78.4, abroad, zone: "America/Los_Angeles", source: withings)
         quantity(.bodyFatPercentage, 0.175, at(dayA, 7))
         quantity(.waistCircumference, 84.5, at(dayA, 7), source: HKSourceRevision(source: "Zepp", productType: "Watch6,2"))
-        // Enough heart rate variability readings to need three pages of 5000.
+        // Kinds beyond the nine of the briefing: raw readings, an additive kind, one the server
+        // has no name for yet, and a mindful session.
+        let pulse = quantity(.heartRate, 58, at(dayA, 10))
+        quantity(.heartRate, 64, at(dayA, 10, 5))
+        quantity(.heartRate, 71, at(dayA, 10, 10))
+        quantity(.respiratoryRate, 14, at(dayA, 3), source: oura, device: ring)
+        quantity(.activeEnergyBurned, 40, at(dayA, 8, 10), at(dayA, 8, 20))
+        quantity(.activeEnergyBurned, 15.5, at(dayA, 8, 30), at(dayA, 8, 40))
+        quantity(.dietaryProtein, 30, at(dayA, 13))
+        quantity(.dietaryCalcium, 200, at(dayA, 13))
+        health.add(HKCategorySample(type: HKCategoryType(.mindfulSession), value: 0, start: at(dayA, 21), end: at(dayA, 21, 10)))
+        // Enough heart rate variability readings to need seven requests of 2000.
         var hrvByDay: [String: [Double]] = [:]
         for i in 0..<12_000 {
             let when = at(dayA, 12).addingTimeInterval(-Double(i) * 200)
@@ -101,8 +119,34 @@ struct Check {
         sleep(2, at(dayA, 3), at(dayA, 3, 10))
         sleep(5, at(dayA, 3, 10), at(dayA, 6, 40))
         health.add(HKWorkout(activityType: .traditionalStrengthTraining, start: at(dayB, 17), end: at(dayB, 17, 45)))
-        health.add(HKWorkout(activityType: .running, start: at(dayA, 7), end: at(dayA, 7, 30)))
-        let individual = 12_000 + 1 + 1 + 2 + 1 + 1 + 4 + 2
+        health.add(HKWorkout(activityType: .running, start: at(dayA, 7), end: at(dayA, 7, 30), statistics: [
+            .activeEnergyBurned: HKStatistics(sum: 412), .distanceWalkingRunning: HKStatistics(sum: 7100), .heartRate: HKStatistics(average: 151, maximum: 174),
+        ]))
+        // Everything that is sent sample by sample. Steps, exercise minutes and active energy are not: they go as hourly totals.
+        let individual = 12_000 + 1 + 1 + 2 + 1 + 1 + 4 + 2 + 3 + 1 + 2 + 1
+
+        // What the server's delivery log says arrived, per kind, and how each delivery was described.
+        func deliveries(after id: Int = 0) async -> [[String: Any]] {
+            let (_, log) = await call("GET", "/api/sync-runs?limit=500")
+            return (log["runs"] as? [[String: Any]] ?? []).filter { ($0["id"] as? NSNumber)?.intValue ?? 0 > id }
+        }
+        func arrived(_ runs: [[String: Any]]) -> [String: Int] {
+            var out: [String: Int] = [:]
+            for run in runs {
+                let counts = (run["received"] as? [String: Any]) ?? [:]
+                for (kind, n) in counts { out[kind, default: 0] += (n as? NSNumber)?.intValue ?? 0 }
+            }
+            return out
+        }
+        func text(_ row: [String: Any], _ key: String) -> String { (row[key] as? String) ?? "?" }
+        func removals(_ runs: [[String: Any]]) -> Int { runs.map { ($0["deleted"] as? NSNumber)?.intValue ?? 0 }.reduce(0, +) }
+        func size(_ run: [String: Any]) -> Int { arrived([run]).values.reduce(0, +) + removals([run]) }
+        func isDescribed(_ run: [String: Any]) -> Bool {
+            let kind = ["live", "historical"].contains(text(run, "kind"))
+            let cause = ["app_open", "observer"].contains(text(run, "cause"))
+            return kind && cause && UUID(uuidString: text(run, "session")) != nil
+        }
+        func newest(_ runs: [[String: Any]]) -> Int { runs.map { ($0["id"] as? NSNumber)?.intValue ?? 0 }.max() ?? 0 }
 
         print("3. Pairing with the code the server shows")
         let (loginStatus, _) = await call("POST", "/api/login", body: ["key": ownerKey])
@@ -117,8 +161,14 @@ struct Check {
         expect(FakeKeychain.shared.count == 1 && FakeKeychain.shared.accessibility == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "the connection is in the Keychain, readable after first unlock, this device only")
         expect(ConnectionStore.load() == (model.connection), "the stored connection reads back identically")
         expect(model.hasSentData && model.lastSync != nil, "the app reports that data was sent")
-        expect(health.served == individual, "every individual sample was read exactly once", "served \(health.served), expected \(individual)")
-        expect(health.observerCount == 10 && health.backgroundDeliveryTypes.count == 10, "background delivery is on for all 10 data types", "\(health.observerCount) observers, \(health.backgroundDeliveryTypes.count) types")
+        // A new feed first walks to the end of what Health has, to find the anchor of this moment
+        // (served), and then sends the history from the newest sample back (historyServed). The
+        // sample on the edge of two requests is sent in both.
+        expect(health.served == individual, "every individual sample was passed exactly once on the way to the anchor", "served \(health.served), expected \(individual)")
+        let historyRead = health.historyServed
+        expect(historyRead >= individual && historyRead <= individual + 10, "the history was read once, newest first", "read \(historyRead), expected \(individual) plus the edges")
+        let kinds = Feed.all.count
+        expect(kinds > 100 && health.observerCount == kinds && health.backgroundDeliveryTypes.count == kinds, "background delivery is on for all \(kinds) kinds of data", "\(health.observerCount) observers, \(health.backgroundDeliveryTypes.count) types")
 
         print("4. What arrived on the server")
         let (_, status) = await call("GET", "/api/status")
@@ -152,20 +202,61 @@ struct Check {
         let (briefingStatus, briefing) = await call("GET", "/api/briefing", bearer: read)
         expect(briefingStatus == 200 && (briefing["text"] as? String ?? "").contains("Longevity briefing"), "an agent can read a briefing built from this data")
 
+        print("4b. Everything Apple Health holds, and where it came from")
+        var runs = await deliveries()
+        var got = arrived(runs)
+        expect(["heart_rate", "respiratory_rate", "dietary_protein", "mindful_min"].map { got[$0] ?? 0 } == [3, 1, 1, 1], "kinds outside the briefing arrive: heart rate, breathing, food, mindful minutes", "\(got)")
+        expect(got["active_energy"] == 1 && got["exercise_min"] == 1, "active energy arrives as one hourly total, merged by Apple Health, and each total is sent once", "\(got)")
+        expect(got["dietary_calcium"] == 1, "a kind the server has no name for is kept as well", "\(got)")
+        expect((got["hrv"] ?? 0) >= 12_000 && runs.allSatisfy { size($0) <= 2000 }, "with the app open a request carries at most 2000 records", "\(runs.map(size))")
+        let sorts = Set(runs.map { text($0, "kind") })
+        expect(runs.allSatisfy(isDescribed) && sorts == ["live", "historical"], "every delivery says whether it is history or new, what caused it, and which sync it belongs to", "\(runs.prefix(3))")
+        func source(_ name: String) async -> [String: Any] {
+            let (_, now) = await call("GET", "/api/status")
+            return (now["sources"] as? [[String: Any]] ?? []).first { $0["name"] as? String == name } ?? [:]
+        }
+        let watch = await source("Sam’s Apple Watch")
+        let facts = ["device_type", "device_model", "manufacturer", "software", "app_id"]
+        expect(facts.map { text(watch, $0) } == ["watch", "Watch7,1", "Apple Inc.", "27.1", "com.apple.health.3A1B"], "an Apple Watch reading names the watch, its software and the app", "\(watch)")
+        let scale = await source("Withings")
+        expect(text(scale, "app_id") == "com.withings.wiscaleNG" && text(scale, "device_model") == "" && text(scale, "device_type") != "phone", "a reading another app wrote does not name the iPhone it passed through", "\(scale)")
+        let worn = await source("Oura")
+        expect(facts.map { text(worn, $0) } == ["ring", "Oura Ring Gen3", "Oura", "3.1", "com.ouraring.oura"], "but it does name the device that app attached", "\(worn)")
+
         print("5. Syncing again sends nothing twice")
         await model.sync()
-        expect(health.served == individual, "no sample was read a second time", "served \(health.served)")
+        expect(health.served == individual && health.historyServed == historyRead, "no sample was read a second time", "served \(health.served), history \(health.historyServed)")
         rows = await values()
         expect(number(rows, dayA, "steps") == 2000 && number(rows, dayA, "sleep_min") == 450, "the totals on the server did not change")
 
         print("6. New data while the app is in the background")
-        quantity(.bodyMass, 77.6, at(dayA, 8))
+        var seen = newest(await deliveries())
+        UIApplication.shared.applicationState = .background
+        let weighIn = quantity(.bodyMass, 77.6, at(dayA, 8))
         quantity(.stepCount, 400, at(dayA, 10), at(dayA, 10, 10))
         await health.deliverInBackground()
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         rows = await values()
-        expect(health.served == individual + 1, "only the new weigh-in was read", "served \(health.served)")
+        expect(health.served == individual + 1 && health.historyServed == historyRead, "only the new weigh-in was read", "served \(health.served), history \(health.historyServed)")
         expect(number(rows, dayA, "weight") == 77.6 && number(rows, dayA, "steps") == 2400, "the server has the new weight and step total", "\(String(describing: rows[a]))")
+        runs = await deliveries(after: seen)
+        expect(!runs.isEmpty && runs.allSatisfy { text($0, "kind") == "live" && text($0, "cause") == "observer" }, "the server knows Apple Health woke the app for it", "\(runs)")
+
+        print("6b. Samples removed from Apple Health")
+        seen = newest(await deliveries())
+        let (_, before6b) = await call("GET", "/api/status")
+        health.delete(weighIn)
+        health.delete(pulse)
+        await health.deliverInBackground()
+        while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
+        rows = await values()
+        runs = await deliveries(after: seen)
+        let (_, after6b) = await call("GET", "/api/status")
+        func readings(_ status: [String: Any]) -> Int { ((status["archive"] as? [String: Any])?["readings"] as? NSNumber)?.intValue ?? -1 }
+        expect(removals(runs) == 2 && readings(after6b) == readings(before6b) - 2, "the server removed the same two readings", "\(runs) \(readings(before6b)) -> \(readings(after6b))")
+        expect(number(rows, dayA, "weight") == 78.0, "and the day's weight is the earlier weigh-in again", "\(String(describing: rows[a]))")
+        expect(health.served == individual + 1, "nothing else was read for it", "served \(health.served)")
+        UIApplication.shared.applicationState = .active
 
         print("7. A locked phone")
         health.locked = true
@@ -181,13 +272,27 @@ struct Check {
         expect(model.connection == nil && FakeKeychain.shared.count == 0, "the app forgets the server and removes the token from the Keychain")
         expect(model.problem == "This iPhone was disconnected on the server. Pair it again.", "and says what happened", "\(String(describing: model.problem))")
 
-        print("9. Pairing again")
+        print("9. Pairing again, with the app in the background")
+        seen = newest(await deliveries())
+        UIApplication.shared.applicationState = .background
         let (_, again) = await call("POST", "/api/pairing", body: [:])
+        let historyBefore9 = health.historyServed
         await model.pair(PairingLink(text: again["link"] as? String ?? "")!)
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
+        await health.deliverInBackground()
+        while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         rows = await values()
-        expect(model.problem == nil && health.served == 2 * individual + 2, "the full history is sent again", "served \(health.served)")
-        expect(number(rows, dayA, "steps") == 2400 && number(rows, dayA, "sleep_min") == 450 && number(rows, dayA, "weight") == 77.6, "and the server's numbers are unchanged: resending never double counts")
+        expect(model.problem == nil && number(rows, dayA, "steps") == 2400 && health.historyServed == historyBefore9, "in the background only what is new is sent, also when Apple Health wakes the app: it gets its answer without waiting for the history", "history \(health.historyServed - historyBefore9)")
+        await model.sync(.backgroundProcessing)
+        UIApplication.shared.applicationState = .active
+        rows = await values()
+        expect(health.historyServed > historyBefore9, "the history is sent in a background processing task")
+        // Two samples were removed from Health in the meantime, and neither comes back.
+        expect(model.problem == nil && health.served == 2 * individual, "the full history is sent again", "served \(health.served)")
+        expect(number(rows, dayA, "steps") == 2400 && number(rows, dayA, "sleep_min") == 450 && number(rows, dayA, "weight") == 78.0, "and the server's numbers are unchanged: resending never double counts", "\(String(describing: rows[a]))")
+        runs = await deliveries(after: seen)
+        got = arrived(runs)
+        expect((got["hrv"] ?? 0) >= 12_000 && got["heart_rate"] == 2 && runs.allSatisfy { size($0) <= 500 }, "in the background a request carries at most 500 records", "\(runs.map(size)) \(got)")
 
         print("10. iOS runs out of background time during a sync")
         expect(UIApplication.shared.openTasks.isEmpty, "no background time is held between syncs", "\(UIApplication.shared.openTasks)")
@@ -200,6 +305,28 @@ struct Check {
         await running.value
         rows = await values()
         expect(model.problem == nil && number(rows, dayA, "weight") == 77.4, "the sync still finishes once the app runs again", "\(String(describing: model.problem)) \(String(describing: rows[a]))")
+
+        print("11. What the app makes of a workout")
+        let health11 = HealthReader()
+        let found11: [Session] = (try? await health11.history(.workouts, endingBy: nil, limit: 10))?.batch.workouts ?? []
+        let sessions11 = found11.sorted { (a: Session, b: Session) in a.start > b.start }
+        let run11 = sessions11.first
+        let numbers11: [Double?] = [run11?.energy_kcal, run11?.distance_m, run11?.avg_hr, run11?.max_hr]
+        let expected11: [Double?] = [412, 7100, 151, 174]
+        expect(sessions11.count == 2 && run11?.type == "Running" && numbers11 == expected11, "a workout carries the energy, distance and heart rate Health worked out for it", "\(String(describing: run11))")
+        expect(UUID(uuidString: run11?.id ?? "") != nil && run11?.app == "com.apple.health.3A1B" && run11?.device?.model == "Watch7,1", "and its id in Health, the app and the device", "\(String(describing: run11))")
+        expect(sessions11.last?.energy_kcal == nil && sessions11.last?.avg_hr == nil, "what Health does not have is left out")
+
+        print("12. Disconnecting in the app")
+        model.disconnect()
+        expect(model.connection == nil && FakeKeychain.shared.count == 0 && !model.hasSentData, "the app forgets the server at once, without waiting for an answer to its goodbye")
+        var listed = 1
+        for _ in 0..<60 where listed > 0 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            let (_, now) = await call("GET", "/api/status")
+            listed = (now["tokens"] as? [[String: Any]] ?? []).filter { $0["scope"] as? String == "write" }.count
+        }
+        expect(listed == 0, "and the server no longer lists this iPhone", "\(listed) still listed")
 
         print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
         exit(failures == 0 ? 0 : 1)
