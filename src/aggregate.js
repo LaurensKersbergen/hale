@@ -1,18 +1,21 @@
-import { METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
+import { INTENSITY_DAILY, METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { addDays, dayStartLocal, localDay } from './time.js';
 import { appliesTo, preference } from './priorities.js';
 
-// The one rule for days whose detail retention has removed: a day before this date is frozen.
-// Its readings are gone, so its day values can no longer be worked out. They are never
-// computed again, overwritten or deleted, and nothing new is stored for such a day.
-// Everything that writes day values or stores records asks here. null: no day is frozen.
-// The date only moves forward, also when the owner later keeps readings longer.
-export function frozenBefore(db) {
-  const marked = db.getSetting('frozen_before', null);
-  const last = db.getSetting('retention_last', null)?.before_day ?? null;
-  if (marked == null || last == null) return marked ?? last;
-  return marked > last ? marked : last;
+// The one rule for day values whose detail retention has removed: such a value is frozen. It
+// is listed in frozen_daily by day and metric. Its readings are gone, so it can no longer be
+// worked out. It is never computed again, overwritten or deleted, and no reading is stored
+// for it. Everything that writes day values or stores readings asks here.
+//
+// Freezing is per day value, not per date: an old day without a frozen value takes readings
+// and gets its day values like any other day. Returns (day, metric) => true when frozen.
+export function frozenValues(db) {
+  if (!db.get('SELECT 1 AS yes FROM frozen_daily LIMIT 1')) return () => false;
+  return (day, metric) => Boolean(db.get('SELECT 1 AS yes FROM frozen_daily WHERE day = ? AND metric = ?', day, metric));
 }
+
+// The day values a reading of this metric feeds, by name.
+export const dayValuesOf = (metric) => (metric === 'sleep' ? SLEEP_DAILY : metric === 'heart_rate' ? INTENSITY_DAILY : METRICS[metric] ? [metric] : []);
 
 // Sum of an additive metric where several devices may have recorded the same
 // activity (iPhone and Apple Watch both count steps). At every instant only one
@@ -179,20 +182,20 @@ function preferred(rows) {
   return rows.filter((r) => Math.floor(r.pref / 10) === top);
 }
 
-// Rebuilds the per-day values for every (metric, day) touched by an ingest. Frozen days are
-// left as they are (frozenBefore).
+// Rebuilds the per-day values for every (metric, day) touched by an ingest. Frozen day values
+// are left as they are (frozenValues).
 export function recompute(db, touched) {
   const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
-  const frozen = frozenBefore(db);
-  const open = (day) => frozen == null || day >= frozen;
+  const frozen = frozenValues(db);
   const upsert = (day, metric, value) =>
+    frozen(day, metric) ||
     db.run(
       'INSERT INTO daily (day, metric, value) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value',
       day,
       metric,
       value,
     );
-  const remove = (day, metric) => db.run('DELETE FROM daily WHERE day = ? AND metric = ?', day, metric);
+  const remove = (day, metric) => frozen(day, metric) || db.run('DELETE FROM daily WHERE day = ? AND metric = ?', day, metric);
 
   for (const [metric, days] of touched) {
     const def = METRICS[metric];
@@ -207,7 +210,6 @@ export function recompute(db, touched) {
       const napDays = new Set();
       for (const day of days) {
         napDays.add(day).add(addDays(day, -1));
-        if (!open(day)) continue;
         const night = rows(day).length ? summarizeNight(day, rows(day)) : null;
         for (const key of SLEEP_DAILY) {
           if (night) upsert(day, key, night[key]);
@@ -215,7 +217,7 @@ export function recompute(db, touched) {
         }
       }
       for (const day of napDays) {
-        if (!open(day)) continue;
+        if (frozen(day, NAP_DAILY)) continue;
         const minutes = (napsByDay(rows(day)).get(day) || 0) + (napsByDay(rows(addDays(day, 1))).get(day) || 0);
         if (minutes > 0) upsert(day, NAP_DAILY, minutes);
         else remove(day, NAP_DAILY);
@@ -223,7 +225,7 @@ export function recompute(db, touched) {
       continue;
     }
     for (const day of days) {
-      if (!open(day)) continue;
+      if (frozen(day, metric)) continue;
       let rows = dayRows(db, metric, day, prefs);
       if (def.kind !== 'sum') rows = preferred(rows);
       if (rows.length === 0) {
@@ -265,8 +267,8 @@ export function recomputeFor(db, metrics) {
 
 // Naps exist as a day value since version 2.3. For the nights that were already stored they
 // are worked out once, in slices; the other sleep values come out as they were. Level 2 is
-// the nap on its own calendar day. Days that retention has frozen in the meantime are skipped
-// by recompute, so this can share the server with a retention run.
+// the nap on its own calendar day. Day values that retention has frozen in the meantime are
+// skipped by recompute, so this can share the server with a retention run.
 export const NAPS_LEVEL = 2;
 export function* napBackfillSteps(db, slice = 40) {
   if (db.getSetting('derived_naps', 0) >= NAPS_LEVEL) return;

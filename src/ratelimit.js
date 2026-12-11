@@ -3,6 +3,14 @@
 
 // Counts wrong attempts, per client and in total. A client can change its address, so the
 // total is what holds when every attempt comes from somewhere else.
+//
+// How a caller uses it, in this order:
+//   1. blocked(client): this address is over its own limit. Refuse before anything is
+//      compared, right value or not. Otherwise the answer to a right value would still tell
+//      it apart from a wrong one, and guessing from one address would have no bound.
+//   2. Compare. A right value goes through, also when the total is reached: the wrong tries
+//      of other addresses never lock out someone who has the key.
+//   3. For a wrong value: wait(client) refuses it when the total is reached, else fail(client).
 export function createFailureGate({ max = 8, maxTotal = 100, windowMs = 15 * 60_000 } = {}) {
   const byClient = new Map();
   let recent = [];
@@ -16,6 +24,11 @@ export function createFailureGate({ max = 8, maxTotal = 100, windowMs = 15 * 60_
       const f = byClient.get(client);
       if (f && f.count >= max && now - f.first < windowMs) return seconds(f.first + windowMs - now);
       return 0;
+    },
+    // How many seconds this client has to wait because of its own wrong attempts, or 0.
+    blocked(client, now = Date.now()) {
+      const f = byClient.get(client);
+      return f && f.count >= max && now - f.first < windowMs ? seconds(f.first + windowMs - now) : 0;
     },
     fail(client, now = Date.now()) {
       recent.push(now);

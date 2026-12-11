@@ -365,9 +365,12 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // A session cookie value for the right key, otherwise an error. The admin's session is
     // the same as on an install of one person, so it survives the upgrade.
-    // The key is checked first: the right key always signs in, whatever others did before.
-    // Wrong keys are counted per address and in total, and refused for a while after too many.
+    // Wrong keys are counted per address and in total. An address over its own limit is
+    // refused before the key is compared, also with the right key. The total only refuses
+    // wrong keys: what other addresses did never keeps the right key out.
     login(key, client, now = Date.now()) {
+      const own = loginGate.blocked(client, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       const maxAge = SESSION_DAYS * 86400;
       const member = memberByKey(key);
       if (member) {
@@ -438,11 +441,13 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     },
 
     // The phone trades a pairing code for a send key of the person who made the code.
-    // The code is looked at first, so the right code always works. Wrong codes are counted
-    // per address; nobody's guessing takes away a code someone else is about to use.
+    // An address with too many wrong codes is refused before the code is looked at. Wrong
+    // codes are counted per address; nobody's guessing takes away a code someone else is
+    // about to use.
     //   allow(user)  false when this person may not get a send key now (no consent for health
     //                data yet). The code is then kept, so it still works once they may.
     redeemPairing(code, name, now = Date.now(), client = 'unknown', { allow = () => true } = {}) {
+      if (pairingGate.blocked(client, now)) return { error: 'throttled' };
       const hash = sha256(`pair:${cleanCode(code)}`);
       const row = get("SELECT user_id, expires FROM token_index WHERE hash = ? AND kind = 'pairing'", hash);
       const user = row && now <= row.expires ? userById(row.user_id) : null;
@@ -564,12 +569,15 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // Joining: a valid code and a name make a new person, and the key they sign in with.
     // The key is returned once and only its hash is kept.
-    // The code is checked first: the right code always works, and only wrong ones are counted.
+    // An address with too many wrong codes is refused before the code is looked at. Only
+    // wrong codes are counted, and the wrong codes of other addresses never refuse a right one.
     // Two people can ask for the same name; the second one gets a number after it.
     // consent is the version of the privacy statement the person agreed to when they ticked
     // the box for health data. Without it nobody joins, and it is stored with the moment.
     //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'consent' } | { error: 'invalid' }
     join(code, name, client, now = Date.now(), { consent = null } = {}) {
+      const own = joinGate.blocked(client, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       const clean = personName(name);
       const given = cleanCode(code);
       const hash = sha256(`invite:${given}`);
@@ -662,9 +670,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // Trades a reset code for a new key, made here and returned once. The old key stops
     // working, and so does every session made with it, because a session is signed over the
-    // hash of the key. The member's file is not opened: the agents and sources they connected
-    // keep working. The code is looked at first, so the right code always works; only wrong
-    // ones are counted.
+    // hash of the key. The agents and sources they connected are not touched here; the
+    // caller ends those with endAccess unless it was asked not to. Only wrong codes are
+    // counted, and those of other addresses never refuse the right one.
     //   { key, user } | { error: 'throttled', retryAfter } | { error: 'invalid' }
     redeemReset(code, client, now = Date.now()) {
       const given = cleanCode(code);
@@ -676,6 +684,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         resetGate.fail(client, now);
         return { error: 'invalid' };
       };
+      // An address over its own limit is refused before the code is looked at.
+      const own = resetGate.blocked(client, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       if (!valid()) return refuse();
       const key = `hale_u_${randomBytes(32).toString('base64url')}`;
       sys.exec('BEGIN IMMEDIATE');
@@ -712,6 +723,20 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         throw err;
       }
       return { key, user: userById(user.id) };
+    },
+
+    // Ends everything that reaches this person's data without their key: agent keys, send
+    // keys, connected agents and an open pairing code. For after a key was replaced because
+    // someone else may have had it: a key or agent they made would otherwise go on working.
+    //   { keys, agents }
+    endAccess(user) {
+      run("DELETE FROM token_index WHERE user_id = ? AND kind = 'pairing'", user.id);
+      const handle = acquire(user);
+      try {
+        return { keys: handle.auth.revokeAllTokens(), agents: handle.grants.revokeAll() };
+      } finally {
+        handle.release();
+      }
     },
 
     // When this member's key was replaced and how, newest first.

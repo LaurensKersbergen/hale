@@ -41,12 +41,23 @@ export function dropPrivileges(dataDir, to = process.env.HALE_DROP_TO) {
   return { uid, gid };
 }
 
+const onRailway = (env) => Boolean(env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_ENVIRONMENT || env.RAILWAY_PROJECT_ID);
+
+// Whether the caller's address is taken from X-Forwarded-For. TRUST_PROXY=1 says a proxy is
+// in front, TRUST_PROXY=0 says there is none. Without either it is on when the server runs
+// on Railway, where a proxy is always in front: otherwise every caller would share the
+// proxy's address, and one stranger's wrong keys would lock everyone out.
+export function trustsProxy(env = process.env) {
+  if (env.TRUST_PROXY === '1') return true;
+  if (env.TRUST_PROXY === '0') return false;
+  return onRailway(env);
+}
+
 // True on Railway when nothing persistent is mounted for the data. Railway sets
 // RAILWAY_VOLUME_MOUNT_PATH when a volume is attached; a data folder that sits on another
 // disk than its parent counts as well, so a volume is never mistaken for none.
 export function railwayWithoutVolume(env = process.env, dataDir) {
-  const onRailway = Boolean(env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_ENVIRONMENT || env.RAILWAY_PROJECT_ID);
-  if (!onRailway || env.RAILWAY_VOLUME_MOUNT_PATH) return false;
+  if (!onRailway(env) || env.RAILWAY_VOLUME_MOUNT_PATH) return false;
   try {
     if (statSync(dataDir).dev !== statSync(dirname(dataDir)).dev) return false;
   } catch {}

@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.js';
 import { createAuth, sha256 } from '../src/auth.js';
 import { openAccounts } from '../src/accounts.js';
-import { createApp } from '../src/app.js';
+import { createApp, localAddress } from '../src/app.js';
 import { clientIdUrl, createDocumentClients, fetchDocument, isPublicAddress } from '../src/client-metadata.js';
-import { createClients, readClientMetadata, redirectAllowed, validRedirectUri } from '../src/oauth.js';
+import { MAX_UNAPPROVED_PER_ADDRESS, addressGroup, createClients, readClientMetadata, redirectAllowed, validRedirectUri } from '../src/oauth.js';
 
 const OWNER_KEY = 'test-owner-key-0123456789';
 const CLI = fileURLToPath(new URL('../hale.js', import.meta.url));
@@ -640,23 +640,27 @@ test('the list of registered clients has an end, and approved clients are kept',
     const kept = await s.register('Kept');
     await s.connect(s.owner, kept);
     const first = await s.register('First, never approved');
-    // A flood right after: the list stops at 1000 and nobody who just registered is pushed out.
+    // A flood right after, from one address: it stops at twenty clients that nobody approved
+    // for that address, and nobody who just registered is pushed out.
     let refused = null;
     for (let i = 0; i < 1000; i++) {
       const res = await s.call('/oauth/register', { method: 'POST', body: { client_name: `Client ${i}`, redirect_uris: [REDIRECT] } });
       if (res.status !== 201) refused ??= res;
     }
-    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM oauth_clients').n, 1000);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM oauth_clients').n, 1 + MAX_UNAPPROVED_PER_ADDRESS);
     assert.equal(refused.status, 429);
     assert.ok(Number(refused.headers.get('retry-after')) >= 60);
     assert.equal((await s.call(`/oauth/authorize${s.request(first).query}`)).status, 200);
     assert.equal((await s.call(`/oauth/authorize${s.request(kept).query}`)).status, 200);
 
-    // The same list with the clock in hand. Ten minutes on, the oldest that nobody approved
-    // makes room for a new one; the approved one stays.
+    // The same list with the clock in hand, filled up to 1000 from other addresses, ten
+    // clients each. The list as a whole stops there.
     const clients = createClients(s.db);
     const at = Date.now();
-    const late = clients.register({ name: 'Later', redirectUris: [REDIRECT] }, at + 11 * 60_000);
+    for (let i = 0; clients.count() < 1000; i++) assert.ok(clients.register({ name: `Other ${i}`, redirectUris: [REDIRECT] }, at, `198.51.${Math.floor(i / 2550)}.${Math.floor(i / 10) % 255}`));
+    // Ten minutes on, a new one registers from an address of its own. The oldest that nobody
+    // approved of the address with the most of them makes room; the approved one stays.
+    const late = clients.register({ name: 'Later', redirectUris: [REDIRECT] }, at + 11 * 60_000, '203.0.113.7');
     assert.ok(late);
     assert.equal(clients.count(), 1000);
     assert.equal(clients.get(first, at + 11 * 60_000), null);
@@ -664,7 +668,7 @@ test('the list of registered clients has an end, and approved clients are kept',
     // One a signed-in person looked at is kept for an hour.
     const [second, third] = s.db.all("SELECT client_id FROM oauth_clients WHERE approved = 0 ORDER BY seq LIMIT 2").map((row) => row.client_id);
     clients.seen(second, at + 11 * 60_000);
-    assert.ok(clients.register({ name: 'Another', redirectUris: [REDIRECT] }, at + 12 * 60_000));
+    assert.ok(clients.register({ name: 'Another', redirectUris: [REDIRECT] }, at + 12 * 60_000, '203.0.113.8'));
     assert.ok(clients.get(second, at + 12 * 60_000));
     assert.equal(clients.get(third, at + 12 * 60_000), null);
     // What one registration stores is small.
@@ -677,6 +681,38 @@ test('the list of registered clients has an end, and approved clients are kept',
     assert.ok(clients.register({ name: 'Next day', redirectUris: [REDIRECT] }, dayOn));
     assert.equal(clients.count(), 2);
     assert.ok(clients.get(kept, dayOn));
+  } finally {
+    s.close();
+  }
+});
+
+test('a flood of registrations from many addresses cannot keep a new app out', async () => {
+  const s = await boot({ trustProxy: true, publicUrl: 'https://hale.example.com', oauthRateLimit: { register: 5000 } });
+  try {
+    const register = (name, from) => s.call('/oauth/register', { method: 'POST', body: { client_name: name, redirect_uris: [REDIRECT] }, headers: { 'x-forwarded-for': from } });
+    // A hundred networks, ten registrations each, all within the last minutes: the list is full.
+    for (let i = 0; i < 1000; i++) assert.equal((await register(`Flood ${i}`, `2001:db8:0:${Math.floor(i / 10).toString(16)}::${i % 10}`)).status, 201);
+    const clients = createClients(s.db);
+    assert.equal(clients.count(), 1000);
+    // A new app from an address of its own registers at once, and so do the next ones.
+    const legit = await register('Legit', '203.0.113.7');
+    assert.equal(legit.status, 201, legit.text);
+    for (let i = 0; i < 30; i++) assert.equal((await register(`Flood again ${i}`, `2001:db8:0:${i.toString(16)}::99`)).status, 201);
+    // The flood pushed out its own clients. The new app, with one client, is still there.
+    assert.equal(clients.count(), 1000);
+    assert.ok(clients.get(legit.json.client_id));
+    assert.equal(s.db.get("SELECT COUNT(*) AS n FROM oauth_clients WHERE name LIKE 'Flood%'").n, 999);
+
+    // One network counts as one address: every address in an IPv6 /64 shares twenty places.
+    const one = createClients(openDb(':memory:'));
+    const at = Date.now();
+    for (let i = 0; i < MAX_UNAPPROVED_PER_ADDRESS; i++) assert.ok(one.register({ name: `N ${i}`, redirectUris: [REDIRECT] }, at, `2001:db8:1:2::${i.toString(16)}`));
+    assert.equal(one.register({ name: 'One more', redirectUris: [REDIRECT] }, at, '2001:db8:1:2:ffff::1'), null);
+    assert.ok(one.register({ name: 'Next door', redirectUris: [REDIRECT] }, at, '2001:db8:1:3::1'));
+    // Ten minutes on, the address may register again: its own oldest makes room.
+    assert.ok(one.register({ name: 'Later', redirectUris: [REDIRECT] }, at + 11 * 60_000, '2001:db8:1:2::1'));
+    assert.equal(one.count(), MAX_UNAPPROVED_PER_ADDRESS + 1);
+    assert.deepEqual(['2001:DB8:1:2::9', '[2001:db8:1:2:a:b:c:d]', '::ffff:203.0.113.7', '203.0.113.7', '::1', 'fe80::1%eth0'].map(addressGroup), ['2001:db8:1:2::/64', '2001:db8:1:2::/64', '203.0.113.7', '203.0.113.7', '0:0:0:0::/64', 'fe80:0:0:0::/64']);
   } finally {
     s.close();
   }
@@ -1034,7 +1070,9 @@ test('a lost key: the admin issues a one-time reset code and never a key; whoeve
     new Promise((resolve) => {
       execFile(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env: { PATH: process.env.PATH, HALE_URL: s.base, ...env } }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: stdout, err: stderr }));
     });
-  const redeem = (code, headers = {}) => s.call('/api/reset', { method: 'POST', body: { code }, headers });
+  // This test is about the code and the key. It asks to leave agents and sources alone, which
+  // was the only behaviour before; ending them is in a test of its own below.
+  const redeem = (code, headers = {}) => s.call('/api/reset', { method: 'POST', body: { code, end_agents: false }, headers });
   const person = async (id) => (await s.admin('/api/admin/users')).json.users.find((u) => u.id === id);
   try {
     const anna = await s.member('Anna');
@@ -1238,6 +1276,69 @@ test('a member changes their own key while signed in, with the old key', async (
   }
 });
 
+test('a key or agent planted by whoever redeemed a reset code ends with the next reset or key change', async () => {
+  const s = await bootSeveral();
+  try {
+    const anna = await s.member('Anna');
+    const ben = await s.member('Ben');
+    const benAgent = await s.connect(ben.as, await s.register());
+    const reset = async () => (await s.admin('/api/admin/users/reset', { method: 'POST', body: { id: anna.id } })).json.code;
+    const reads = async (token) => (await s.mcp(token)).status;
+    const sends = async (token) => (await s.call('/ingest', { method: 'POST', body: marked(5), headers: bearer(token) })).status;
+
+    // Someone else redeems a code, and makes a read key, a send key and an agent as Anna.
+    const intruder = await s.signIn((await s.call('/api/reset', { method: 'POST', body: { code: await reset(), end_agents: false } })).json.key);
+    const planted = (await intruder('/api/tokens', { method: 'POST', body: { scope: 'read', name: 'agent' } })).json.token;
+    const plantedSend = (await intruder('/api/tokens', { method: 'POST', body: { scope: 'write', name: 'phone' } })).json.token;
+    const plantedClient = await s.register();
+    const plantedAgent = await s.connect(intruder, plantedClient);
+    // And approves one more agent, whose code is not traded in yet.
+    const waiting = s.request(plantedClient);
+    const waitingCode = (await s.decide(intruder, waiting)).searchParams.get('code');
+    const pairing = (await intruder('/api/pairing', { method: 'POST', body: {} })).json.code;
+    assert.deepEqual([await reads(planted), await reads(plantedAgent.access_token), await sends(plantedSend)], [200, 200, 200]);
+
+    // Anna gets a second code and redeems it the way the page does by default.
+    assert.equal((await s.call('/api/reset', { method: 'POST', body: { code: await reset(), end_agents: 'yes' } })).status, 400);
+    const redeemed = await s.call('/api/reset', { method: 'POST', body: { code: await reset() } });
+    assert.equal(redeemed.status, 200);
+    assert.deepEqual(redeemed.json.ended, { keys: 3, agents: 1 });
+    assert.deepEqual(Object.keys(redeemed.json).sort(), ['ended', 'key', 'name', 'ok']);
+    // Everything the intruder left behind is over: the session, the keys, the agent, the
+    // refresh token of the agent, and the pairing code.
+    assert.equal((await intruder('/api/me')).status, 401);
+    assert.deepEqual([await reads(planted), await reads(plantedAgent.access_token), await sends(plantedSend), await reads(anna.send)], [401, 401, 401, 401]);
+    assert.equal((await s.token({ grant_type: 'refresh_token', refresh_token: plantedAgent.refresh_token, client_id: plantedClient })).status, 400);
+    assert.equal((await s.token({ grant_type: 'authorization_code', code: waitingCode, code_verifier: waiting.verifier, client_id: plantedClient, redirect_uri: waiting.params.redirect_uri, resource: waiting.params.resource })).status, 400);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: pairing } })).status, 401);
+    const back = await s.signIn(redeemed.json.key);
+    const status = (await back('/api/status')).json;
+    assert.deepEqual(status.tokens, []);
+    // Nobody else lost anything.
+    assert.equal(await reads(benAgent.access_token), 200);
+    assert.equal(await sends(ben.send), 200);
+
+    // Changing your own key: the box is off unless asked for.
+    const kept = (await back('/api/tokens', { method: 'POST', body: { scope: 'read', name: 'mine' } })).json.token;
+    assert.equal((await back('/api/account/key', { method: 'POST', body: { key: redeemed.json.key, end_agents: 1 } })).status, 400);
+    const plain = await back('/api/account/key', { method: 'POST', body: { key: redeemed.json.key } });
+    assert.deepEqual([plain.status, 'ended' in plain.json, await reads(kept)], [200, false, 200]);
+    const again = await s.signIn(plain.json.key);
+    const agent = await s.connect(again, await s.register());
+    const ticked = await again('/api/account/key', { method: 'POST', body: { key: plain.json.key, end_agents: true } });
+    assert.deepEqual([ticked.status, ticked.json.ended], [200, { keys: 1, agents: 1 }]);
+    assert.deepEqual([await reads(kept), await reads(agent.access_token)], [401, 401]);
+    // A wrong key ends nothing, with the box ticked or not.
+    const last = await s.signIn(ticked.json.key);
+    const mine = (await last('/api/tokens', { method: 'POST', body: { scope: 'read', name: 'mine' } })).json.token;
+    assert.equal((await last('/api/account/key', { method: 'POST', body: { key: 'wrong', end_agents: true } })).status, 401);
+    assert.equal(await reads(mine), 200);
+    assert.equal(await reads(benAgent.access_token), 200);
+  } finally {
+    await s.close();
+  }
+});
+
 test('an install of one person has no route for reset codes or for changing a key', async () => {
   const s = await boot();
   try {
@@ -1250,6 +1351,61 @@ test('an install of one person has no route for reset codes or for changing a ke
     assert.deepEqual(noConsent((await s.owner('/api/me')).json), { name: 'Owner', role: 'admin' });
   } finally {
     s.close();
+  }
+});
+
+test('without a public address agents sign in only over a connection that is local itself', async () => {
+  // The same app behind three doors: one as it is, one where every connection seems to come
+  // from the internet, one where it seems to come from the local network.
+  const db = openDb(':memory:');
+  const roomy = { oauthRateLimit: { discovery: 1000, authorize: 1000, register: 1000 } };
+  const app = createApp({ db, auth: createAuth(db, OWNER_KEY), ...roomy });
+  const proxiedApp = createApp({ db, auth: createAuth(db, OWNER_KEY), trustProxy: true, ...roomy });
+  const fixedApp = createApp({ db, auth: createAuth(db, OWNER_KEY), trustProxy: true, publicUrl: 'https://hale.example', ...roomy });
+  const servers = [];
+  const from = async (handler, remote) => {
+    const server = createServer((req, res) => {
+      if (remote) Object.defineProperty(req.socket, 'remoteAddress', { value: remote, configurable: true });
+      handler(req, res);
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    servers.push(server);
+    return server.address().port;
+  };
+  try {
+    const meta = async (port, host, headers = {}) => {
+      const res = await rawRequest(port, '/.well-known/oauth-authorization-server', { headers: { host, ...headers } });
+      return [res.status, res.json?.issuer ?? null];
+    };
+    const LOCAL_HOSTS = ['localhost', 'localhost:4319', '127.0.0.1', '[::1]', '10.0.0.5', '192.168.1.9:80', 'hale.local', 'raspberrypi', '[fd00::1]', '169.254.169.254'];
+
+    // A caller from elsewhere who writes a local name in the Host header gets nothing.
+    for (const remote of ['203.0.113.9', '8.8.8.8', '::ffff:203.0.113.9', '2001:db8::1', '172.32.0.1', '100.128.0.1', '11.0.0.1']) {
+      const outside = await from(app, remote);
+      for (const host of LOCAL_HOSTS) assert.deepEqual(await meta(outside, host), [503, null], `${remote} ${host}`);
+      const refused = await rawRequest(outside, '/mcp', { method: 'POST', headers: { host: 'localhost', 'content-type': 'application/json' }, body: JSON.stringify(LIST) });
+      assert.deepEqual([refused.status, refused.headers['www-authenticate']], [401, 'Bearer realm="hale"']);
+      const id = (await rawRequest(outside, '/oauth/register', { method: 'POST', headers: { host: 'localhost', 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [REDIRECT] }) })).json.client_id;
+      const arrive = await rawRequest(outside, `/oauth/authorize?response_type=code&client_id=${id}&redirect_uri=${encodeURIComponent(REDIRECT)}`, { headers: { host: 'localhost' } });
+      assert.equal(arrive.status, 503);
+      assert.match(arrive.text, /set PUBLIC_URL/);
+    }
+    // From this computer and the local network it works as before, for a local name only.
+    for (const remote of [null, '127.0.0.1', '::1', '::ffff:127.0.0.1', '192.168.1.20', '::ffff:10.1.2.3', '172.16.5.5', '100.64.0.9', '169.254.1.1', 'fd12:3456::1', 'fe80::1%eth0']) {
+      const inside = await from(app, remote);
+      for (const host of LOCAL_HOSTS) assert.deepEqual(await meta(inside, host), [200, `http://${host}`], `${remote} ${host}`);
+      assert.deepEqual(await meta(inside, 'hale.example.com'), [503, null]);
+    }
+    assert.deepEqual(['127.0.0.1', '::1', '10.0.0.1', '203.0.113.9', '', undefined, 'localhost', '127.0.0.1.evil.example'].map(localAddress), [true, true, true, false, false, false, false, false]);
+
+    // Behind a proxy every connection comes from the proxy, which is local. So there the
+    // exception does not apply: no public address, no sign-in for agents.
+    const proxied = await from(proxiedApp, null);
+    for (const host of LOCAL_HOSTS) assert.deepEqual(await meta(proxied, host, { 'x-forwarded-for': '127.0.0.1' }), [503, null], host);
+    // With the public address set it works, whoever calls.
+    assert.deepEqual(await meta(await from(fixedApp, '203.0.113.9'), 'localhost'), [200, 'https://hale.example']);
+  } finally {
+    for (const server of servers) server.close();
   }
 });
 
@@ -1618,10 +1774,15 @@ test('the server\'s own address: not taken from a caller, except on this compute
 
     // The header that says "this was HTTPS" is believed behind a proxy only.
     assert.equal((await get(s, '/.well-known/oauth-authorization-server', { host: 'localhost:4319', 'x-forwarded-proto': 'https' })).json.issuer, 'http://localhost:4319');
-    assert.equal((await get(proxied, '/.well-known/oauth-authorization-server', { host: 'localhost:4319', 'x-forwarded-proto': 'https' })).json.issuer, 'https://localhost:4319');
-    assert.equal((await get(proxied, '/.well-known/oauth-authorization-server', { host: 'localhost:4319' })).json.issuer, 'http://localhost:4319');
+    // Behind a proxy without a public address agents cannot sign in at all (see the test on
+    // local connections below), so the address the server takes itself to have is read from
+    // the API description here.
+    const address = async (server, headers) => (await get(server, '/openapi.json', headers)).json.servers[0].url;
+    assert.equal(await address(s, { host: 'localhost:4319', 'x-forwarded-proto': 'https' }), 'http://localhost:4319');
+    assert.equal(await address(proxied, { host: 'localhost:4319', 'x-forwarded-proto': 'https' }), 'https://localhost:4319');
+    assert.equal(await address(proxied, { host: 'localhost:4319' }), 'http://localhost:4319');
     // What a caller wrote in front of the proxy's own entry does not count.
-    assert.equal((await get(proxied, '/.well-known/oauth-authorization-server', { host: 'localhost:4319', 'x-forwarded-proto': 'https, http' })).json.issuer, 'http://localhost:4319');
+    assert.equal(await address(proxied, { host: 'localhost:4319', 'x-forwarded-proto': 'https, http' }), 'http://localhost:4319');
     const login = (server, headers) => rawRequest(server.port, '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ key: OWNER_KEY }) });
     assert.doesNotMatch((await login(s, { 'x-forwarded-proto': 'https' })).headers['set-cookie'][0], /Secure/);
     assert.match((await login(proxied, { 'x-forwarded-proto': 'https' })).headers['set-cookie'][0], /; Secure$/);
