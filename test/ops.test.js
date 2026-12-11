@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,9 @@ import { recordRun } from '../src/archive.js';
 import { healthReport } from '../src/health.js';
 import { listJobs, startJob } from '../src/jobs.js';
 import { startScheduler } from '../src/scheduler.js';
+import { railwayWithoutVolume } from '../src/privileges.js';
+import { ingest } from '../src/ingest.js';
+import { intensitySteps, setProfile } from '../src/intensity.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), 'hale-ops-'));
@@ -156,6 +159,35 @@ test('after a failed fetch the next try comes sooner than the usual wait', async
   assert.ok(at[1] - at[0] < 300, `retried after ${at[1] - at[0]} ms`);
 });
 
+test('Railway without a volume is recognised by its own variables, old and new', () => {
+  const dir = tmp();
+  try {
+    assert.equal(railwayWithoutVolume({}, dir), false);
+    assert.equal(railwayWithoutVolume({ RAILWAY_ENVIRONMENT_NAME: 'production' }, dir), true);
+    assert.equal(railwayWithoutVolume({ RAILWAY_ENVIRONMENT: 'production' }, dir), true);
+    assert.equal(railwayWithoutVolume({ RAILWAY_PROJECT_ID: 'p', RAILWAY_VOLUME_MOUNT_PATH: '/data' }, dir), false);
+    // A data folder on a disk of its own counts as a volume, whatever the variables say.
+    assert.equal(railwayWithoutVolume({ RAILWAY_PROJECT_ID: 'p' }, '/proc'), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a recount that was overtaken by a newer profile stops instead of writing old zones', () => {
+  const db = openDb(':memory:');
+  const iso = (t) => new Date(t * 1000).toISOString().slice(0, 19) + '+00:00';
+  const samples = [];
+  for (let d = 0; d < 6; d++) samples.push({ metric: 'heart_rate', start: iso(NOW - d * 86400), value: 150 });
+  ingest(db, { samples }, { now: NOW });
+  setProfile(db, { max_hr: 180 });
+  const stale = intensitySteps(db, undefined, 2);
+  stale.next();
+  setProfile(db, { max_hr: 230 });
+  assert.equal(stale.next().done, true);
+  // 150 bpm is vigorous against 180 and only moderate against 230: every day has the new answer.
+  assert.deepEqual(db.all("SELECT DISTINCT value FROM daily WHERE metric = 'intensity_vigorous_min'").map((r) => r.value), [0]);
+});
+
 test('on a host without a volume the server refuses to start and says why', async () => {
   const dir = tmp();
   try {
@@ -177,7 +209,12 @@ test('on a host without a volume the server refuses to start and says why', asyn
 test('started as root, the server hands its data to an ordinary user and becomes that user', { skip: process.getuid?.() !== 0 && 'needs root, as on a host that mounts the disk as root' }, async () => {
   const dir = tmp();
   try {
+    // A link in the data folder that points elsewhere is not a way to be handed that file.
+    const outside = join(tmp(), 'not-yours');
+    writeFileSync(outside, 'x');
+    symlinkSync(outside, join(dir, 'link'));
     const run = await start({ DATA_DIR: dir, HALE_DROP_TO: 'nobody', LOG_FORMAT: 'json' });
+    assert.equal(statSync(outside).uid, 0);
     run.stop();
     const nobody = 65534;
     assert.equal(JSON.parse(run.out.trim().split('\n').find((l) => l.includes('Hale is running'))).user, nobody);

@@ -110,7 +110,11 @@ export function* intensitySteps(db, days, slice = 40) {
     if (!days) db.run(`DELETE FROM daily WHERE metric IN (${INTENSITY_DAILY.map(() => '?').join(',')})`, ...INTENSITY_DAILY);
     return;
   }
+  const asStarted = JSON.stringify(profile);
   for (let i = 0; i < list.length; i += slice) {
+    // The profile changed while this ran in slices: a newer count has taken over, and going
+    // on would write day values for zones that no longer apply.
+    if (i > 0 && JSON.stringify(getProfile(db)) !== asStarted) return;
     const part = list.slice(i, i + slice);
     for (const day of part) {
       const maxHr = maxHeartRate(profile, day);
