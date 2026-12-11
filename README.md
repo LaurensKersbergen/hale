@@ -168,7 +168,7 @@ What is kept, and how:
 - **What a provider computed itself** (day totals, readiness and sleep scores) is kept apart from what Hale computes, and never mixed.
 - **The payload as it arrived**, gzipped, so parsing can be redone later. What you upload by hand, such as an export file, is not copied: the file is the original.
 - **A log of every delivery**, so a source that has gone quiet shows up.
-- **One database file per user.** Yours is `data/hale.db`. Removing a user is removing a file.
+- **One database file per person.** Yours is `data/hale.db`. Removing a person is removing a file. More under [Several people on one server](#several-people-on-one-server).
 
 The tables, and everything a source can send, are described in [`docs/data-model.md`](docs/data-model.md).
 
@@ -227,6 +227,31 @@ docker exec hale node hale status        # or skip the web page and use the comm
 
 Keep `/data` on a persistent disk, and put HTTPS in front of it.
 
+## Several people on one server
+
+One server can hold several people, each with a database file of their own. Nothing changes for a server with one person: whoever holds `OWNER_KEY` is the admin, and their data stays in `data/hale.db`.
+
+```bash
+node hale invite                     # a code and a link for one person; works once, for 7 days
+node hale users                      # who is here: name, role, joined, last delivery, size
+node hale remove-user <name> --yes   # remove a person and everything stored for them
+```
+
+The same is under *Settings › People* on the web page, for the admin only.
+
+- **Joining.** The invited person opens the link (or chooses *Join with an invitation code* on the sign-in page), picks a name and gets a key of their own. The key is shown once. Only its hash is stored, so nobody can show it again: a lost key means a new invitation and an empty start.
+- **Their own everything.** A member signs in with their key and gets what the admin has for themselves: pairing a phone, agent links, send links, Fitbit, targets, retention, export, backup, erase. Their data lives in `data/users/<folder>/hale.db`; the server makes up the folder name. From a terminal a member sets `HALE_URL` and `HALE_KEY` (their own key).
+- **Each request reaches one database.** The server works out who a request is from (session, agent key, send key or pairing code) and opens that person's file for it. No address takes the id or name of a person to read data, so there is nothing to ask for on someone else's behalf.
+- **What the admin can do**: see the list of people (name, role, when they joined, when something last arrived, the size of their file), invite, withdraw an invitation, and remove a person. **What the admin cannot do**: read another person's readings, briefing, keys, payloads, export or backup. There is no route, tool or command for it.
+- **Leaving.** A member removes their own account under *Settings › Session*, with their key once more (`DELETE /api/account`). The file, the keys and the sign-in are gone at once. The admin's account is the server itself and is not removed this way.
+- **Background work** runs per person: the hourly Fitbit fetch, retention and the jobs. `node hale health` shows a person only their own; the admin also sees how many people there are and how much room everything takes.
+
+**The honest limit.** The separation is between accounts, not against whoever runs the server. A person with access to the disk (or to a backup of the volume) can open any file in `data/`, and can read stored provider sign-ins with the master key. Join a server only when you trust the person who runs it the way you would trust them with a shared computer.
+
+A full backup of a server with several people is a copy of the whole data folder. `node hale backup` and `GET /api/backup` copy only the database of the person who asks.
+
+Every `/api/...` address also answers under `/api/v1/...`.
+
 ## Which source counts
 
 When two devices measured the same thing, one of them counts. By default that is the device worn on the body: a watch before a band, a ring, a phone. To choose yourself:
@@ -277,7 +302,7 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 
 ## Security
 
-- **Three kinds of access.** The owner key manages everything. A send link can only write. An agent link can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
+- **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent link can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
@@ -286,7 +311,9 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 - **Keys can be replaced.** `node hale rotate` prints fresh keys and the order to put them in place; with `--tokens` it disconnects every agent and source as well. Use it when a host you run on reports a leak.
 - **A server on the internet refuses a weak owner key.** With `NODE_ENV=production` (the Docker image sets it) an `OWNER_KEY` that is short or a placeholder stops the start.
 - **A source can only delete what it delivered itself.**
-- **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting sign-in attempts after eight wrong keys from one address, or a hundred in total, within 15 minutes. The sign-in link keeps the key in the part of the address that browsers never send to a server.
+- **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting sign-in attempts after eight wrong keys from one address, or a hundred in total, within 15 minutes. Wrong invitation codes are counted the same way, five per address. The answer is `429` with `Retry-After`. The sign-in link keeps the key in the part of the address that browsers never send to a server.
+- **One key cannot flood the server.** Each key, and each signed-in person, gets 6,000 requests a minute, far more than a phone sending years of history uses. Beyond that the answer is `429` with `Retry-After`.
+- **Several people** on one server cannot read each other's data, and the admin cannot read theirs. Whoever runs the server can still read its disk: see [Several people on one server](#several-people-on-one-server).
 - **Delete everything** with one button under *Settings*.
 
 What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat a link that contains a key like a password: whoever has an agent link can read your pillars until you revoke it, and a link you open in a browser stays in that browser's history. Whatever an agent has read falls under that agent's privacy policy.
@@ -309,10 +336,12 @@ All optional.
 | --- | --- | --- |
 | `OWNER_KEY` | generated in `data/owner-key` | the key for the web page, at least 16 characters |
 | `PORT` | `4319` | port |
-| `DATA_DIR` | `./data`, or the attached volume on Railway | folder with `hale.db`, `owner-key` and `master-key` |
+| `DATA_DIR` | `./data`, or the attached volume on Railway | folder with `hale.db`, `system.db` (the list of people), `users/`, `owner-key` and `master-key` |
 | `MASTER_KEY` | generated in `data/master-key` | encrypts stored credentials, at least 32 characters |
 | `MASTER_KEY_PREVIOUS` | none | the key being replaced; set it for one start and stored credentials are re-encrypted |
-| `HALE_USER` | `default` | whose database file to open; any other name lives in `data/users/<name>/hale.db` |
+| `HALE_USER` | `default` | which database file is the admin's; any other name lives in `data/users/<name>/hale.db` |
+| `TRUST_PROXY` | none | `1` when the server runs behind a proxy (Railway, a tunnel): the caller's address is then read from `X-Forwarded-For`. Without it that header is ignored |
+| `MAX_OPEN_DATABASES` | `16` | how many people's databases stay open at once; the one unused longest is closed first |
 | `PUBLIC_URL` | taken from the request, or from `RAILWAY_PUBLIC_DOMAIN` | the address the server is reachable on from outside |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
 | `HALE_DROP_TO` | none; `node` in the Docker image | started as root, the server gives the data folder to this user and continues as that user |
@@ -351,6 +380,8 @@ src/intensity.js     active minutes counted from heart rate, and the profile the
 src/briefing.js      the four pillars, targets and today's focus
 src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/auth.js          owner key, pairing codes, tokens
+src/accounts.js      several people: who they are, invitations, and the right database for a request
+src/ratelimit.js     counting wrong attempts and requests per key
 src/app.js           routes and access control
 src/routes/, cli/    routes and commands of the parts outside the core
 src/scheduler.js     what Hale does by itself on a clock
@@ -364,6 +395,7 @@ ios/Checks/          runs the app's sync code without an iPhone
 Verified:
 
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read. They also cover what was set up under the project's earlier name, Vitals: keys that start with `vt_` stay valid, and a data folder that holds `vitals.db` is carried over.
+- **Several people**: by the automated tests, over HTTP against a server with a data folder on disk: joining with a code that works once and expires, a member's key and session, and every way the tests could think of to cross from one person to another (another member's key or session, the admin on a member's data through every read route, MCP tool, export and backup, a session signed with the owner key, a removed person's keys, session and pairing code, an index row that points at the wrong person). Inviting, joining and removing were also run in a real browser. Not tested: many people at once, and a server with more people than databases it keeps open under real load.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
 - **Agents**: the official MCP client library (Python SDK 2.3.0) connects with the key in the link and with a Bearer header, calls the tools (the check was written for three; the list has since grown to seven and the updated check has not been run), reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. `scripts/mcp-check.py` passed in CI on GitHub against the current server.

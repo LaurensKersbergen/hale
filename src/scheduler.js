@@ -17,30 +17,45 @@ export function upkeep(db, start = startJob) {
   return started;
 }
 
-// sync, every, jitter and random are there for the tests; the server passes db and secrets.
+// sync, every, jitter and random are there for the tests; the server passes secrets and either
+// db (one person) or people (everyone on the server: each of them is done in turn, with their
+// own database, and one person's failure does not stop the round for the others).
 //   every   the time between two fetches
 //   jitter  how far a fetch may move either way, so not every Hale asks Google on the hour
 //   upkeepEvery, upkeepAfter  the time between two rounds of housekeeping, and until the first
-export function startScheduler({ db, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000 }) {
+export function startScheduler({ db, people = null, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000 }) {
   let timer = null;
   let upkeepTimer = null;
   let running = false;
   let stopped = false;
   let failures = 0;
 
-  const connected = () => Boolean(db.get("SELECT 1 AS yes FROM connections WHERE provider = ? AND status = 'active'", PROVIDER));
+  const connected = (db) => Boolean(db.get("SELECT 1 AS yes FROM connections WHERE provider = ? AND status = 'active'", PROVIDER));
+  const each = people ? (fn, onError) => people.each(fn, onError) : async (fn) => fn(db, null);
 
-  // One fetch. Answers what it did; never throws, because nothing catches what a timer throws.
+  // One round of fetches. Answers what it did; never throws, because nothing catches what a
+  // timer throws.
   async function tick() {
     if (running) return 'busy';
     running = true;
     try {
-      // A connection that needs a new sign-in is left alone: asking every hour changes nothing.
-      if (!secrets || !connected()) return 'idle';
-      const result = await sync({ db, secrets, cause: 'schedule' });
-      if (result.ok || result.skipped) return 'ran';
-      log(`Fitbit fetch failed: ${result.error}`);
-      return 'failed';
+      if (!secrets) return 'idle';
+      let outcome = 'idle';
+      const failed = (reason) => {
+        log(`Fitbit fetch failed: ${reason}`);
+        outcome = 'failed';
+      };
+      await each(
+        async (db) => {
+          // A connection that needs a new sign-in is left alone: asking every hour changes nothing.
+          if (!connected(db)) return;
+          const result = await sync({ db, secrets, cause: 'schedule' });
+          if (!result.ok && !result.skipped) failed(result.error);
+          else if (outcome === 'idle') outcome = 'ran';
+        },
+        (err) => failed(err?.message || err),
+      );
+      return outcome;
     } catch (err) {
       log(`Fitbit fetch failed: ${err?.message || err}`);
       return 'failed';
@@ -71,11 +86,12 @@ export function startScheduler({ db, secrets, log = console.log, sync = syncGoog
   function planUpkeep(delay) {
     if (stopped) return;
     upkeepTimer = setTimeout(() => {
-      try {
-        upkeep(db);
-      } catch (err) {
-        log(`Housekeeping failed: ${err?.message || err}`);
-      }
+      const failed = (err) => log(`Housekeeping failed: ${err?.message || err}`);
+      // A person's database stays open until their jobs are done.
+      each(async (db, user) => {
+        const jobs = upkeep(db, (name, steps) => startJob(name, steps, { owner: user?.id ?? null }));
+        await Promise.all(jobs.map((job) => job.finished));
+      }, failed).catch(failed);
       planUpkeep(upkeepEvery);
     }, Math.max(0, delay));
     upkeepTimer.unref();

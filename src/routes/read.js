@@ -2,7 +2,9 @@
 // Return true after sending a response, false to let the next handler look at the request.
 //
 // ctx: { req, res, url, path, method, db, auth, secrets, send, need, identify, readJson,
-//        sameOrigin, baseUrl, HttpError }
+//        sameOrigin, baseUrl, HttpError, hold, startJob, listJobs, owner }
+//   db and auth are those of the person the request comes from.
+//   startJob and listJobs are the ones from jobs.js, for that person's jobs only.
 //   need(identify(req), 'read' | 'write' | 'owner') throws 401/403 unless the caller has that access.
 //   send(res, status, body, headers) answers with JSON (or a string as given).
 import { events, metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
@@ -11,7 +13,6 @@ import { forgetSource, retentionStatus, retentionSteps } from '../retention.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
-import { listJobs, startJob } from '../jobs.js';
 
 // The query string as arguments for the same functions the MCP tools call.
 function args(url) {
@@ -21,7 +22,7 @@ function args(url) {
 }
 
 export async function handle(ctx) {
-  const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin, HttpError } = ctx;
+  const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin, HttpError, startJob, listJobs } = ctx;
 
   if (method === 'GET' && ['/api/metric-types', '/api/readings', '/api/sleep', '/api/sources', '/api/events', '/api/workouts/stats', '/api/workouts/detail'].includes(path)) {
     need(identify(req), 'read');

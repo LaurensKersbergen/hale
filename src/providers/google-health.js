@@ -179,31 +179,39 @@ export const redirectUri = (baseUrl) => `${baseUrl.replace(/\/+$/, '')}/api/prov
 // restart simply has to be started again.
 const states = new Map();
 
-export function newState(now = Date.now() / 1000) {
-  for (const [key, expires] of states) if (expires <= now) states.delete(key);
+// owner says which person started the consent, on a server with several people.
+export function newState(now = Date.now() / 1000, owner = null) {
+  for (const [key, entry] of states) if (entry.expires <= now) states.delete(key);
   const state = randomBytes(24).toString('base64url');
-  states.set(state, now + STATE_TTL);
+  states.set(state, { expires: now + STATE_TTL, owner });
   return state;
 }
 
 // True once, for a state that was handed out less than ten minutes ago.
 export function takeState(state, now = Date.now() / 1000) {
-  const expires = states.get(state);
-  if (expires === undefined) return false;
+  const entry = states.get(state);
+  if (entry === undefined) return false;
   states.delete(state);
-  return expires > now;
+  return entry.expires > now;
+}
+
+// Who started the consent a state belongs to, without using the state up. Undefined for a
+// state that was never handed out or has run out.
+export function stateOwner(state, now = Date.now() / 1000) {
+  const entry = states.get(state);
+  return entry && entry.expires > now ? entry.owner : undefined;
 }
 
 // The page at Google where the user gives Hale access. access_type=offline asks for a
 // refresh token, and prompt=consent makes Google send one every time, not only the first.
-export function consentUrl({ baseUrl, env = process.env, now }) {
+export function consentUrl({ baseUrl, env = process.env, now, owner = null }) {
   const { clientId } = clientConfig(env);
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: redirectUri(baseUrl),
     scope: API.scopes.join(' '),
-    state: newState(now),
+    state: newState(now, owner),
     access_type: 'offline',
     include_granted_scopes: 'true',
     prompt: 'consent',

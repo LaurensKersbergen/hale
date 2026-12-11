@@ -1,0 +1,467 @@
+// Several people on one server. Each person has a database file of their own; this file
+// keeps the short list of who they are in data/system.db, and hands out the right database
+// for a request.
+//
+// The admin is whoever holds OWNER_KEY. Their data stays in data/hale.db, where it has always
+// been. A member joins with an invitation code and gets a key of their own; their data lives
+// in data/users/<slug>/hale.db. The slug is made here, never taken from what someone typed.
+//
+// Nothing here reads health data for someone else: the admin can list, invite and remove
+// people, and that is all. Keys and codes are stored as hashes only.
+import { createHmac, randomBytes, randomInt } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { PAIRING_ALPHABET, PAIRING_MAX_FAILURES, PAIRING_TTL_MS, SESSION_DAYS, TOKEN_RE, createAuth, safeEqual, sha256 } from './auth.js';
+import { dbFile, openDb } from './db.js';
+import { createFailureGate } from './ratelimit.js';
+
+const INVITATION_DAYS = 7;
+const INVITATION_LENGTH = 20;
+const MEMBER_KEY_RE = /^hale_u_[A-Za-z0-9_-]{43}$/;
+// Wrong invitation codes are counted more strictly than wrong keys: nobody mistypes five times.
+const JOIN_MAX_FAILURES = 5;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT, -- never used twice, so an old session cannot fit a new person
+  slug     TEXT NOT NULL UNIQUE,              -- the folder under users/; made by the server
+  name     TEXT NOT NULL,
+  role     TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+  key_hash TEXT UNIQUE,                       -- empty for the admin, whose key is OWNER_KEY
+  created  INTEGER NOT NULL,
+  removed  INTEGER
+);
+CREATE TABLE IF NOT EXISTS invitations (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  code_hash TEXT NOT NULL UNIQUE,
+  created   INTEGER NOT NULL,
+  expires   INTEGER NOT NULL,
+  used_by   INTEGER,
+  used_at   INTEGER
+);
+-- Which person a key or pairing code belongs to, so a request finds the right file without
+-- opening every file. Only a pointer: the person's own database decides whether a key is valid.
+CREATE TABLE IF NOT EXISTS token_index (
+  hash    TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind    TEXT NOT NULL DEFAULT 'token' CHECK (kind IN ('token', 'pairing')),
+  expires INTEGER
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS token_index_user ON token_index (user_id);
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
+`;
+
+const cleanName = (name) => String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+const cleanCode = (code) => String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+const randomCode = (length) => Array.from({ length }, () => PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)]).join('');
+
+// The size of a database with the files SQLite keeps next to it.
+function fileBytes(path) {
+  let total = 0;
+  for (const ext of ['', '-wal', '-shm']) {
+    try {
+      total += statSync(path + ext).size;
+    } catch {}
+  }
+  return total;
+}
+
+// dataDir   the data folder
+// ownerKey  the admin's key
+// adminUser which file in the data folder is the admin's ("default": data/hale.db)
+// maxOpen   how many databases are kept open at once; the least recently used one that
+//           nothing is working on is closed first
+export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen = 16, onOpen = null }) {
+  mkdirSync(dataDir, { recursive: true });
+  const systemFile = join(dataDir, 'system.db');
+  const sys = new DatabaseSync(systemFile);
+  sys.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  sys.exec(SCHEMA);
+  const stmts = new Map();
+  const prep = (sql) => {
+    let s = stmts.get(sql);
+    if (!s) stmts.set(sql, (s = sys.prepare(sql)));
+    return s;
+  };
+  const get = (sql, ...p) => prep(sql).get(...p);
+  const all = (sql, ...p) => prep(sql).all(...p);
+  const run = (sql, ...p) => prep(sql).run(...p);
+  const seconds = (ms) => Math.floor(ms / 1000);
+
+  // Sessions of members are signed with a secret that only this server has. It is not made
+  // from OWNER_KEY, so holding the admin's key is not enough to make a member's session.
+  let secret = get("SELECT value FROM meta WHERE key = 'session_secret'")?.value;
+  if (!secret) {
+    secret = randomBytes(32).toString('base64url');
+    run("INSERT INTO meta (key, value) VALUES ('session_secret', ?)", secret);
+  }
+  const sign = (payload) => createHmac('sha256', secret).update(payload).digest('base64url');
+
+  // The admin is the first row. The file they use follows adminUser, as it did before.
+  const adminFile = dbFile(dataDir, adminUser);
+  if (!get("SELECT id FROM users WHERE role = 'admin'")) {
+    run("INSERT INTO users (slug, name, role, created) VALUES (?, 'Admin', 'admin', ?)", adminUser, seconds(Date.now()));
+  } else {
+    run("UPDATE users SET slug = ? WHERE role = 'admin'", adminUser);
+  }
+
+  const active = (row) => (row && row.removed == null ? row : null);
+  const userById = (id) => active(get('SELECT * FROM users WHERE id = ?', id));
+  const admin = () => get("SELECT * FROM users WHERE role = 'admin'");
+  const listUsers = () => all('SELECT * FROM users WHERE removed IS NULL ORDER BY id');
+  const fileOf = (user) => (user.role === 'admin' ? adminFile : dbFile(dataDir, user.slug));
+
+  // --- open databases ---------------------------------------------------------------------
+  // id -> { db, auth, refs, doomed }. A Map keeps the order of insertion, so the first entry
+  // is the one used longest ago.
+  const open = new Map();
+  let closed = false;
+  // Signs and checks the admin's session, the way an install of one person does.
+  let adminBase = null;
+
+  const index = (hash, userId) => run("INSERT INTO token_index (hash, user_id, kind) VALUES (?, ?, 'token') ON CONFLICT(hash) DO NOTHING", hash, userId);
+
+  // The same functions createAuth gives, for one person's keys, with the index kept in step.
+  function authFor(user, db) {
+    // Only the token functions are used. Sessions and sign-in are handled further down, so
+    // the second argument matters for the admin alone.
+    const base = createAuth(db, user.role === 'admin' ? ownerKey : secret);
+    if (user.role === 'admin') adminBase = base;
+    return {
+      createToken(name, scope) {
+        const token = base.createToken(name, scope);
+        index(sha256(token.token), user.id);
+        return token;
+      },
+      listTokens: () => base.listTokens(),
+      revokeToken(id) {
+        const row = db.get('SELECT hash FROM tokens WHERE id = ?', id);
+        const done = base.revokeToken(id);
+        if (row) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', row.hash, user.id);
+        return done;
+      },
+      revokeAllTokens() {
+        run("DELETE FROM token_index WHERE user_id = ? AND kind = 'token'", user.id);
+        return base.revokeAllTokens();
+      },
+      checkToken: (token) => base.checkToken(token),
+      // One code at a time per person, as before; the code itself is kept as a hash.
+      createPairing(now = Date.now()) {
+        run("DELETE FROM token_index WHERE kind = 'pairing' AND (user_id = ? OR expires <= ?)", user.id, now);
+        let code;
+        do code = randomCode(8);
+        while (get('SELECT 1 AS x FROM token_index WHERE hash = ?', sha256(`pair:${code}`)));
+        run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'pairing', ?)", sha256(`pair:${code}`), user.id, now + PAIRING_TTL_MS);
+        return { code, expires_in: PAIRING_TTL_MS / 1000 };
+      },
+    };
+  }
+
+  function shut(entry) {
+    try {
+      entry.db.close();
+    } catch {}
+    if (entry.doomed) rmSync(dirname(entry.doomed), { recursive: true, force: true });
+  }
+
+  function evict() {
+    for (const [id, entry] of open) {
+      if (open.size <= maxOpen) break;
+      if (entry.refs > 0 || entry.pinned) continue;
+      open.delete(id);
+      shut(entry);
+    }
+  }
+
+  // Hands out a person's database. Whoever takes it gives it back with release(), and it is
+  // not closed while someone still holds it.
+  function acquire(user) {
+    if (closed) throw new Error('The server is stopping.');
+    let entry = open.get(user.id);
+    if (!entry) {
+      const db = openDb(fileOf(user));
+      entry = { db, auth: authFor(user, db), refs: 0, pinned: user.role === 'admin', doomed: null };
+      open.set(user.id, entry);
+      if (onOpen) onOpen(db, user);
+    } else {
+      open.delete(user.id);
+      open.set(user.id, entry);
+    }
+    entry.refs++;
+    evict();
+    let held = true;
+    return {
+      db: entry.db,
+      auth: entry.auth,
+      user,
+      release() {
+        if (!held) return;
+        held = false;
+        entry.refs--;
+        if (entry.refs === 0 && entry.doomed) shut(entry);
+        else evict();
+      },
+    };
+  }
+
+  // The admin's database stays open: it is the one an install of one person uses all day.
+  const adminHandle = acquire(admin());
+  adminHandle.release();
+
+  // Keys made before this version, or restored from a backup, are found again at start.
+  function indexTokens() {
+    for (const user of listUsers()) {
+      const handle = acquire(user);
+      try {
+        for (const row of handle.db.all('SELECT hash FROM tokens')) index(row.hash, user.id);
+      } finally {
+        handle.release();
+      }
+    }
+  }
+  indexTokens();
+
+  // --- signing in -------------------------------------------------------------------------
+  const loginGate = createFailureGate();
+  const joinGate = createFailureGate({ max: JOIN_MAX_FAILURES });
+  let pairingFailures = [];
+
+  const memberMac = (user, exp) => sign(`m.${user.id}.${exp}.${user.key_hash}`);
+
+  function memberByKey(key) {
+    if (typeof key !== 'string' || !MEMBER_KEY_RE.test(key)) return null;
+    const user = active(get('SELECT * FROM users WHERE key_hash = ?', sha256(key)));
+    return user && user.role === 'member' ? user : null;
+  }
+
+  const api = {
+    multi: true,
+    systemFile,
+
+    // A session cookie value for the right key, otherwise an error. The admin's session is
+    // the same as on an install of one person, so it survives the upgrade.
+    login(key, client, now = Date.now()) {
+      const wait = loginGate.wait(client, now);
+      if (wait) return { error: 'throttled', retryAfter: wait };
+      const maxAge = SESSION_DAYS * 86400;
+      const member = memberByKey(key);
+      if (member) {
+        loginGate.pass(client);
+        const exp = String(seconds(now) + maxAge);
+        return { session: `m.${member.id}.${exp}.${memberMac(member, exp)}`, maxAge, user: member };
+      }
+      if (typeof key === 'string' && safeEqual(key, ownerKey)) {
+        loginGate.pass(client);
+        return { ...adminBase.login(key, 'verified', now), user: admin() };
+      }
+      loginGate.fail(client, now);
+      return { error: 'invalid' };
+    },
+
+    // The person a session cookie belongs to, or null. A removed person has no session.
+    sessionUser(value, now = Date.now()) {
+      if (typeof value !== 'string') return null;
+      const parts = value.split('.');
+      if (parts.length === 2) return adminBase.validSession(value, now) ? admin() : null;
+      if (parts.length !== 4 || parts[0] !== 'm' || !/^\d+$/.test(parts[1]) || !/^\d+$/.test(parts[2])) return null;
+      const user = userById(Number(parts[1]));
+      if (!user || user.role !== 'member' || !user.key_hash) return null;
+      return safeEqual(parts[3], memberMac(user, parts[2])) && Number(parts[2]) * 1000 > now ? user : null;
+    },
+
+    // Who a request is from. An agent key or send key comes first; a session counts next to
+    // it only when it is the same person's.
+    //   { owner, token, user, db, auth, release }; db is null when nobody was recognised.
+    identify({ token, cookie }) {
+      const none = { owner: false, token: null, user: null, db: null, auth: null, release() {} };
+      const session = api.sessionUser(cookie);
+      if (typeof token === 'string' && TOKEN_RE.test(token)) {
+        const row = get("SELECT user_id FROM token_index WHERE hash = ? AND kind = 'token'", sha256(token));
+        const user = row ? userById(row.user_id) : null;
+        if (user) {
+          const handle = acquire(user);
+          const found = handle.auth.checkToken(token);
+          if (found) return { ...handle, owner: session?.id === user.id, token: found };
+          handle.release();
+        }
+      }
+      if (!session) return none;
+      return { ...acquire(session), owner: true, token: null };
+    },
+
+    // The phone trades a pairing code for a send key of the person who made the code.
+    redeemPairing(code, name, now = Date.now()) {
+      pairingFailures = pairingFailures.filter((t) => now - t < PAIRING_TTL_MS);
+      if (pairingFailures.length >= PAIRING_MAX_FAILURES) {
+        run("DELETE FROM token_index WHERE kind = 'pairing'");
+        return { error: 'throttled' };
+      }
+      const hash = sha256(`pair:${cleanCode(code)}`);
+      const row = get("SELECT user_id, expires FROM token_index WHERE hash = ? AND kind = 'pairing'", hash);
+      const user = row && now <= row.expires ? userById(row.user_id) : null;
+      if (!user) {
+        pairingFailures.push(now);
+        return { error: 'invalid' };
+      }
+      run('DELETE FROM token_index WHERE hash = ?', hash);
+      const handle = acquire(user);
+      try {
+        return handle.auth.createToken(cleanName(name) || 'iPhone', 'write');
+      } finally {
+        handle.release();
+      }
+    },
+
+    // A person's database for work that is not a request: the scheduler, a job, the page
+    // Google sends the browser back to. Null for someone who is not here (any more).
+    acquireById(id) {
+      const user = id == null ? null : userById(id);
+      return user ? acquire(user) : null;
+    },
+
+    // Runs fn(db, user) for every person, one after the other. One person's failure does not
+    // stop the round; it is handed to onError.
+    async each(fn, onError = () => {}) {
+      for (const user of listUsers()) {
+        // Someone may have been removed while the round was with the person before them.
+        if (closed || !userById(user.id)) continue;
+        const handle = acquire(user);
+        try {
+          await fn(handle.db, user);
+        } catch (err) {
+          onError(err, user);
+        } finally {
+          handle.release();
+        }
+      }
+    },
+
+    // --- the admin's side: people, never their data -----------------------------------------
+    // Name, role, when they joined, when something last arrived and how big the file is.
+    // The time of the last delivery is the only thing read from a person's own file.
+    listPeople() {
+      return listUsers().map((user) => {
+        const handle = acquire(user);
+        try {
+          return { id: user.id, name: user.name, role: user.role, created: user.created, last_delivery: handle.db.getSetting('last_sync', null), bytes: fileBytes(fileOf(user)) };
+        } finally {
+          handle.release();
+        }
+      });
+    },
+
+    serverSummary() {
+      const users = listUsers();
+      return { people: users.length, bytes: users.reduce((sum, user) => sum + fileBytes(fileOf(user)), fileBytes(systemFile)) };
+    },
+
+    // A code that lets one person join, once, within seven days. Shown now and never again.
+    createInvitation(now = Date.now()) {
+      run('DELETE FROM invitations WHERE expires < ?', seconds(now) - 30 * 86400);
+      const code = randomCode(INVITATION_LENGTH);
+      const expires = seconds(now) + INVITATION_DAYS * 86400;
+      const info = run('INSERT INTO invitations (code_hash, created, expires) VALUES (?, ?, ?)', sha256(`invite:${code}`), seconds(now), expires);
+      return { id: Number(info.lastInsertRowid), code: code.match(/.{5}/g).join('-'), expires };
+    },
+
+    listInvitations(now = Date.now()) {
+      return all('SELECT i.id, i.created, i.expires, i.used_at, u.name AS used_by FROM invitations i LEFT JOIN users u ON u.id = i.used_by ORDER BY i.id').map((row) => ({
+        id: row.id,
+        created: row.created,
+        expires: row.expires,
+        used: row.used_at != null,
+        used_at: row.used_at,
+        used_by: row.used_at != null ? row.used_by || '' : null,
+        expired: row.used_at == null && row.expires <= seconds(now),
+      }));
+    },
+
+    deleteInvitation(id) {
+      return run('DELETE FROM invitations WHERE id = ?', Number(id)).changes > 0;
+    },
+
+    // Joining: a valid code and a name make a new person, and the key they sign in with.
+    // The key is returned once and only its hash is kept.
+    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'invalid' }
+    join(code, name, client, now = Date.now()) {
+      const wait = joinGate.wait(client, now);
+      if (wait) return { error: 'throttled', retryAfter: wait };
+      const clean = cleanName(name);
+      const given = cleanCode(code);
+      const hash = sha256(`invite:${given}`);
+      const valid = () => given.length === INVITATION_LENGTH && get('SELECT id FROM invitations WHERE code_hash = ? AND used_at IS NULL AND expires > ?', hash, seconds(now));
+      if (!valid()) {
+        joinGate.fail(client, now);
+        return { error: 'invalid' };
+      }
+      // A missing name does not use the code up.
+      if (!clean) return { error: 'name' };
+      const key = `hale_u_${randomBytes(32).toString('base64url')}`;
+      sys.exec('BEGIN IMMEDIATE');
+      let id;
+      try {
+        const invitation = valid();
+        if (!invitation) throw new Error('used');
+        let slug;
+        do slug = `u${randomBytes(6).toString('hex')}`;
+        while (get('SELECT 1 AS x FROM users WHERE slug = ?', slug));
+        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created) VALUES (?, ?, 'member', ?, ?)", slug, clean, sha256(key), seconds(now)).lastInsertRowid);
+        run('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', id, seconds(now), invitation.id);
+        sys.exec('COMMIT');
+      } catch (err) {
+        sys.exec('ROLLBACK');
+        if (err.message !== 'used') throw err;
+        joinGate.fail(client, now);
+        return { error: 'invalid' };
+      }
+      joinGate.pass(client);
+      const user = userById(id);
+      // Their database exists from the first moment, so the list of people shows a size.
+      acquire(user).release();
+      return { key, user };
+    },
+
+    // True when key is this member's own key.
+    ownKey(user, key) {
+      return Boolean(user?.key_hash) && typeof key === 'string' && safeEqual(sha256(key), user.key_hash);
+    },
+
+    // Removes a person: their file, their keys and codes, and what pointed at them. The row
+    // stays, without name or key, so the id is never given to someone else.
+    //   true | false (no such person) | 'admin' (the admin is not removed)
+    removeUser(id, now = Date.now()) {
+      const user = userById(Number(id));
+      if (!user) return false;
+      if (user.role === 'admin') return 'admin';
+      run("UPDATE users SET removed = ?, key_hash = NULL, name = '' WHERE id = ?", seconds(now), user.id);
+      run('DELETE FROM token_index WHERE user_id = ?', user.id);
+      const file = fileOf(user);
+      const entry = open.get(user.id);
+      if (entry) {
+        open.delete(user.id);
+        entry.doomed = file;
+        // Work that is still going on finishes first; the file goes when it lets go.
+        if (entry.refs === 0) shut(entry);
+      } else {
+        rmSync(dirname(file), { recursive: true, force: true });
+      }
+      return true;
+    },
+
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const entry of open.values()) shut(entry);
+      open.clear();
+      sys.close();
+    },
+
+    // For the tests: how many databases are open.
+    openCount: () => open.size,
+  };
+  return api;
+}

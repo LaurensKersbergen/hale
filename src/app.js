@@ -10,9 +10,11 @@ import { healthReport } from './health.js';
 import * as logger from './log.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
+import { listJobs, startJob } from './jobs.js';
 import { handleMcp } from './mcp.js';
 import { openapi } from './openapi.js';
 import { clampDays, metricsTable, today, workouts } from './query.js';
+import { createFailureGate, createRateLimiter } from './ratelimit.js';
 import { handle as providerRoutes } from './routes/providers.js';
 import { handle as readRoutes } from './routes/read.js';
 import { handle as replayRoutes } from './routes/replay.js';
@@ -28,6 +30,9 @@ const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // A request that takes longer than this is worth a line in the log.
 const SLOW_MS = 2000;
+// Requests per minute for one key or one signed-in person. A phone sending years of history
+// stays far below this; a client that runs wild does not.
+const REQUESTS_PER_MINUTE = 6000;
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -98,7 +103,35 @@ export function lanAddress(interfaces = networkInterfaces()) {
   return found.find((a) => a.startsWith('192.168.')) || found.find((a) => a.startsWith('10.')) || found[0] || null;
 }
 
-export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false }) {
+// An install of one person: the same database and keys for every request.
+function installOfOne(db, auth) {
+  const handle = () => ({ db, auth, user: null, release() {} });
+  return {
+    multi: false,
+    login: (key, client) => auth.login(key, client),
+    identify: ({ token, cookie }) => ({ ...handle(), owner: auth.validSession(cookie), token: auth.checkToken(token) }),
+    redeemPairing: (code, name) => auth.redeemPairing(code, name),
+    acquireById: handle,
+  };
+}
+
+// createApp({ db, auth }) serves one person. createApp({ accounts }) serves several, each
+// from a database of their own (src/accounts.js); every request is answered from the
+// database of the person it comes from, and from no other.
+//   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy.
+//               server.js passes true only when TRUST_PROXY=1; code that builds an app
+//               itself and leaves it out gets what earlier versions did.
+//   rateLimit   requests per minute for one key or one signed-in person
+export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = true, rateLimit = REQUESTS_PER_MINUTE }) {
+  const people = accounts || installOfOne(db, auth);
+  const limiter = createRateLimiter({ max: rateLimit });
+  // Wrong keys given to remove an account are counted like wrong sign-ins.
+  const accountGate = createFailureGate();
+
+  // The address failed sign-ins are counted for. A header is only believed behind a proxy;
+  // the last entry is the one the nearest proxy wrote.
+  const clientAddress = (req) => (trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress || 'unknown';
+
   const baseUrl = (req) => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '');
     const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http';
@@ -117,18 +150,10 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
     return lan ? `http://${lan}:${url.port || 80}` : base;
   };
 
-  const identify = (req, pathToken) => {
-    // Some agent platforms add "Bearer" themselves and some send the value as typed, so the
-    // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
-    const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
-    const token = auth.checkToken(pathToken || bearer);
-    const cookie = /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
-    return { owner: auth.validSession(cookie), token };
-  };
-
+  // Throws 401/403 unless the caller has that access. Answers who the caller is.
   const need = (who, kind) => {
-    if (kind === 'owner' && who.owner) return;
-    if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) return;
+    if (kind === 'owner' && who.owner) return who;
+    if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) return who;
     if (who.token) throw new HttpError(403, `This token has "${who.token.scope}" access; this endpoint needs "${kind}".`);
     throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
   };
@@ -158,8 +183,34 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
 
   async function route(req, res) {
     const url = new URL(req.url, 'http://local');
-    const path = url.pathname;
+    // Every /api/... route also answers under /api/v1/...
+    const path = url.pathname === '/api/v1' || url.pathname.startsWith('/api/v1/') ? `/api${url.pathname.slice(7)}` : url.pathname;
     const method = req.method;
+
+    // Who this request is from, worked out once. With it comes that person's database, which
+    // is the only one this request gets to see.
+    let who = null;
+    const identify = (_req, pathToken) => {
+      if (who) return who;
+      // Some agent platforms add "Bearer" themselves and some send the value as typed, so the
+      // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
+      const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
+      const cookie = /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+      who = people.identify({ token: pathToken || bearer, cookie });
+      // The database is given back when the answer is out, also when it is a long download.
+      if (res.writableFinished || res.destroyed) who.release();
+      else res.once('close', who.release);
+      const key = who.token ? `key:${who.user?.id ?? 0}:${who.token.id}` : who.owner ? `person:${who.user?.id ?? 0}` : null;
+      const wait = key ? limiter.take(key) : 0;
+      if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
+      return who;
+    };
+    // Work that goes on after the answer keeps the person's database open until it is done.
+    const hold = (promise) => {
+      const extra = identify(req).user ? people.acquireById(who.user.id) : null;
+      Promise.resolve(promise).catch(() => {}).finally(() => extra?.release());
+      return promise;
+    };
 
     if (method === 'GET' && STATIC[path]) {
       const [file, type] = STATIC[path];
@@ -175,12 +226,12 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       // The same link also answers anything that simply opens it (a browser, curl, an agent that
       // fetches pages) with the briefing as text. MCP clients ask for an event stream here.
       if (method === 'GET' && !/text\/event-stream/i.test(req.headers.accept || '')) {
-        need(identify(req, mcp[1]), 'read');
+        const { db } = need(identify(req, mcp[1]), 'read');
         const text = buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }).text;
         return send(res, 200, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
-      need(identify(req, mcp[1]), 'read');
+      const { db } = need(identify(req, mcp[1]), 'read');
       const out = handleMcp(db, await readJson(req));
       return out == null ? send(res, 202, null) : send(res, 200, out);
     }
@@ -189,8 +240,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
     // Like the agent link, the key may be part of the address, for sources that cannot set a header.
     const source = /^\/(?:api\/)?ingest(?:\/([^/]+))?\/?$/.exec(path);
     if (method === 'POST' && source) {
-      const who = identify(req, source[1]);
-      need(who, 'write');
+      const { db } = need(identify(req, source[1]), 'write');
       if (!who.token) sameOrigin(req);
       // The send link names the provider; the sender may say what kind of delivery this is.
       const header = (name) => String(req.headers[name] || '').slice(0, 64);
@@ -212,11 +262,11 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
 
     // --- agents: REST ------------------------------------------------------
     if (method === 'GET' && path === '/api/briefing') {
-      need(identify(req), 'read');
+      const { db } = need(identify(req), 'read');
       return send(res, 200, buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }));
     }
     if (method === 'GET' && path === '/api/metrics') {
-      need(identify(req), 'read');
+      const { db } = need(identify(req), 'read');
       const q = url.searchParams;
       return send(
         res,
@@ -230,7 +280,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       );
     }
     if (method === 'GET' && path === '/api/workouts') {
-      need(identify(req), 'read');
+      const { db } = need(identify(req), 'read');
       const to = today(db);
       const from = addDays(to, -(clampDays(url.searchParams.get('days'), 14) - 1));
       return send(res, 200, { from, to, workouts: workouts(db, from, to) });
@@ -239,8 +289,8 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
     // --- phone app: trade a pairing code for a write-only token --------------
     if (method === 'POST' && path === '/api/pair') {
       const { code, name } = await readJson(req, MAX_BODY_SIGNED_OUT);
-      const result = auth.redeemPairing(code, name);
-      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.');
+      const result = people.redeemPairing(code, name);
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.', { 'Retry-After': '600' });
       if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired.');
       return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) });
     }
@@ -249,7 +299,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
     // The phone app calls this when the user disconnects, so the server can tell "disconnected"
     // from "gone quiet".
     if (method === 'DELETE' && path === '/api/token') {
-      const who = identify(req);
+      const { db, auth } = identify(req);
       if (!who.token) throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
       auth.revokeToken(who.token.id);
       if (who.token.scope === 'write') recordRun(db, { provider: who.token.name, cause: 'disconnect', started: Date.now() / 1000, status: 'disconnected' });
@@ -260,10 +310,9 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
     if (method === 'POST' && path === '/api/login') {
       sameOrigin(req);
       const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
-      const client = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress || 'unknown';
-      const result = auth.login(key, client);
-      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.');
-      if (result.error) throw new HttpError(401, 'Wrong owner key.');
+      const result = people.login(key, clientAddress(req));
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.', { 'Retry-After': String(result.retryAfter ?? 900) });
+      if (result.error) throw new HttpError(401, people.multi ? 'Wrong key.' : 'Wrong owner key.');
       const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
       return send(res, 200, { ok: true }, { 'Set-Cookie': `hale_session=${result.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${result.maxAge}${secure}` });
     }
@@ -271,15 +320,93 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
     }
 
+    // --- joining with an invitation code ----------------------------------------
+    // Answers with the new person's key, once. Nothing is signed in yet: the key is theirs
+    // to save first.
+    if (method === 'POST' && path === '/api/join' && people.multi) {
+      sameOrigin(req);
+      const { code, name } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      const result = people.join(code, name, clientAddress(req));
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
+      if (result.error === 'name') throw new HttpError(400, 'Give a name of 1 to 40 characters.');
+      if (result.error) throw new HttpError(401, 'This invitation code is wrong, used or has expired.');
+      logger.info('a person joined', { people: people.serverSummary().people });
+      return send(res, 201, { ok: true, name: result.user.name, key: result.key });
+    }
+
     // --- everything outside the core ------------------------------------------
-    const ctx = { req, res, url, path, method, db, auth, secrets, send, need, identify, readJson, sameOrigin, baseUrl, HttpError };
+    const ctx = {
+      req, res, url, path, method, secrets, send, need, identify, readJson, sameOrigin, baseUrl, HttpError, hold,
+      // The caller's own database and keys. Null when the request carries no valid credentials.
+      get db() {
+        return identify(req).db;
+      },
+      get auth() {
+        return identify(req).auth;
+      },
+      // Whose data a job or a consent belongs to; null on an install of one person.
+      get owner() {
+        return identify(req).user?.id ?? null;
+      },
+      multi: people.multi,
+      acquireById: (id) => people.acquireById(id),
+      startJob: (name, steps, options = {}) => {
+        const job = startJob(name, steps, { ...options, owner: identify(req).user?.id ?? null });
+        hold(job.finished);
+        return job;
+      },
+      listJobs: () => listJobs(identify(req).user?.id ?? null),
+    };
     for (const extension of EXTENSIONS) if (await extension(ctx)) return;
 
-    // --- owner: management -------------------------------------------------
+    // --- the signed-in person: management ---------------------------------------
     if (path.startsWith('/api/')) {
-      const who = identify(req);
-      need(who, 'owner');
+      const { db, auth, user } = need(identify(req), 'owner');
       if (method !== 'GET') sameOrigin(req);
+
+      if (method === 'GET' && path === '/api/me') return send(res, 200, user ? { name: user.name, role: user.role } : { name: 'Owner', role: 'admin' });
+
+      // A person removes their own account and everything stored for them. It asks for
+      // their key again, so an open browser tab is not enough.
+      if (method === 'DELETE' && path === '/api/account') {
+        if (!user || user.role === 'admin') throw new HttpError(400, 'The admin account cannot be removed. To remove everything, delete the data folder of the server.');
+        const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        const client = clientAddress(req);
+        const wait = accountGate.wait(client);
+        if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
+        if (!people.ownKey(user, key)) {
+          accountGate.fail(client);
+          throw new HttpError(401, 'That is not your key. Nothing was removed.');
+        }
+        people.removeUser(user.id);
+        return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      }
+
+      // --- the admin: who is on this server. Never what is in their data. ----------
+      if (path.startsWith('/api/admin/')) {
+        if (!people.multi) throw new HttpError(404, 'Not found.');
+        if (user.role !== 'admin') throw new HttpError(403, 'Only the admin of this server can do this.');
+        if (method === 'GET' && path === '/api/admin/users') return send(res, 200, { users: people.listPeople() });
+        if (method === 'DELETE' && path === '/api/admin/users') {
+          const { id } = await readJson(req);
+          if (!Number.isInteger(id)) throw new HttpError(400, 'id must be the number of a person from the list.');
+          const done = people.removeUser(id);
+          if (done === 'admin') throw new HttpError(400, 'The admin cannot be removed.');
+          if (!done) throw new HttpError(404, 'There is no such person.');
+          return send(res, 200, { ok: true });
+        }
+        if (method === 'GET' && path === '/api/admin/invitations') return send(res, 200, { invitations: people.listInvitations() });
+        if (method === 'POST' && path === '/api/admin/invitations') {
+          const made = people.createInvitation();
+          return send(res, 201, { ...made, link: `${baseUrl(req)}/#join=${made.code}` });
+        }
+        if (method === 'DELETE' && path === '/api/admin/invitations') {
+          const { id } = await readJson(req);
+          if (!Number.isInteger(id) || !people.deleteInvitation(id)) throw new HttpError(404, 'There is no such invitation.');
+          return send(res, 200, { ok: true });
+        }
+        throw new HttpError(404, 'Not found.');
+      }
 
       if (method === 'GET' && path === '/api/status') {
         const coverage = db.all('SELECT metric, COUNT(*) AS days, MIN(day) AS first, MAX(day) AS last FROM daily GROUP BY metric ORDER BY metric');
@@ -309,7 +436,10 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       }
       // How the server itself is doing, with what needs attention spelled out.
       if (method === 'GET' && path === '/api/health') {
-        return send(res, 200, healthReport({ db, dataDir: dataDir || tmpdir(), file: db.path, version: VERSION }));
+        // A member sees their own data only; the disk and the number of people are the admin's.
+        const isAdmin = !user || user.role === 'admin';
+        const report = healthReport({ db, dataDir: dataDir || tmpdir(), file: db.path, version: VERSION, owner: user?.id ?? null, disk: isAdmin });
+        return send(res, 200, people.multi && isAdmin ? { ...report, server: people.serverSummary() } : report);
       }
       if (method === 'GET' && path === '/api/sync-runs') {
         const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 50), 1), 500);
@@ -357,8 +487,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
         return send(res, 200, { ok: true, raw_storage: enabled ? 'on' : 'off' });
       }
       if (method === 'DELETE' && path === '/api/tokens') {
-        const n = db.run('DELETE FROM tokens').changes;
-        return send(res, 200, { ok: true, revoked: Number(n) });
+        return send(res, 200, { ok: true, revoked: auth.revokeAllTokens() });
       }
       if (method === 'POST' && path === '/api/pairing') {
         const { code, expires_in } = auth.createPairing();

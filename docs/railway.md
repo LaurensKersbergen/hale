@@ -8,7 +8,7 @@ One service, one volume. `railway.json` in this repository sets the build, the h
 2. **Branch**: in the service settings, under *Source*, set the branch to `release`. Hale then deploys when you release a version, not every time something is merged. See [Releasing](#releasing).
 3. **Region**: pick an EU region in the service settings, before the first deploy.
 4. **Volume**: right-click the service › *Attach volume*, mount path `/data`. Without one the deploy fails and its log says why: nothing Hale stores would survive the next deploy.
-5. **Variable**: `OWNER_KEY`, a random value of 32 characters or more (`node hale rotate` prints one). It is your sign-in key. A short one or a placeholder stops the start.
+5. **Variable**: `OWNER_KEY`, a random value of 32 characters or more (`node hale rotate` prints one). It is your sign-in key. A short one or a placeholder stops the start. Add `TRUST_PROXY=1` as well: see [Behind Railway's proxy](#behind-railways-proxy-trust_proxy).
 6. **Networking** › *Generate domain*. Hale picks the address up from `RAILWAY_PUBLIC_DOMAIN`; set `PUBLIC_URL` only for a domain of your own.
 7. Open the address, sign in with `OWNER_KEY`, pair the phone.
 
@@ -24,6 +24,12 @@ export HALE_URL=https://<your-service>.up.railway.app OWNER_KEY=<your key>
 node hale status
 node hale health      # version, disk, deliveries, and what needs attention
 ```
+
+## Behind Railway's proxy: `TRUST_PROXY`
+
+Railway puts a proxy in front of the service, so every request reaches Hale from the proxy's address. Wrong sign-in keys and wrong invitation codes are counted per address. Without help, everyone would share one count, and eight wrong keys from a stranger would lock you out for 15 minutes.
+
+Set the variable `TRUST_PROXY=1`. Hale then takes the caller's address from the last entry of `X-Forwarded-For`, which is the one the proxy wrote. Set it only when a proxy really is in front: on a server that is reached directly, anyone can write that header and pick a fresh address for every guess. Hale ignores the header unless the variable is `1`. Either way no more than a hundred wrong keys are accepted in 15 minutes in total.
 
 ## Releasing
 
@@ -52,6 +58,8 @@ Volume backups are not part of Railway's Hobby plan, so the copy has to leave Ra
 ```bash
 HALE_URL=https://<your-service>.up.railway.app OWNER_KEY=<your key> scripts/backup.sh ~/hale-backups
 ```
+
+The script copies the database of the key it is given, so with `OWNER_KEY` that is the admin's. On a server with several people each person takes their own copy with their own key (`HALE_KEY`); there is no way to pull someone else's over the network. A copy of everyone is a copy of the volume.
 
 Set `BACKUP_PASSPHRASE` to have each copy encrypted before it is written. To run it every night on a Mac, save this as `~/Library/LaunchAgents/dev.hale.backup.plist` (with your own paths and keys) and run `launchctl load` on it:
 
