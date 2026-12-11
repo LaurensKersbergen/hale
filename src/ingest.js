@@ -2,6 +2,7 @@ import { METRICS, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, to
 import { parseDate, localDay } from './time.js';
 import { recompute } from './aggregate.js';
 import { recordRun, sourceResolver, storeRaw } from './archive.js';
+import { recomputeIntensity } from './intensity.js';
 import { registerType, resolveType } from './registry.js';
 
 export class IngestError extends Error {}
@@ -295,7 +296,10 @@ export function ingest(db, body, opts = {}) {
   let removed = 0;
   db.tx(() => {
     const count = (key, n = 1) => (received[key] = (received[key] || 0) + n);
+    const heartRateDays = new Set();
     const touch = (metric, day) => {
+      // Active minutes are counted from heart rate, so a day whose heart rate changed is counted again.
+      if (metric === 'heart_rate') heartRateDays.add(day);
       // Only the pillar metrics have day values that Hale computes itself.
       if (!METRICS[metric]) return;
       if (!touched.has(metric)) touched.set(metric, new Set());
@@ -377,6 +381,7 @@ export function ingest(db, body, opts = {}) {
       count('scores');
     }
     recompute(db, touched);
+    if (heartRateDays.size) recomputeIntensity(db, heartRateDays);
 
     // last_sync is when something last arrived; data_until is how far the data reaches. They
     // differ when an older export is imported, and the briefing must not read the days after
