@@ -345,9 +345,12 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // A session cookie value for the right key, otherwise an error. The admin's session is
     // the same as on an install of one person, so it survives the upgrade.
-    // The key is checked first: the right key always signs in, whatever others did before.
-    // Wrong keys are counted per address and in total, and refused for a while after too many.
+    // Wrong keys are counted per address and in total. An address over its own limit is
+    // refused before the key is compared, also with the right key. The total only refuses
+    // wrong keys: what other addresses did never keeps the right key out.
     login(key, client, now = Date.now()) {
+      const own = loginGate.blocked(client, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       const maxAge = SESSION_DAYS * 86400;
       const member = memberByKey(key);
       if (member) {
@@ -417,9 +420,11 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     },
 
     // The phone trades a pairing code for a send key of the person who made the code.
-    // The code is looked at first, so the right code always works. Wrong codes are counted
-    // per address; nobody's guessing takes away a code someone else is about to use.
+    // An address with too many wrong codes is refused before the code is looked at. Wrong
+    // codes are counted per address; nobody's guessing takes away a code someone else is
+    // about to use.
     redeemPairing(code, name, now = Date.now(), client = 'unknown') {
+      if (pairingGate.blocked(client, now)) return { error: 'throttled' };
       const hash = sha256(`pair:${cleanCode(code)}`);
       const row = get("SELECT user_id, expires FROM token_index WHERE hash = ? AND kind = 'pairing'", hash);
       const user = row && now <= row.expires ? userById(row.user_id) : null;
@@ -536,10 +541,13 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // Joining: a valid code and a name make a new person, and the key they sign in with.
     // The key is returned once and only its hash is kept.
-    // The code is checked first: the right code always works, and only wrong ones are counted.
+    // An address with too many wrong codes is refused before the code is looked at. Only
+    // wrong codes are counted, and the wrong codes of other addresses never refuse a right one.
     // Two people can ask for the same name; the second one gets a number after it.
     //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'invalid' }
     join(code, name, client, now = Date.now()) {
+      const own = joinGate.blocked(client, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       const clean = personName(name);
       const given = cleanCode(code);
       const hash = sha256(`invite:${given}`);
@@ -612,8 +620,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // Trades a reset code for a new key, made here and returned once. The old key stops
     // working, and so does every session made with it, because a session is signed over the
     // hash of the key. The agents and sources they connected are not touched here; the
-    // caller ends those with endAccess unless it was asked not to. The code is looked at
-    // first, so the right code always works; only wrong ones are counted.
+    // caller ends those with endAccess unless it was asked not to. Only wrong codes are
+    // counted, and those of other addresses never refuse the right one.
     //   { key, user } | { error: 'throttled', retryAfter } | { error: 'invalid' }
     redeemReset(code, client, now = Date.now()) {
       const given = cleanCode(code);
@@ -625,6 +633,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         resetGate.fail(client, now);
         return { error: 'invalid' };
       };
+      // An address over its own limit is refused before the code is looked at.
+      const own = resetGate.blocked(client, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       if (!valid()) return refuse();
       const key = `hale_u_${randomBytes(32).toString('base64url')}`;
       sys.exec('BEGIN IMMEDIATE');

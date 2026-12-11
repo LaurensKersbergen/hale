@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { openDb } from '../src/db.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDb, SCHEMA_VERSION } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { createApp } from '../src/app.js';
 import { ingest } from '../src/ingest.js';
@@ -14,7 +17,7 @@ import { startJob } from '../src/jobs.js';
 import { callTool, TOOLS } from '../src/mcp.js';
 import { EVENTS_BUDGET_BYTES, events, readings, sleepNights } from '../src/read.js';
 import { replay } from '../src/replay.js';
-import { applyRetention, forgetSource, retentionStatus, retentionSteps, setRetention } from '../src/retention.js';
+import { applyRetention, forgetSource, frozenStatus, retentionStatus, retentionSteps, setRetention } from '../src/retention.js';
 import { upkeep } from '../src/scheduler.js';
 import { heartCurve, workoutDetail, workoutStats } from '../src/workouts.js';
 
@@ -592,10 +595,11 @@ test('a replay or a reading sent again after retention does not touch a frozen d
   assert.equal(applyRetention(db, { now: NOW }).before_day, '2026-11-04');
   assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
 
-  // The first payload is too old and gone; the second is replayed. Its part of 2 November is
-  // skipped, the rest is read again.
+  // The first payload is too old and gone; the second is replayed. Its steps of 2 November
+  // are for a frozen day value and skipped. The rest is read again, also the workout, the
+  // event and the provider values of that day: nothing of theirs is frozen.
   const replayed = await replay(db, {});
-  assert.deepEqual([replayed.ran, replayed.received, replayed.skipped], [1, { steps: 1 }, { count: 5, before: '2026-11-04' }]);
+  assert.deepEqual([replayed.ran, replayed.received, replayed.skipped], [1, { steps: 1, workouts: 1, events: 1, daily: 1, scores: 1 }, { count: 1, from: '2026-11-02', to: '2026-11-02' }]);
   assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
   assert.equal(dayValue(db, '2026-11-05', 'steps'), 700);
 
@@ -603,13 +607,15 @@ test('a replay or a reading sent again after retention does not touch a frozen d
   const again = send(db, { samples: [{ metric: 'steps', start: day2(22), end: day2(23), value: 500, source: 'Watch', id: 'late' }] }, 'watch');
   assert.deepEqual(again.received, {});
   assert.equal(again.skipped.count, 1);
-  assert.match(again.skipped.reason, /^1 record is for days before 2026-11-04, whose detail retention has removed\. Not stored: the day values of those days stay as they are\.$/);
+  assert.deepEqual([again.skipped.from, again.skipped.to], ['2026-11-02', '2026-11-02']);
+  assert.match(again.skipped.reason, /^1 record is for day values on 2026-11-02 whose detail retention has removed\. Not stored: those day values stay as they are\.$/);
   assert.equal(again.message, again.skipped.reason);
   assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
   // Removing a record of a frozen day changes nothing either.
   send(db, { deleted: ['late', 'early'] }, 'watch');
   assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
-  for (const table of ['samples', 'workouts', 'events', 'provider_daily', 'provider_scores']) assert.equal(count(db, table, "day < '2026-11-04'"), 0, table);
+  assert.equal(count(db, 'samples', "day < '2026-11-04'"), 0);
+  for (const table of ['workouts', 'events', 'provider_daily', 'provider_scores']) assert.equal(count(db, table, "day < '2026-11-04'"), 1, table);
 
   // Keeping everything again does not thaw a day: its readings are still gone.
   setRetention(db, null);
@@ -653,12 +659,160 @@ test('forgetting a source says how many frozen days may still hold its numbers',
     applyRetention(s.db, { now: NOW });
     const done = (await s.owner('/api/sources/data', { method: 'DELETE', body: { provider: 'fitbit' } })).json;
     assert.deepEqual([done.frozen_days, done.recomputed_days], [1, 1]);
-    assert.equal(done.frozen, 'The day values of at most 1 day before 2026-09-05 may still include what this source measured. They stay as they are: retention removed the readings of those days, so they cannot be worked out again.');
+    assert.equal(done.frozen, 'The day values of at most 1 day may still include what this source measured. They stay as they are: retention removed the readings of those days, so they cannot be worked out again.');
     // The day of this week is worked out again; the frozen day keeps its value.
     assert.deepEqual([dayValue(s.db, '2026-06-01', 'steps'), dayValue(s.db, '2026-12-04', 'steps')], [4000, undefined]);
   } finally {
     s.close();
   }
+});
+
+// --- freezing is per day value, not per date ------------------------------------------------
+
+const frozenRows = (db) => db.all('SELECT day, metric FROM frozen_daily ORDER BY day, metric').map((r) => `${r.day} ${r.metric}`);
+// One hour of steps per day, for the days from..to days before the given moment.
+const stepsFor = (now, from, to) =>
+  Array.from({ length: to - from + 1 }, (_, i) => ({ metric: 'steps', start: now - (from + i) * 86400 - 3600, end: now - (from + i) * 86400, value: 1000 + from + i, source: 'Watch' }));
+
+test('history imported after retention ran and was set back to forever is stored whole', () => {
+  const db = openDb(':memory:');
+  send(db, { samples: stepsFor(NOW, 0, 9) }, 'watch');
+  setRetention(db, 30, { confirm: true });
+  assert.equal(applyRetention(db, { now: NOW }).removed.samples, 0);
+  // Nothing was removed, so nothing is frozen.
+  assert.deepEqual(frozenRows(db), []);
+  setRetention(db, null);
+
+  const imported = send(db, { samples: stepsFor(NOW, 10, 1095) }, 'owner');
+  assert.deepEqual([imported.received, 'skipped' in imported], [{ steps: 1086 }, false]);
+  assert.equal(count(db, 'daily', "metric = 'steps'"), 1096);
+  assert.equal(count(db, 'samples'), 1096);
+  // Forever freezes nothing new.
+  assert.equal(applyRetention(db, { now: NOW }), null);
+  assert.deepEqual(frozenRows(db), []);
+});
+
+test('a phone that was offline longer than the retention period still gets its day values', () => {
+  const db = openDb(':memory:');
+  send(db, { samples: stepsFor(NOW, 41, 60) }, 'watch', NOW - 41 * 86400);
+  setRetention(db, 30, { confirm: true });
+  assert.equal(applyRetention(db, { now: NOW }).removed.samples, 20);
+  assert.equal(frozenRows(db).length, 20);
+
+  // Forty days offline: days 31 to 40 are older than the period and have no day value yet.
+  const late = send(db, { samples: stepsFor(NOW, 0, 40) }, 'watch');
+  assert.deepEqual([late.received, 'skipped' in late], [{ steps: 41 }, false]);
+  assert.equal(count(db, 'daily', "metric = 'steps'"), 61);
+  const day35 = new Date((NOW - 35 * 86400 - 3600) * 1000).toISOString().slice(0, 10);
+  assert.equal(dayValue(db, day35, 'steps'), 1035);
+
+  // The next run removes that detail and freezes the day values it gave.
+  const before = allDaily(db);
+  assert.equal(applyRetention(db, { now: NOW }).removed.samples, 10);
+  assert.equal(frozenRows(db).length, 30);
+  assert.deepEqual(allDaily(db), before);
+  // Now those days are frozen too: the same readings sent again are skipped and counted.
+  const again = send(db, { samples: stepsFor(NOW, 31, 40) }, 'watch');
+  assert.deepEqual([again.received, again.skipped.count], [{}, 10]);
+  assert.deepEqual(allDaily(db), before);
+});
+
+test('only the frozen day value turns readings away: another metric of that day is stored', () => {
+  const db = openDb(':memory:');
+  setProfile(db, { max_hr: 180 });
+  oldAndNew(db);
+  setRetention(db, 90, { confirm: true });
+  applyRetention(db, { now: NOW });
+  assert.deepEqual(frozenRows(db), ['2026-06-01 intensity_min', '2026-06-01 intensity_vigorous_min', '2026-06-01 steps']);
+
+  const late = send(db, {
+    samples: [
+      { metric: 'steps', start: at(20, 0, '01', '06'), end: at(21, 0, '01', '06'), value: 50, source: 'Charge' },
+      { metric: 'heart_rate', start: at(20, 0, '01', '06'), value: 170, source: 'Charge' },
+      { metric: 'resting_hr', start: at(6, 0, '01', '06'), value: 52, source: 'Charge' },
+      { metric: 'sleep', start: at(0, 0, '01', '06'), end: at(6, 0, '01', '06'), value: 'asleep', source: 'Charge' },
+      { metric: 'steps', start: at(8, 0, '02', '06'), end: at(9, 0, '02', '06'), value: 3000, source: 'Charge' },
+    ],
+    workouts: [{ type: 'Running', start: at(7, 0, '01', '06'), end: at(7, 30, '01', '06'), id: 'old-run' }],
+    events: [{ category: 'meal', type: 'lunch', start: at(12, 0, '01', '06'), id: 'old-meal' }],
+    daily: [{ day: '2026-06-01', metric: 'steps', value: 4100, source: 'Charge' }],
+    scores: [{ day: '2026-06-01', category: 'readiness', value: 71 }],
+  }, 'fitbit');
+  // Steps and heart rate of 1 June have a frozen day value. The rest is stored.
+  assert.deepEqual(late.received, { resting_hr: 1, sleep: 1, steps: 1, workouts: 1, events: 1, daily: 1, scores: 1 });
+  assert.deepEqual([late.skipped.count, late.skipped.from, late.skipped.to], [2, '2026-06-01', '2026-06-01']);
+  assert.match(late.message, /2 records are for day values on 2026-06-01 whose detail retention has removed\. Not stored: those day values stay as they are\.$/);
+  assert.deepEqual(['steps', 'intensity_min', 'resting_hr', 'sleep_min'].map((m) => dayValue(db, '2026-06-01', m)), [4000, 0, 52, 360]);
+  assert.equal(dayValue(db, '2026-06-02', 'steps'), 3000);
+  for (const table of ['workouts', 'events', 'provider_daily', 'provider_scores']) assert.equal(count(db, table, "day = '2026-06-01'"), 1, table);
+
+  // The delivery log keeps the count, and the health report adds up the last week of it.
+  assert.equal(db.get('SELECT skipped FROM sync_runs ORDER BY id DESC LIMIT 1').skipped, 2);
+  assert.deepEqual(frozenStatus(db, NOW), { frozen_values: 3, skipped_records: 2, skipped_over_days: 7 });
+  assert.equal(frozenStatus(db, NOW + 8 * 86400).skipped_records, 0);
+});
+
+test('the health report counts skipped records without calling them a problem', async () => {
+  const s = await boot();
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    ingest(s.db, { samples: stepsFor(now, 100, 100) }, { provider: 'watch', now: now - 99 * 86400 });
+    ingest(s.db, { samples: stepsFor(now, 0, 0) }, { provider: 'watch', now });
+    setRetention(s.db, 30, { confirm: true });
+    applyRetention(s.db, { now });
+    const reply = await s.owner('/api/ingest', { method: 'POST', body: { samples: stepsFor(now, 100, 100).map((x) => ({ ...x, start: new Date(x.start * 1000).toISOString(), end: new Date(x.end * 1000).toISOString() })) } });
+    assert.deepEqual([reply.status, reply.json.received, reply.json.skipped.count], [200, {}, 1]);
+    const health = (await s.owner('/api/health')).json;
+    assert.deepEqual([health.retention.frozen_values, health.retention.skipped_records, health.retention.skipped_over_days], [1, 1, 7]);
+    assert.equal(health.problems.some((p) => /skipped|frozen|not stored/i.test(p)), false, `${health.problems}`);
+  } finally {
+    s.close();
+  }
+});
+
+test('an install from before day values were frozen one by one keeps what was frozen, and no more', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hale-frozen-'));
+  try {
+    const file = join(dir, 'hale.db');
+    let db = openDb(file);
+    oldAndNew(db);
+    // Schema 3, halfway through a run: a date is set, and one old day still has its steps.
+    db.run("DELETE FROM samples WHERE metric = 'heart_rate'");
+    db.run("INSERT INTO daily (day, metric, value) VALUES ('2026-05-30', 'steps', 7000), ('2026-05-30', 'sleep_min', 400), ('2026-05-30', 'intensity_min', 12)");
+    db.setSetting('retention_last', { at: NOW - 86400, days: 90, before_day: '2026-09-01', removed: { samples: 1 } });
+    db.setSetting('frozen_before', '2026-09-05');
+    db.setSetting('schema_version', 3);
+    db.close();
+
+    db = openDb(file);
+    assert.equal(db.getSetting('schema_version'), SCHEMA_VERSION);
+    // 1 June still has its steps, so that value is not frozen. The values without detail are.
+    assert.deepEqual(frozenRows(db), ['2026-05-30 intensity_min', '2026-05-30 sleep_min', '2026-05-30 steps']);
+    assert.equal(db.getSetting('frozen_before', null), null);
+    // The day that kept its readings is worked out again when one more arrives.
+    send(db, { samples: [{ metric: 'steps', start: at(20, 0, '01', '06'), end: at(21, 0, '01', '06'), value: 50, source: 'Charge' }] }, 'fitbit');
+    assert.equal(dayValue(db, '2026-06-01', 'steps'), 4050);
+    assert.equal(send(db, { samples: [{ metric: 'steps', start: at(20, 0, '30', '05'), end: at(21, 0, '30', '05'), value: 50, source: 'Charge' }] }, 'fitbit').skipped.count, 1);
+    assert.equal(dayValue(db, '2026-05-30', 'steps'), 7000);
+    db.close();
+    // Opening it again marks nothing more.
+    db = openDb(file);
+    assert.equal(frozenRows(db).length, 3);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('forgetting a provider says how many workouts went with it', async () => {
+  const db = openDb(':memory:');
+  const session = { type: 'Running', start: at(7), end: at(8) };
+  send(db, { workouts: [{ ...session, id: 'a1', source: 'Watch' }] }, 'apple');
+  send(db, { workouts: [{ ...session, id: 's1', source: 'Strava' }] }, 'strava');
+  assert.equal('workouts' in forgetSource(db, { provider: 'strava' }), false);
+  const done = forgetSource(db, { provider: 'apple' });
+  assert.equal(done.removed.workouts, 1);
+  assert.equal(done.workouts, '1 workout was removed. A workout is stored once, under the provider that sent it first, so one that another provider also sent is gone too. It comes back when that provider sends it again.');
 });
 
 // --- a workout two providers sent -----------------------------------------------------------
