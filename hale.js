@@ -350,6 +350,7 @@ const commands = {
         ['Deliveries', h.providers.map((p) => `${p.provider} ${p.disconnected ? 'disconnected' : p.quiet ? 'QUIET' : p.failing ? 'FAILING' : `ok ${ago(p.last_ok)}`}`).join(', ') || 'none yet'],
         ['Background', h.jobs.filter((j) => j.status === 'running').map((j) => `${j.name} (${num(j.done)} days done)`).join(', ') || 'nothing running'],
       ]));
+      if (h.upgrade_copy) console.log(`\nA copy of the database from before the last upgrade is kept until ${new Date(h.upgrade_copy.remove_after * 1000).toISOString().slice(0, 10)} (${size(h.upgrade_copy.bytes)}). The server removes it then.`);
       console.log(h.ok ? '\nNothing needs attention.' : `\nNeeds attention:\n${h.problems.map((p) => `  - ${p}`).join('\n')}`);
     }
     if (!h.ok) process.exit(1);

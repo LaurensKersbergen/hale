@@ -4,6 +4,8 @@
 
 Last changed: [DECISION: date this statement takes effect]
 
+Version: draft-1
+
 This statement covers the hosted Hale service at [DECISION: address of the hosted service] and the Hale iPhone app when it is paired with that service.
 
 Hale is open source. If you run Hale on a server of your own, you are the only one who holds your data. This statement then does not apply, and we receive nothing.
@@ -25,9 +27,9 @@ The controller under the General Data Protection Regulation (GDPR) is:
 - Hale stores the health data you send it, so that you and the AI agents you choose can read it.
 - Health data is a special category of personal data (GDPR article 9). We only store it with your explicit consent, and you can take that consent back at any time.
 - We do not sell your data. We do not use it for advertising. There is no analytics and no tracking in the service or the app.
-- Your data sits in a database file of your own on the server. <!-- verify at release -->
+- Your data sits in a database file of your own on the server.
 - We run the server, so we are technically able to read that file. The section "Who can read your data" says when we do.
-- You can take everything out, and you can remove everything, from inside the product. <!-- verify at release -->
+- You can take everything out, and you can remove everything, from inside the product.
 
 ## What we store
 
@@ -37,20 +39,20 @@ This list was made from the code of version 3.0. It names what the server keeps,
 
 | What | Detail |
 | --- | --- |
-| Readings from Apple Health | What the iPhone app sends, limited to the kinds you allow in iOS. The app can ask for about 120 kinds of measurements, plus sleep, mindful minutes and workouts. That includes activity, heart, body measurements, breathing, walking and running, hearing, and nutrition. It also includes kinds that say a lot about a person, when your Health app holds them: blood glucose, blood pressure, insulin delivery, inhaler use, atrial fibrillation burden, basal body temperature, blood alcohol, alcoholic drinks and falls. |
-| What the app does not ask for | Clinical records, cycle tracking, pregnancy and sexual activity records, medications, symptoms, ECG recordings, and the route of a workout. Basal body temperature is asked for, as the row above says. |
+| Readings from Apple Health | What the iPhone app sends, limited to the kinds you allow in iOS. The app can ask for about 120 kinds of measurements, plus sleep, mindful minutes, workouts, meals and the cycle log. That includes activity, heart, body measurements, breathing, walking and running, hearing, and nutrition. It also includes kinds that say a lot about a person, when your Health app holds them: blood glucose, blood pressure, insulin delivery, inhaler use, atrial fibrillation burden, basal body temperature, blood alcohol, alcoholic drinks and falls. The cycle log is what Apple Health files under cycle tracking: menstrual flow, bleeding between periods, ovulation and progesterone test results, cervical mucus, contraceptive, pregnancy, pregnancy test results, lactation, and the notices about irregular, infrequent or prolonged periods. |
+| What the app does not ask for | Clinical records, sexual activity records, medications, symptoms, ECG recordings, and the route of a workout. Cycle tracking, pregnancy and basal body temperature are asked for, as the row above says. |
 | With each reading | The time, the time zone offset it was taken in, the unit, the id Apple Health gave it, and what measured it: the name of the device or app, its model, maker, software version and app id. A device name can hold a first name, such as "Anna's Apple Watch". |
 | Readings from Fitbit, only when you connect it | Fetched from your Google account through the Google Health API: steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. |
 | Readings from another source | Whatever a script or device of yours posts with a send link. |
 | Day values | Totals and averages per day that Hale works out from your readings, and day values and scores that a provider worked out itself. |
-| The payload as it arrived | Each delivery from the app or a send link is also kept in its original form, compressed, so it can be read again later. This can be switched off. In this version that is a call to the API (`PUT /api/raw-storage`), not a button. A file you upload by hand is not copied. |
+| The payload as it arrived | Each delivery from the app or a send link is also kept in its original form, compressed, so it can be read again later. This can be switched off under *Settings › Keep original payloads*. A file you upload by hand is not copied. |
 | The delivery log | One line per delivery or fetch: which source delivered, when, what started it (for example new data on the phone, or the app being opened), how many records, and an error if it failed. |
 
 ### Settings and account
 
 | What | Detail |
 | --- | --- |
-| Your account | [DECISION: what a person gives to get an account, for example an e-mail address, and what the invitation keeps] <!-- verify at release --> |
+| Your account | [DECISION: what a person gives to get an account, for example an e-mail address, and what the invitation keeps] In version 3.0 the server itself keeps: the name you choose, a hash of your key, when you joined, and when you agreed to the storing of your health data and to which version of this statement. It asks for no e-mail address. An invitation keeps a hash of its code, when it was made, when it ends, and who used it and when. |
 | Profile | Your birth year and maximum heart rate, only if you enter them. Hale uses them to count active minutes from heart rate. |
 | Targets and choices | Your targets per pillar, which source counts first, how long readings are kept, and whether payloads are kept. |
 | Links and keys | For each agent and each source: the name you gave it, when it was made and when it was last used. Keys are stored as a hash, not as the key itself. |
@@ -76,10 +78,10 @@ No analytics. No advertising identifiers. No third-party scripts on the web page
 
 We store your data for one purpose: to keep it for you and show it to you and to the agents and tools you connect.
 
-- **Health data:** your explicit consent (GDPR article 9(2)(a), with article 6(1)(a)). You give it when you create your account and again in iOS when you choose what the app may read. [DECISION: where in sign-up the consent is asked and how it is recorded] <!-- verify at release -->
+- **Health data:** your explicit consent (GDPR article 9(2)(a), with article 6(1)(a)). You give it when you create your account and again in iOS when you choose what the app may read. [DECISION: where in sign-up the consent is asked and how it is recorded] In version 3.0 the join screen asks for it with a box that is not ticked for you, and the server refuses to make an account without it. The server stores the moment you agreed and the version of this statement.
 - **Account, keys, logs and the sign-in guard:** [DECISION: basis to confirm with the lawyer, for example performance of the agreement with you (article 6(1)(b)) and our legitimate interest in keeping the service secure (article 6(1)(f))]
 
-You can take back your consent at any time. It is as easy as giving it: remove your account under *Settings*. <!-- verify at release --> Taking it back does not undo what happened before.
+You can take back your consent at any time. It is as easy as giving it: remove your account under *Settings*. Taking it back does not undo what happened before.
 
 Hale works out a daily briefing from your data: where you stand against your own targets, and one or two suggestions. No person at our side is involved, and it has no legal effect on you. We make no decisions about you.
 
@@ -89,25 +91,25 @@ The service is for people of [DECISION: minimum age, to set with the lawyer; GDP
 
 - Host: [DECISION: name of the hosting company]
 - Country and region of the server: [DECISION: country of hosting]
-- Each person has their own database file on that server. Nothing is shared between files. <!-- verify at release -->
+- Each person has their own database file on that server. No health data is shared between files. The list of people (name, hash of the key, dates, record of consent) is kept in a separate file.
 - Backups: [DECISION: where backups are kept, by whom, and whether they are encrypted]
 
 The database file is not encrypted by Hale itself. [DECISION: whether the host encrypts the disk at rest] See [security.md](security.md).
 
 ## How long it is kept
 
-- **Health data:** until you remove it. You can set a period under *Settings*, from 30 days up. Hale then removes the detail older than that. It asks you to confirm before it removes anything. <!-- verify at release -->
-- **Account, settings and keys:** until you remove your account. <!-- verify at release -->
+- **Health data:** until you remove it. You can set a period under *Settings › How long to keep readings*, from 30 days up. Hale then removes the detail older than that, once a day: readings, workouts, events, stored payloads and the delivery log. The day values stay. It asks you to confirm before it removes anything.
+- **Account, settings and keys:** until you remove your account. One line stays in the list of people after that, without your name or key: a number, and the dates you joined, agreed and left. It is there so the number is not given to someone else.
 - **Backups:** a removed reading or account stays in older backups until those are replaced. That takes at most [DECISION: how long backups are kept; the backup script keeps the last 30 copies unless set otherwise].
-- **A copy made before an upgrade:** when a new version changes the database, Hale first puts a copy of the file next to it. [DECISION: when the operator removes these copies] <!-- verify at release -->
+- **A copy made before an upgrade:** when a new version changes the database, Hale first puts a copy of the file next to it. The server removes that copy by itself after 14 days. It removes it at once when you delete all health data, and with everything else when you remove your account. [DECISION: when the operator removes these copies]
 - **Server and host logs:** [DECISION: how long logs are kept]
 
 ## Who can read your data
 
 - **You**, when signed in.
-- **Agents you connect.** An agent gets read-only access. It signs in through a consent screen, so no key sits in a link. <!-- verify at release --> You can end the access of one agent without touching the others.
+- **Agents you connect.** An agent gets read-only access. It signs in through a consent screen, so no key sits in a link. For an agent that cannot sign in you can make a link with a key in it instead. Such a key shows up in the request logs of the host. You can turn those links off under *Connections*. You can end the access of one agent without touching the others.
 - **Sources you connect.** A source, such as the iPhone app, can only send. It cannot read.
-- **Other people on the same server cannot.** Each person signs in to their own file. <!-- verify at release -->
+- **Other people on the same server cannot.** Each person signs in to their own file.
 - **We can, technically.** We run the server, and the files on its disk are readable for whoever runs it. Hale does not encrypt them with a key only you hold. We open a person's file only [DECISION: the cases in which the operator may open a person's file, for example at that person's request for support, or when the law requires it].
 - **The host can, technically**, for the same reason. The host works for us under a processing agreement and may not use the data for anything else.
 
@@ -129,14 +131,14 @@ We do not sell your data. We do not share it with advertisers or data brokers. W
 
 | Right | How, in Hale |
 | --- | --- |
-| See and take out your data (articles 15 and 20) | *Settings › Export* gives you everything Hale holds about you as one file of JSON lines, readable without Hale. Keys and credentials are left out. <!-- verify at release --> |
-| Remove everything (article 17) | *Settings › Remove account* removes your database file, your keys and your account. <!-- verify at release --> |
+| See and take out your data (articles 15 and 20) | *Settings › Export everything* gives you your health data, the delivery log and your settings as one file of JSON lines, readable without Hale. Tick *Include the original payloads* to get those as well. Keys and credentials are left out. Your name and the record of your consent are not in the file; the page shows both under *Settings › Session*. |
+| Remove everything (article 17) | *Settings › Remove my account* removes your database file, your keys and your account. It asks for your key once more. Removed rows are overwritten in the file, not only marked as free. |
 | Remove only the health data | *Settings › Delete all health data* removes every reading, the stored payloads and the delivery log. It keeps your account, targets, profile and connections. |
-| Remove what one source sent | *Connections*, choose the source, then *Forget*. <!-- verify at release --> |
-| Limit how long data is kept | *Settings › Keep readings for*. <!-- verify at release --> |
+| Remove what one source sent | *Sources*, then *Forget* next to the source. |
+| Limit how long data is kept | *Settings › How long to keep readings*. |
 | Correct something (article 16) | Hale shows what your devices measured and has no editor for readings. Correct or delete it at the source. A reading you delete in Apple Health is removed from the server at the next sync, when it was sent as a single reading. You can change your profile and targets under *Settings*. For anything else, write to us. |
 | Stop an agent or a source | *Connections › Revoke*. On the iPhone: *Disconnect*. |
-| Take back consent (article 7(3)) | Remove your account. <!-- verify at release --> To stop new data only, disconnect your sources. |
+| Take back consent (article 7(3)) | Remove your account. To stop new data only, disconnect your sources. |
 | Restrict or object (articles 18 and 21) | Write to [DECISION: contact address]. |
 
 We answer a request within one month (GDPR article 12(3)).

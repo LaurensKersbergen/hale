@@ -34,6 +34,8 @@ Open the **Google Health app** on your phone and sign in with the Google account
 
    Open the address it prints in the browser where you are signed in to Hale (only that browser can finish the sign-in). It takes you to Google: sign in, and allow the three kinds of data (activity, health measurements, sleep). You land on a page of your own Hale that says it worked. The first fetch starts right away.
 
+The web page does the same without a terminal: *Connections › Connect Fitbit*. It first shows what Hale reads from Google, where it is stored and how to disconnect and delete, and opens Google after you choose *Continue to Google*.
+
 `node hale connect fitbit` builds the redirect address from the server it talks to. For a Hale on Railway, run it with `HALE_URL` set to the public address, or set `PUBLIC_URL` on the server.
 
 ## Living with it
@@ -68,5 +70,9 @@ Not there yet: readiness, sleep score and stress. The Google Health API does not
 - **"This Google account is not linked to Google Health yet"**: open the Google Health app, sign in, finish the setup, then `node hale fetch fitbit`.
 - **"Google no longer accepts the stored sign-in"**: the status was still "Testing" (step 4), or you removed Hale in your Google account. Run `node hale connect fitbit` again. Nothing is fetched twice.
 - **Access blocked when signing in**: your address is not a test user (step 3).
+
+## Several people, or a hosted service
+
+Everything above is the setup for a server of your own. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set once per server, so everyone on it connects through the same Google project, each to their own Google account and into their own database file. With test users only, Google allows at most 100 people. A service that offers Fitbit to the public needs Google's verification first: [launch/google-verification.md](launch/google-verification.md) has the steps.
 
 The tokens are stored encrypted with the master key (`MASTER_KEY`). The names of everything Hale asks Google for are in one table at the top of `src/providers/google-health.js`.

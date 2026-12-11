@@ -27,6 +27,20 @@ Checked by reading the code on 2026-12-11.
 - [x] A source can delete only what it delivered itself.
 - [x] No outgoing requests, except to Google once Fitbit is connected (`src/providers/google-health.js`).
 - [x] No analytics, no third-party scripts, one functional cookie.
+- [x] Removed rows are overwritten in the file (`PRAGMA secure_delete`, `src/db.js`). Deleting all health data also empties the write-ahead log.
+- [x] The copy made before an upgrade is removed after 14 days, at once when all health data is deleted, and with the account. `/api/health` reports it while it exists (`src/db.js`, `src/health.js`).
+- [x] Forgetting one source has a button: *Sources › Forget* (`public/views.js`).
+- [x] Stored payloads can be switched off under *Settings › Keep original payloads*.
+
+**Consent and the papers**
+
+- [x] The join screen says what is stored, links to the privacy statement and the terms, and has a box for health data that is not ticked in advance. The server refuses a join without it and stores when consent was given and for which version of the privacy statement (`src/accounts.js`, `POST /api/join`). `GET /api/me` reports it, and *Settings › Session* shows it.
+- [x] The version is the line `Version:` in `docs/privacy.md`. Change it when the statement changes. People who agreed to an older version are not asked again by the code.
+- [x] People without a record are asked once after signing in, on a server with more than one person or with `HOSTED=1` (`POST /api/consent`). This is a screen, not a lock: their sources and agents keep working until they answer.
+- [x] Taking consent back is removing the account, and the screens say so.
+- [x] `/privacy`, `/terms` and `/security` are served by the server from `docs/`, through a renderer that never passes a tag from the file on (`src/legal.js`, `src/markdown.js`). Linked at the foot of the page, on the sign-in and join screens and where an agent is approved.
+- [x] A page with a `[DECISION` in it says "Draft: not final". With `HOSTED=1`, `/api/health` tells the admin while the privacy statement has open decisions.
+- [x] Before Google: *Connections › Connect Fitbit* shows what Hale reads, where it is stored and how to disconnect and delete, and goes on only after *Continue to Google* (`public/views.js`).
 
 **iPhone app**
 
@@ -34,6 +48,8 @@ Checked by reading the code on 2026-12-11.
 - [x] Sends to the paired server only; the key is in the Keychain, this device only (`ios/Hale/Connection.swift`).
 - [x] Purpose strings for Health, camera and local network say what, why and where (`ios/project.yml`).
 - [x] Privacy manifest: no tracking, four collected data types, UserDefaults with reason `CA92.1` (`ios/Hale/PrivacyInfo.xcprivacy`).
+- [x] The first screen says what the app sends: every kind the person allows on the Health permission screen (`ios/Hale/PairView.swift`). The pairing screen of the web page says the same.
+- [x] The paired app links to the server's `/privacy` and to its settings page for account removal (`ios/Hale/RootView.swift`). Written without a compiler at hand: build it on a Mac and tap both links before submitting.
 
 **Operations**
 
@@ -142,7 +158,7 @@ The regulation is the GDPR: <https://eur-lex.europa.eu/eli/reg/2016/679/oj>. Art
 
 - [ ] **Breach procedure (articles 33 and 34).** Who decides, within which hours, where to report, and how people are told. The authority is told within 72 hours of finding out, where feasible. Keep a register of every breach, reported or not. In the Netherlands breaches are reported to the Autoriteit Persoonsgegevens; its report form was not opened for this page. If Fitbit is offered, Google also wants to hear of a breach, see [google-verification.md](google-verification.md).
 
-- [ ] **Requests from people (articles 12 to 22).** Answer within one month (article 12(3)). Export, removal, forgetting one source and retention are in the product. <!-- verify at release --> Decide who reads the privacy mailbox.
+- [ ] **Requests from people (articles 12 to 22).** Answer within one month (article 12(3)). Export, removal, forgetting one source and retention are in the product. Decide who reads the privacy mailbox.
 
 - [ ] **Age (article 8).** Set the minimum age with the lawyer.
 
@@ -150,52 +166,67 @@ The regulation is the GDPR: <https://eur-lex.europa.eu/eli/reg/2016/679/oj>. Art
 
 ## 3. Verify at release
 
-The documents were written as if the features below exist. Other branches are adding them. Each sentence that depends on one carries `<!-- verify at release -->`. Find them with:
+Checked against the code of version 3.0 on 2026-12-11. The sentences that were verified lost their `<!-- verify at release -->` marker; sentences that were wrong were corrected. Find what is left with:
 
 ```sh
 grep -rn "verify at release" docs SECURITY.md
 ```
 
-Before the tag:
+Checked, and the documents now say what the code does:
 
-- [ ] **Several people per server, by invitation, one file per person.** A sign-in reaches only its own file. Check what an account and an invitation store, and put that in the privacy statement.
-- [ ] **Removal of the account by the person.** It removes the database file, its `-wal` and `-shm` files, any `hale.db.before-upgrade` copy, the keys and the account record. Check where the button is and that the words in the documents match (*Settings › Remove account*).
-- [ ] **Retention that removes old detail**, after the person confirms. Check what stays (day values?) and say so in the privacy statement. Check the label (*Settings › Keep readings for*).
-- [ ] **Export by the person**, from the web page. Check the label (*Settings › Export*), and that keys and credentials are still left out.
-- [ ] **Forgetting one source.** Check the label (*Connections › Forget*) and that stored payloads and log lines of that source go too.
-- [ ] **Sign-in for agents through OAuth.** No key in a link. Check whether links with a key from older versions still work, and say so in `docs/security.md` if they do.
-- [ ] **The key that `scripts/watch.sh` uses** for `/api/health` on a server with several people.
-- [ ] **Backups with several people:** every person's file is copied, and a restore brings back one person without touching the others.
-- [ ] **A review account** on the review server that is no real person's.
-- [ ] `npm test` passes. `ios/build.sh` passes on a Mac. `PrivacyInfo.xcprivacy` is in *Copy Bundle Resources*. Xcode's privacy report matches [app-store.md](app-store.md).
-- [ ] The app has run on a real iPhone against the hosted service. The repository says it never has.
+- [x] **Several people per server, by invitation, one file per person.** A sign-in reaches only its own file. The privacy statement lists what an account and an invitation store.
+- [x] **Removal of the account by the person.** The whole folder goes: the database file, its `-wal` and `-shm` files, any `hale.db.before-upgrade` copy. The keys go too. One row without name or key stays in the list of people, and the privacy statement says so. The label is *Settings › Remove my account*.
+- [x] **Retention that removes old detail**, after the person confirms. The day values stay. The label is *Settings › How long to keep readings*.
+- [x] **Export by the person**, from the web page: *Settings › Export everything*. Keys and credentials are left out. So are the name and the record of consent, which *Settings › Session* shows.
+- [x] **Forgetting one source**: *Sources › Forget*. Stored payloads and log lines of that provider go too.
+- [x] **Sign-in for agents through OAuth.** No key in a link. Links with a key still work, as the older way, until the person turns them off under *Connections*; `docs/security.md` and the privacy statement say so.
+- [x] **The key that `scripts/watch.sh` uses** is `OWNER_KEY`, the admin's.
+- [x] `package.json` and `VERSION` say 3.0.0.
+
+Still to do before the tag:
+
+- [ ] **Backups with several people.** `scripts/backup.sh` copies only the file of the person whose key it runs with. Every person's file needs a copy; a copy of the whole data folder holds everyone. Try a restore of one person.
+- [ ] **A review account** on the review server that is no real person's. The marker in [app-store.md](app-store.md) stays until it exists.
+- [ ] **Whether the account e-mail has to be declared in App Privacy.** The code stores no e-mail address for an account. The marker in [app-store.md](app-store.md) stays with the decision next to it.
+- [ ] `npm test` passes. `ios/build.sh` passes on a Mac: the Swift changes of 3.0 (`PairView.swift`, `RootView.swift`) were written without a compiler. `PrivacyInfo.xcprivacy` is in *Copy Bundle Resources*. Xcode's privacy report matches [app-store.md](app-store.md).
+- [ ] The app has run on a real iPhone against the hosted service. The repository says it never has. Tap *Privacy statement* and *Remove account and data* there.
 - [ ] The Fitbit connection has run against a real Google account, if it is offered.
 - [ ] `shellcheck scripts/watch.sh` is clean. It was not installed where the script was written.
-- [ ] Every `[DECISION: ...]` is gone from the published pages: `grep -rn "DECISION" docs SECURITY.md` prints nothing but this checklist.
+- [ ] Every `[DECISION: ...]` is gone from the published pages: `grep -rn "DECISION" docs SECURITY.md` prints nothing but this checklist. Until then `/privacy`, `/terms` and `/security` say "Draft: not final".
+- [ ] The decision "when the operator removes copies made before an upgrade" in the privacy statement is answered by the code now (14 days). Remove the marker or write a shorter period there.
+- [ ] `HOSTED=1` is set on the hosted service, and the `Version:` line in `docs/privacy.md` is the one to launch with.
 - [ ] Apple's and Google's pages cited in these documents still say the same. They were read on 2026-12-11.
-- [ ] `package.json` says version 3.0.0, and `MARKETING_VERSION` in `ios/project.yml` is the version to ship.
+- [ ] `MARKETING_VERSION` in `ios/project.yml` is the version to ship.
 
 ## 4. Found missing while writing these pages
 
-These need a change to files this work was not allowed to touch. None is done.
+Each row was checked against the code on 2026-12-11. What is done has moved to "Done in code" above.
 
-| What | Where | Why |
-| --- | --- | --- |
-| The app's first screen says it sends "the few Apple Health measurements that matter" and "Nothing else leaves this iPhone". It sends every kind the person allows. | `ios/Hale/PairView.swift`, line 21 | Apple wants the use of HealthKit to be clear in the app. A reviewer compares this text with the permission sheet. |
-| The same claim on the pairing screen of the web page. | `public/app.js`, line 318 | Same reason, and the privacy statement says otherwise. |
-| No link to the privacy statement inside the app. | `ios/Hale/RootView.swift` or `PairView.swift` | App Review guideline 5.1.1(i) asks for one in the app. |
-| No link from the app to account removal. | `ios/Hale/RootView.swift` | Guideline 5.1.1(v), to be safe. |
-| No link to the privacy statement and the terms on the web page. | `public/index.html`, `public/app.js` | People must be able to find them. Google wants the policy linked from the home page. |
-| No consent step at sign-up, and no record of consent. | The sign-up of the multi-person branch | GDPR articles 9(2)(a) and 7. |
-| No disclosure screen before the person is sent to Google. Fitbit can only be connected from the command line. | `public/app.js`, `src/routes/providers.js` | Google's rule for the Health API. Only if Fitbit is offered on the hosted service. |
-| Removed rows stay readable in the file until SQLite reuses the space. | `src/db.js` (`PRAGMA secure_delete`), or a `VACUUM` after removal | So that "removed" in the privacy statement holds on disk as well. |
-| "Delete all health data" keeps the profile (birth year, maximum heart rate), targets, keys and connections. | `src/archive.js`, `eraseData` | Fine as long as account removal takes them. The privacy statement says what stays. |
-| The copy made before an upgrade is never removed by the server. | `src/db.js`, `copyBeforeUpgrade` | It holds everything from before the upgrade, also for a person who has since removed data. |
-| Switching off stored payloads is an API call only. | `public/app.js`, `hale.js` | The privacy statement mentions the setting. |
-| The README says in one place that a record deleted in Apple Health is removed from the server, and in another that it stays. | `README.md`, "The iPhone app" and "How the numbers are made" | One of them is wrong. The app does send the ids of deleted records. |
-| The README says the server "makes no outgoing requests". It does once Fitbit is connected. | `README.md`, "Security" | Accuracy. |
-| The README says the app is not in the App Store and has links for agents with a key in them. | `README.md` | To update at release. |
-| `docs/data-model.md` says retention removes nothing yet, and that removing a user is removing a file by hand. | `docs/data-model.md` | To update at release. |
-| `docs/fitbit.md` describes only the one-person setup. | `docs/fitbit.md` | Point to [google-verification.md](google-verification.md) for the hosted service. |
-| The README does not mention `SECURITY.md`, the privacy statement, the terms or `scripts/watch.sh`. | `README.md` | So people find them. |
-| `package.json` says version 2.0.0. | `package.json` | The release sets it. |
+| What | State |
+| --- | --- |
+| The app's first screen said it sends "the few Apple Health measurements that matter". | Done: `ios/Hale/PairView.swift`. |
+| The same claim on the pairing screen of the web page. | Done: `public/app.js`. |
+| No link to the privacy statement inside the app. | Done for the paired app: `ios/Hale/RootView.swift`. Before pairing the app knows no server, so the first screen says where the statement is. Not compiled here. |
+| No link from the app to account removal. | Done: the same screen opens the settings page of the server. Not compiled here. |
+| No link to the privacy statement and the terms on the web page. | Done: foot of the page, sign-in, join, and where an agent is approved. |
+| No consent step at sign-up, and no record of consent. | Done. |
+| No disclosure screen before the person is sent to Google. | Done on the web page. The Fitbit panel was there already. The link that `node hale connect fitbit` prints still goes to Google without it. |
+| Removed rows stay readable in the file until SQLite reuses the space. | Done: `PRAGMA secure_delete`. Deleting 400,000 readings took 0.4 seconds with it and 0.05 without; storing them took the same time. |
+| "Delete all health data" keeps the profile, targets, keys and connections. | No change. Account removal takes them, and the privacy statement and `docs/data-model.md` say what stays. |
+| The copy made before an upgrade is never removed by the server. | Done: 14 days. |
+| Switching off stored payloads is an API call only. | Was done already: *Settings › Keep original payloads*. The privacy statement said otherwise and is corrected. |
+| The README contradicts itself about records deleted in Apple Health. | Fixed. Single records are removed at the next sync; hourly totals (steps, energy, distance) follow only for the last three days. |
+| The README says the server "makes no outgoing requests". | Fixed: none until a provider or an agent with a metadata document is connected. |
+| The README says the app is not in the App Store. | Left: still true until the owner ships it. Then set `IOS_APP_URL` and change that sentence. |
+| `docs/data-model.md` on retention and removing a person. | Was up to date already. The record of consent, `secure_delete` and the copy from before an upgrade are added. |
+| `docs/fitbit.md` describes only the one-person setup. | Done: a section for several people and a hosted service, pointing to [google-verification.md](google-verification.md). |
+| The README does not mention `SECURITY.md`, the privacy statement, the terms or `scripts/watch.sh`. | Done. |
+| `package.json` says version 2.0.0. | Done: 3.0.0, with `VERSION` and `CHANGELOG.md`. |
+
+Not built, and worth knowing:
+
+- **The papers said the app does not ask for cycle tracking and pregnancy. It does** (`Cycle.kinds` in `ios/Hale/HealthReader.swift`, since version 2.3). `docs/privacy.md` is corrected. The Sensitive Info row in [app-store.md](app-store.md) is marked as an open point: the App Privacy answers, the privacy manifest and the purpose string in `ios/project.yml` need the owner's and the lawyer's eye. The store listing text does not name the cycle log.
+
+- Consent is asked on a screen. The server does not refuse deliveries or agents for a person who has not answered yet.
+- When the `Version:` line changes, people who agreed before are not asked again. `GET /api/me` shows both versions, so it can be seen who agreed to which.
+- A deletion in Apple Health of steps, energy or distance older than three days does not reach the server.

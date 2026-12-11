@@ -44,6 +44,8 @@ The *Release* workflow tests the tag once more, builds the Docker image and star
 
 When a new version changes the database, Hale first puts a copy next to it as `/data/hale.db.before-upgrade`. To go back: restore that copy as `/data/hale.db` and tag the previous code as a new version. The copy needs as much room as the database, so `node hale health` warns when the disk is 85% full.
 
+The copy is kept for 14 days and then removed by the server, because it holds everything from before the upgrade, also what a person has removed since. `node hale health` and `GET /api/health` show it (`upgrade_copy`, with the day it goes) for as long as it exists. Going back is possible in those 14 days; take the copy off the volume first if you want it longer. Deleting all health data removes the copy at once, and removing a person removes theirs.
+
 ## Keeping an eye on it
 
 - `node hale health` shows the version, the disk, the database, each source's last delivery and any background work, and lists what needs attention. It ends with status 1 when something does, so a script can act on it. The nightly backup script runs it for you.

@@ -52,6 +52,24 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
 
   const RUN_KIND = { live: 'Live', historical: 'History', fetch: 'Fetch', import: 'Import', replay: 'Replay' };
 
+  // Removes everything one provider delivered. The connection stays: a source that keeps
+  // sending fills the archive again.
+  function forgetButton(provider) {
+    const button = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Forget ${provider}` }, 'Forget');
+    button.addEventListener('click', async () => {
+      if (!confirm(`Delete everything ${provider} delivered? The day values are worked out again from your other sources. This cannot be undone. The connection stays: disconnect it first if it should stop sending.`)) return;
+      button.disabled = true;
+      try {
+        await api('/api/sources/data', { method: 'DELETE', body: { provider } });
+        await refresh(true);
+      } catch (err) {
+        button.disabled = false;
+        alert(err.message);
+      }
+    });
+    return button;
+  }
+
   function sourcesSection() {
     const byProvider = new Map();
     for (const s of state.status.sources) {
@@ -70,6 +88,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
           h('span', { cls: `badge ${badge}` }, text),
         ),
         h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', {}, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'muted' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, d.device_model].filter(Boolean).join(' · ') || ' '), h('span', { cls: 'muted' }, ago(d.last_seen))))),
+        h('div', { cls: 'source-foot' }, forgetButton(provider)),
       );
     });
     return section('Sources', 'The devices and apps that delivered data, by provider.', h('ul', { cls: 'list' }, rows));
@@ -534,14 +553,37 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
           button.disabled = false;
         };
         const connect = h('button', { cls: 'btn btn-primary', type: 'button' }, c ? 'Connect again' : 'Connect Fitbit');
-        connect.addEventListener('click', () =>
+        const toGoogle = () =>
           busy(connect, 'Asking Google for a sign-in address…', async () => {
             const res = await api('/api/providers/google-health/connect', { method: 'POST', body: {} });
             // A browser may block a window opened after a request, so the address is also shown as a link.
             const opened = window.open(res.url, '_blank', 'noopener');
             note.replaceChildren(opened ? 'Google opened in a new tab. Come back here when you are done. ' : '', h('a', { href: res.url, target: '_blank', rel: 'noopener' }, 'Open the Google sign-in'), h('span', { cls: 'muted' }, ` (valid for 10 minutes). Google must allow this return address: ${res.redirect_uri}`));
-          }),
-        );
+          });
+        // Nobody is sent to Google before they have read what Hale will do there and pressed
+        // Continue. The list follows the scopes in src/providers/google-health.js.
+        connect.addEventListener('click', () => {
+          let dialog = null;
+          const go = h('button', { cls: 'btn btn-primary', type: 'button', id: 'fitbit-continue' }, 'Continue to Google');
+          const cancel = h('button', { cls: 'btn', type: 'button' }, 'Cancel');
+          go.addEventListener('click', () => {
+            dialog.close();
+            toGoogle();
+          });
+          cancel.addEventListener('click', () => dialog.close());
+          dialog = openDialog('Before you go to Google', h('div', { cls: 'disclosure', id: 'fitbit-disclosure' },
+            h('p', {}, 'Google will ask whether Hale may read your Fitbit data. This is what Hale does with it.'),
+            h('ul', { cls: 'plain' },
+              h('li', {}, h('strong', {}, 'What Hale reads: '), 'three groups of data, read-only: activity and fitness, health metrics and measurements, and sleep. Of those it fetches steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. It also reads the e-mail address of your Google account, to show which account is connected.'),
+              h('li', {}, h('strong', {}, 'What Hale cannot do: '), 'change or delete anything at Google or Fitbit. Hale sends Google no health data.'),
+              h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Hale uses it for your daily briefing and keeps it in your archive. The sign-in Google gives Hale is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
+              h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect here under Connections. Hale asks Google to withdraw the access and forgets the sign-in. You can also remove Hale in your Google account.'),
+              h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Forget under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
+            ),
+            h('p', { cls: 'muted small' }, 'More in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy statement'), '.'),
+            h('div', { cls: 'consent-actions' }, cancel, go),
+          ));
+        });
         if (!c) return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, row([h('div', { cls: 'setting-name' }, 'Not connected'), h('div', { cls: 'setting-sub' }, 'Hale fetches your Fitbit data every hour once you connect.')], connect)), note);
         const fetchNow = h('button', { cls: 'btn btn-small', type: 'button' }, 'Fetch now');
         fetchNow.addEventListener('click', () =>

@@ -3,15 +3,19 @@
 // could not reach the database.
 import { PROVIDER, syncGoogleHealth } from './providers/google-health.js';
 import { NAPS_LEVEL, napBackfillSteps } from './aggregate.js';
+import { removeUpgradeCopy } from './db.js';
 import { startJob } from './jobs.js';
 import { retentionDays, retentionSteps } from './retention.js';
 
 const HOUR = 3600_000;
 
 // Housekeeping on the archive, as jobs that work in slices between requests: once, the day
-// values that are new in this version; every time, what is older than the owner keeps.
+// values that are new in this version; every time, what is older than the owner keeps, and
+// the copy from before an upgrade once it has had its time.
 // The jobs run one after the other (jobs.js), never in turns.
 export function upkeep(db, start = startJob) {
+  // The copy from before an upgrade is taken away once it is two weeks old.
+  removeUpgradeCopy(db.path);
   const started = [];
   if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('tell naps apart in stored nights', napBackfillSteps(db)));
   if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));

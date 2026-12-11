@@ -11,7 +11,9 @@ Something outside the server has to notice when the server is down. `scripts/wat
 
 `/api/health` reports counts and times only, never a health value. The line the script prints is made from that report.
 
-With several people on one server, the key for `/api/health` is the operator's. <!-- verify at release -->
+With several people on one server, the key for `/api/health` is the operator's: `OWNER_KEY`, the admin's key. The admin's report covers the admin's own file, the disk and the number of people. It does not cover what happens in another person's file.
+
+On a server started with `HOSTED=1` the report also says so while the privacy statement still has a `[DECISION: ...]` in it. The check then ends with status 2 until every decision is filled in.
 
 ## What it prints
 

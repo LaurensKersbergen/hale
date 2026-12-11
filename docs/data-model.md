@@ -86,7 +86,7 @@ Who is on the server is kept apart from anyone's data, in `data/system.db`:
 
 | Table | What it holds |
 | --- | --- |
-| `users` | `id` (never used twice), `slug` (the folder under `users/`), `name`, `role` (`admin` or `member`), `key_hash` (SHA-256 of a member's key; empty for the admin, whose key is `OWNER_KEY`), `created`, `removed` |
+| `users` | `id` (never used twice), `slug` (the folder under `users/`), `name`, `role` (`admin` or `member`), `key_hash` (SHA-256 of a member's key; empty for the admin, whose key is `OWNER_KEY`), `created`, `removed`, `consent_at` and `consent_version` (when this person agreed to the storing of their health data, and the `Version:` line of `docs/privacy.md` at that moment) |
 | `invitations` | `code_hash`, `created`, `expires` (seven days later), `used_by`, `used_at` |
 | `token_index` | `hash` of an agent key, send key, pairing code or OAuth token, and the `user_id` it belongs to. It only says which file to look in; whether a key or token is valid is decided by the `tokens` and `oauth_tokens` tables in that person's own file |
 | `oauth_clients` | OAuth clients that registered themselves. Known to the server, not to one person; a client gives no access until a person approves it |
@@ -94,7 +94,7 @@ Who is on the server is kept apart from anyone's data, in `data/system.db`:
 
 How a request finds its database: a session cookie names the person; an agent key, send key, pairing code or OAuth token is looked up in `token_index` and then checked in that person's file. The request is answered from that one file. No address takes a person's id or name to read data. The only thing the server reads from a member's file for someone else is the time of the last delivery, for the admin's list of people.
 
-Removing a person (`DELETE /api/admin/users` by the admin, `DELETE /api/account` by the person) deletes their folder and their rows in `token_index`, and empties the name and key hash in `users`. The row itself stays so the id is not handed out again. Keys made on an install from before this version are put in `token_index` at the first start; nothing else is migrated. The same happens at every start for keys and OAuth tokens that are in a file but not in the index, which is what makes a file put back from a backup work again.
+Removing a person (`DELETE /api/admin/users` by the admin, `DELETE /api/account` by the person) deletes their folder and their rows in `token_index`, and empties the name and key hash in `users`. The row itself stays so the id is not handed out again; it keeps the dates the person joined, agreed and was removed. The folder holds the database, its `-wal` and `-shm` files and any copy from before an upgrade, and all of it goes. Keys made on an install from before this version are put in `token_index` at the first start; nothing else is migrated. The same happens at every start for keys and OAuth tokens that are in a file but not in the index, which is what makes a file put back from a backup work again.
 
 A member who lost their key gets a new one from the admin (`POST /api/admin/users/key`): the `key_hash` in `users` is replaced. Sessions are signed over that hash, so the old ones end with it. The member's file is not opened.
 
@@ -106,7 +106,7 @@ A member who lost their key gets a new one from the admin (`POST /api/admin/user
 
 - `node hale export [file] [--raw]` or `GET /api/export[?raw=1]`: gzipped JSON lines, `{"table": ..., "row": ...}`. Readable without Hale. Keys and credentials are left out.
 - `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
-- `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included.
+- `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included. The copy from before an upgrade goes with it. The profile, targets, keys and connections stay; removing the account takes those.
 
 ## Naps
 
@@ -121,6 +121,10 @@ A source sends a session as a start, an end and a few totals. From the `heart_ra
 Both are `events`. The iPhone app sends a food entry that Apple Health groups as category `meal`, with the nutrients it holds in `details` (`dietary_protein_g`, `dietary_energy_consumed_kcal`, ...; the unit is the end of the name). The nutrients also arrive as readings of their own, which is what day totals are made of; the event says which belonged to one meal. Entries of the cycle log arrive as category `menstrual_cycle`: `type` is the kind (`menstrual_flow`, `intermenstrual_bleeding`, `ovulation_test_result`, `cervical_mucus_quality`, `contraceptive`, `pregnancy`, `lactation`, `pregnancy_test_result`, `progesterone_test_result` and the four cycle deviations Apple Health reports), `details` holds the `value` as Apple Health stores it, a `label` for it, and `cycle_start` on the first day of a period. `get_events` and `/api/events` read them. One answer holds at most 500 events and 256 KB of details. When the details would pass that, those larger than 4 KB are cut to their first 1000 characters (`{ "cut": true, "bytes": ..., "starts_with": ... }`) and after that the oldest events are left out; `capped`, `details_cut` and `note` say so. An answer that fits is never cut, so a shorter range gives the details whole.
 
 ## Removing data
+
+Every database is opened with `PRAGMA secure_delete = ON`: a removed row is overwritten with zeros in the file. Before an upgrade changes a database, a copy is put next to it as `hale.db.before-upgrade`. The server removes that copy after 14 days (at the daily round and whenever the database is opened), and `GET /api/health` reports it as `upgrade_copy` (`bytes`, `made`, `remove_after`) while it exists.
+
+On an install of one person without `system.db`, the record of consent is the setting `consent` (`{ at, version }`) in that person's own file.
 
 - `node hale retention <days> --yes` sets how long the detail is kept; `forever` keeps everything, which is the default. A number of days has to be confirmed, because what it removes does not come back: `--yes` on the command line, `"confirm": true` with `PUT /api/retention`. A number that was saved without that (by a version that removed nothing) is not acted on; `node hale retention`, `node hale health` and `retention_confirmed` in `/api/status` say so. Once a day (and at `node hale retention --apply`, or `POST /api/retention/apply`) readings, workouts, events, provider day values and scores of days older than that are removed, and delivery log rows and stored payloads that arrived longer ago. **The day values in `daily` are kept**: they are the long-term summary, and what trends are read from. `node hale health` (`retention` in its JSON) says when it last ran and what it removed. The file does not shrink; the room is used again.
   A day before the date of the last run (`removed_before`) is frozen. Its day values can no longer be worked out, so they are never computed again, overwritten or removed: not by a late reading, a replay, a changed priority or profile, or a job that runs at the same time. Nothing is stored for a frozen day either: a reading, workout or event that a source sends for it, or that a replay reads again, is counted as `skipped` in the reply. Active minutes of frozen days keep the heart rate zones they were counted with, also when the profile is cleared. The date only moves forward: keeping readings longer later does not thaw a day. `node hale erase --yes` does, because it removes the day values too.

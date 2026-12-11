@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS users (
   role     TEXT NOT NULL CHECK (role IN ('admin', 'member')),
   key_hash TEXT UNIQUE,                       -- empty for the admin, whose key is OWNER_KEY
   created  INTEGER NOT NULL,
-  removed  INTEGER
+  removed  INTEGER,
+  consent_at      INTEGER,                    -- when this person agreed to the storing of their health data
+  consent_version TEXT                        -- the version of the privacy statement they agreed to
 );
 CREATE TABLE IF NOT EXISTS invitations (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -104,6 +106,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   const sys = new DatabaseSync(systemFile);
   sys.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
   sys.exec(SCHEMA);
+  // A list of people from before consent was recorded gets the two columns for it.
+  const userColumns = sys.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userColumns.includes('consent_at')) sys.exec('ALTER TABLE users ADD COLUMN consent_at INTEGER');
+  if (!userColumns.includes('consent_version')) sys.exec('ALTER TABLE users ADD COLUMN consent_version TEXT');
   const stmts = new Map();
   const prep = (sql) => {
     let s = stmts.get(sql);
@@ -504,8 +510,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // The key is returned once and only its hash is kept.
     // The code is checked first: the right code always works, and only wrong ones are counted.
     // Two people can ask for the same name; the second one gets a number after it.
-    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'invalid' }
-    join(code, name, client, now = Date.now()) {
+    // consent is the version of the privacy statement the person agreed to when they ticked
+    // the box for health data. Without it nobody joins, and it is stored with the moment.
+    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'consent' } | { error: 'invalid' }
+    join(code, name, client, now = Date.now(), { consent = null } = {}) {
       const clean = personName(name);
       const given = cleanCode(code);
       const hash = sha256(`invite:${given}`);
@@ -519,6 +527,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       // A name that cannot be used does not use the code up.
       if (!clean) return { error: 'name' };
       if (RESERVED_NAMES.has(nameKey(clean)) || nameKey(clean) === nameKey(admin().name)) return { error: 'reserved' };
+      // No consent does not use the code up either.
+      if (typeof consent !== 'string' || !consent) return { error: 'consent' };
       const key = `hale_u_${randomBytes(32).toString('base64url')}`;
       sys.exec('BEGIN IMMEDIATE');
       let id;
@@ -531,7 +541,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         const taken = new Set(listUsers().map((user) => nameKey(user.name)));
         let unique = clean;
         for (let n = 2; taken.has(nameKey(unique)); n++) unique = `${clean.slice(0, 40 - String(n).length - 1).trim()} ${n}`;
-        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created) VALUES (?, ?, 'member', ?, ?)", slug, unique, sha256(key), seconds(now)).lastInsertRowid);
+        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created, consent_at, consent_version) VALUES (?, ?, 'member', ?, ?, ?, ?)", slug, unique, sha256(key), seconds(now), seconds(now), consent.slice(0, 40)).lastInsertRowid);
         run('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', id, seconds(now), invitation.id);
         sys.exec('COMMIT');
       } catch (err) {
@@ -545,6 +555,22 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       // Their database exists from the first moment, so the list of people shows a size.
       acquire(user).release();
       return { key, user };
+    },
+
+    // How many people are on this server.
+    peopleCount: () => listUsers().length,
+
+    // When a person agreed to the storing of their health data, and to which version of the
+    // privacy statement: { at, version }, or null when there is no record of it.
+    consentOf(user) {
+      const row = user ? get('SELECT consent_at, consent_version FROM users WHERE id = ?', user.id) : null;
+      return row?.consent_at != null ? { at: row.consent_at, version: row.consent_version } : null;
+    },
+
+    // Writes down that a person who was here before consent was asked has now given it.
+    recordConsent(user, version, now = Date.now()) {
+      run('UPDATE users SET consent_at = ?, consent_version = ? WHERE id = ? AND removed IS NULL', seconds(now), String(version).slice(0, 40), user.id);
+      return api.consentOf(user);
     },
 
     // True when key is this member's own key.
