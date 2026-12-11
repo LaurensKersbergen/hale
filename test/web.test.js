@@ -386,9 +386,13 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.getByRole('button', { name: 'Get a new key' }).click();
     await member.getByText('That code is not right, was used already or has expired.').waitFor();
     await member.fill('#reset-code', code);
+    // Ending every agent key, send key and connected agent is offered, and on unless turned off.
+    await member.getByLabel('Also end every agent key, send key and connected agent').waitFor();
+    assert.equal(await member.isChecked('#reset-end-agents'), true);
     await member.getByRole('button', { name: 'Get a new key' }).click();
     await member.getByRole('heading', { name: 'A new key for Mila' }).waitFor();
     await member.getByText('Save this key now.').waitFor();
+    await member.getByText(/\d+ keys? and \d+ connected agents? were ended\./).waitFor();
     const fresh = await member.locator('.field-box code').innerText();
     assert.match(fresh, /^hale_u_[A-Za-z0-9_-]{43}$/);
     await member.check('#key-saved');
@@ -396,10 +400,14 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.waitForSelector('.shell');
     await member.goto(`${base}/#/settings`);
     await member.locator('#key-replaced').getByText(/^Your key was replaced on .*\d{4} \(with a reset code from the admin\)\. If that was not you/).waitFor();
+    // The notice says what to do and what to check.
+    await member.locator('#key-replaced').getByText(/Change your key now and tick "Also end every agent key, send key and connected agent".*Then look at the keys and connected agents on this page/).waitFor();
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
 
     // The member changes the key themselves, with the one they have.
     await member.locator('#change-key').click();
+    // Here the same box is a choice, off until ticked.
+    assert.equal(await member.isChecked('#key-end-agents'), false);
     await member.locator('dialog input[type=password]').fill('not my key');
     await member.getByRole('button', { name: 'Make a new key' }).click();
     await member.getByText('That is not your key. Nothing was changed.').waitFor();

@@ -44,6 +44,14 @@ CREATE TABLE IF NOT EXISTS daily (
   PRIMARY KEY (day, metric)
 ) WITHOUT ROWID;
 
+-- Day values that retention left behind when it removed their detail. Such a value is final:
+-- it is never computed again, overwritten or deleted, and no reading is stored for it.
+CREATE TABLE IF NOT EXISTS frozen_daily (
+  day    TEXT NOT NULL,
+  metric TEXT NOT NULL,             -- the metric of the day value, as in daily
+  PRIMARY KEY (day, metric)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS tokens (
   id        INTEGER PRIMARY KEY,
   name      TEXT NOT NULL,
@@ -153,7 +161,8 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   window_start INTEGER,
   window_end   INTEGER,
   error        TEXT,
-  raw_id       INTEGER
+  raw_id       INTEGER,
+  skipped      INTEGER NOT NULL DEFAULT 0      -- records left out because their day value is frozen
 );
 CREATE INDEX IF NOT EXISTS sync_runs_provider ON sync_runs (provider, started);
 
@@ -203,13 +212,18 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
 CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
 `;
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
-export const DATA_TABLES = ['samples', 'workouts', 'daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
+export const DATA_TABLES = ['samples', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
+
+// The readings a day value is made from, as SQL over the name of the day value: the sleep
+// values come from sleep, the active minutes from heart rate, the others from their own metric.
+export const DETAIL_OF = (column) => `CASE WHEN ${column} LIKE 'sleep!_%' ESCAPE '!' THEN 'sleep' WHEN ${column} LIKE 'intensity!_%' ESCAPE '!' THEN 'heart_rate' ELSE ${column} END`;
 
 // Columns added to tables that already existed in version 1, and the indexes on them.
-function migrate(db) {
+// from: the schema version the file had when it was opened.
+function migrate(db, from) {
   const has = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
   const add = (table, column, type) => {
     if (!has(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
@@ -247,6 +261,26 @@ function migrate(db) {
     CREATE INDEX IF NOT EXISTS samples_time ON samples (metric, start);
     CREATE INDEX IF NOT EXISTS workouts_external ON workouts (external_id) WHERE external_id IS NOT NULL;
   `);
+  add('sync_runs', 'skipped', 'INTEGER NOT NULL DEFAULT 0');
+  if (from < 4) freezeLeftBehind(db);
+}
+
+// Up to schema 3 every day before one date was frozen. Since schema 4 a day value is frozen
+// on its own (frozen_daily). The day values before that date whose detail is gone are marked
+// once; one that still has readings is not, and is frozen when retention removes them.
+function freezeLeftBehind(db) {
+  const setting = (key) => {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    return row ? JSON.parse(row.value) : null;
+  };
+  const dates = [setting('frozen_before'), setting('retention_last')?.before_day].filter((d) => typeof d === 'string');
+  if (dates.length === 0) return;
+  db.prepare(
+    `INSERT OR IGNORE INTO frozen_daily (day, metric)
+     SELECT d.day, d.metric FROM daily d
+     WHERE d.day < ? AND NOT EXISTS (SELECT 1 FROM samples s WHERE s.day = d.day AND s.metric = ${DETAIL_OF('d.metric')})`,
+  ).run(dates.sort().at(-1));
+  db.prepare("DELETE FROM settings WHERE key = 'frozen_before'").run();
 }
 
 // Where the database lives in a data folder. A folder from before the project was
@@ -340,7 +374,8 @@ export function openDb(path) {
   // free space. It has to be asked for on every connection.
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
   db.exec(SCHEMA);
-  migrate(db);
+  const stored = db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get();
+  migrate(db, stored ? Number(JSON.parse(stored.value)) : SCHEMA_VERSION);
   // The built-in kinds of readings are written to the database, so it describes itself.
   const seed = db.prepare(
     `INSERT INTO metric_types (code, unit, agg, category, known) VALUES (?, ?, ?, ?, 1)

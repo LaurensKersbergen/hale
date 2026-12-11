@@ -357,6 +357,7 @@ const commands = {
         ['Database', h.database ? `${size(h.database.bytes ?? 0)}, ${num(h.database.readings)} readings, ${size(h.database.raw_bytes)} of stored payloads` : 'unknown'],
         ['Deliveries', h.providers.map((p) => `${p.provider} ${p.disconnected ? 'disconnected' : p.quiet ? 'QUIET' : p.failing ? 'FAILING' : `ok ${ago(p.last_ok)}`}`).join(', ') || 'none yet'],
         ['Background', h.jobs.filter((j) => j.status === 'running').map((j) => `${j.name} (${num(j.done)} days done)`).join(', ') || 'nothing running'],
+        ...(h.retention?.skipped_records ? [['Not stored', `${num(h.retention.skipped_records)} readings in the last ${h.retention.skipped_over_days} days were for day values that retention has frozen`]] : []),
       ]));
       if (h.upgrade_copy) console.log(`\nA copy of the database from before the last upgrade is kept until ${new Date(h.upgrade_copy.remove_after * 1000).toISOString().slice(0, 10)} (${size(h.upgrade_copy.bytes)}). The server removes it then.`);
       console.log(h.ok ? '\nNothing needs attention.' : `\nNeeds attention:\n${h.problems.map((p) => `  - ${p}`).join('\n')}`);

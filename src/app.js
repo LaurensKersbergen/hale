@@ -127,6 +127,14 @@ export function localHost(host) {
   if (/^[\d.]+$/.test(name)) return false;
   return name === 'localhost' || !name.includes('.') || /\.(local|lan|home|internal|localhost)$/.test(name);
 }
+// True for the address at the other end of a connection when that is this computer or the
+// local network. Unlike the Host header, the caller does not get to write this one.
+export function localAddress(address) {
+  const a = String(address ?? '').toLowerCase().replace(/%.*$/, '');
+  const v4 = /^(?:::ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(a)?.[1];
+  if (v4) return /^127\./.test(v4) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(v4);
+  return a === '::1' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a);
+}
 const isPrivate = (host) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) || /\.(local|lan|home|internal)$/.test(host) || !host.includes('.');
 
 // "this-device": only this computer; "network": devices on the same network; "public": anywhere.
@@ -172,7 +180,7 @@ function installOfOne(db, auth) {
 // database of the person it comes from, and from no other.
 //   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy:
 //               anyone can write that header, so it is off unless asked for. server.js asks
-//               for it when TRUST_PROXY=1.
+//               for it when TRUST_PROXY=1, and on Railway unless TRUST_PROXY=0.
 //   rateLimit   requests per minute for one key or one signed-in person
 //   oauthRateLimit  requests per minute from one address to the sign-in addresses for agents:
 //               { discovery, authorize, token, register }
@@ -185,8 +193,9 @@ function installOfOne(db, auth) {
 //   legal       the privacy statement, the terms and the security page (src/legal.js)
 //
 // Without publicUrl the server only knows its address from the Host header, which the caller
-// writes. That is fine on this computer and on the local network. For any other host, agents
-// cannot sign in until publicUrl is set (server.js: PUBLIC_URL).
+// writes. That is fine on this computer and on the local network, when the connection itself
+// comes from there too. For any other host or caller, and always behind a proxy (trustProxy),
+// agents cannot sign in until publicUrl is set (server.js: PUBLIC_URL).
 export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, oauthMaxCodes = undefined, clientDocuments = createDocumentClients(), hosted = false, legal = createLegal() }) {
   const people = accounts || installOfOne(db, auth);
   // Consent for health data: when it was given and for which version of the privacy statement.
@@ -217,8 +226,12 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     const proto = trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',').pop().trim() === 'https' ? 'https' : 'http';
     return `${proto}://${req.headers.host}`;
   };
-  // Whether agents can sign in on the address this request came in on.
-  const oauthServed = (req) => Boolean(publicUrl) || localHost(req.headers.host);
+  // Whether agents can sign in on the address this request came in on. Without a public
+  // address that is only so for a request that really is local: the Host header names this
+  // computer or the local network, and so does the connection it came over. The header alone
+  // proves nothing, because the caller writes it. Behind a proxy every connection comes from
+  // the proxy, so there the server has to be told its address.
+  const oauthServed = (req) => Boolean(publicUrl) || (!trustProxy && localHost(req.headers.host) && localAddress(req.socket.remoteAddress));
 
   // The address the phone should use. A browser on the server itself says "localhost", which a phone
   // cannot reach, so pairing falls back to this machine's address on the local network.
@@ -274,11 +287,19 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     maxCodes: oauthMaxCodes,
     documents: clientDocuments,
     page,
+    addressOf: clientAddress,
     take(kind, req) {
       const wait = oauthLimiters[kind].take(clientAddress(req));
       if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
     },
   });
+
+  // Ends a member's agent keys, send keys and connected agents, and the sign-in codes that
+  // still wait to be traded in. Answers how many keys and agents that were.
+  const endAccess = (user) => {
+    oauth.dropCodes(user.id);
+    return people.endAccess(user);
+  };
 
   async function route(req, res) {
     const url = new URL(req.url, 'http://local');
@@ -485,15 +506,19 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // Answers with the new key, once, to whoever holds the code. The key is made here; the
     // admin never sees it. Every session of the member ends, and the member's page says
     // from then on that the key was replaced.
+    // Every agent key, send key and connected agent of the member ends too, unless the body
+    // says "end_agents": false. A key is reset because it was lost or someone else had it,
+    // and whoever had it may have made a key or approved an agent that would outlive the reset.
     if (method === 'POST' && path === '/api/reset') {
       if (!people.multi) throw new HttpError(404, 'This server has one person, who signs in with the owner key. It is saved on the server in data/owner-key.');
       sameOrigin(req);
-      const { code } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      const { code, end_agents: endAgents = true } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      if (typeof endAgents !== 'boolean') throw new HttpError(400, 'end_agents must be true or false.');
       const result = people.redeemReset(code, clientAddress(req));
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
       if (result.error) throw new HttpError(401, 'This reset code is wrong, used or has expired.');
       logger.info('a reset code was redeemed');
-      return send(res, 200, { ok: true, name: result.user.name, key: result.key });
+      return send(res, 200, { ok: true, name: result.user.name, key: result.key, ...(endAgents ? { ended: endAccess(result.user) } : {}) });
     }
 
     // --- agents signing in through OAuth ----------------------------------------
@@ -548,9 +573,13 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       // the old key; this browser gets a new one.
       if (method === 'POST' && path === '/api/account/key') {
         if (!user || user.role === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
-        const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        // With "end_agents": true every agent key, send key and connected agent ends as well.
+        const { key, end_agents: endAgents = false } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        if (typeof endAgents !== 'boolean') throw new HttpError(400, 'end_agents must be true or false.');
+        const client = clientAddress(req);
+        const own = accountGate.blocked(client);
+        if (own) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own) });
         if (!people.ownKey(user, key)) {
-          const client = clientAddress(req);
           const wait = accountGate.wait(client);
           if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
           accountGate.fail(client);
@@ -559,7 +588,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         const made = people.changeKey(user);
         const session = people.login(made.key, clientAddress(req));
         const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
-        return send(res, 200, { ok: true, key: made.key }, { 'Set-Cookie': `hale_session=${session.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${session.maxAge}${secure}` });
+        return send(res, 200, { ok: true, key: made.key, ...(endAgents ? { ended: endAccess(made.user) } : {}) }, { 'Set-Cookie': `hale_session=${session.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${session.maxAge}${secure}` });
       }
 
       // Someone who was here before consent was asked gives it once, on the screen the page
@@ -576,9 +605,12 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (method === 'DELETE' && path === '/api/account') {
         if (!user || user.role === 'admin') throw new HttpError(400, 'The admin account cannot be removed. To remove everything, delete the data folder of the server.');
         const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
-        // The right key always works; only wrong ones are counted and slowed down.
+        // An address with too many wrong keys is refused before the key is compared. Only
+        // wrong keys are counted, and those of other addresses never refuse the right one.
+        const client = clientAddress(req);
+        const own = accountGate.blocked(client);
+        if (own) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own) });
         if (!people.ownKey(user, key)) {
-          const client = clientAddress(req);
           const wait = accountGate.wait(client);
           if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
           accountGate.fail(client);

@@ -28,6 +28,23 @@ export const UNUSED_CLIENT_TTL = 86400;
 // by newer registrations: someone may be in the middle of signing in with it.
 const NEW_CLIENT_GRACE = 600;
 const SEEN_CLIENT_GRACE = 3600;
+// How many clients that nobody approved one address may have in the list at once. Without it
+// a flood from a few addresses fills every place, and no new app can register.
+export const MAX_UNAPPROVED_PER_ADDRESS = 20;
+
+// What counts as one address for that limit. A network hands out a whole IPv6 /64 to one
+// customer, so all of it is one address here; an IPv4 address written as IPv6 is the IPv4 one.
+export function addressGroup(address) {
+  const a = String(address ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '').slice(0, 64);
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+  if (mapped) return mapped[1];
+  if (!a.includes(':')) return a;
+  const [head, tail] = a.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -120,36 +137,56 @@ export function createClients(q) {
     redirect_uris TEXT NOT NULL,              -- JSON list
     created       INTEGER NOT NULL,
     approved      INTEGER NOT NULL DEFAULT 0, -- 1 once a signed-in person approved it
-    seen          INTEGER                     -- when a signed-in person last looked at a request of it
+    seen          INTEGER,                    -- when a signed-in person last looked at a request of it
+    address       TEXT NOT NULL DEFAULT ''    -- where it registered from (addressGroup)
   )`);
-  // The list of a version before this one has no "seen" yet.
-  if (!q.all('PRAGMA table_info(oauth_clients)').some((column) => column.name === 'seen')) q.run('ALTER TABLE oauth_clients ADD COLUMN seen INTEGER');
+  // The list of a version before this one has no "seen" or "address" yet.
+  const has = (name) => q.all('PRAGMA table_info(oauth_clients)').some((column) => column.name === name);
+  if (!has('seen')) q.run('ALTER TABLE oauth_clients ADD COLUMN seen INTEGER');
+  if (!has('address')) q.run("ALTER TABLE oauth_clients ADD COLUMN address TEXT NOT NULL DEFAULT ''");
   const seconds = (ms) => Math.floor(ms / 1000);
   // A client nobody approved goes a day after it registered, or a day after a signed-in
   // person last looked at it.
   const expire = (at) => q.run('DELETE FROM oauth_clients WHERE approved = 0 AND created <= ? AND (seen IS NULL OR seen <= ?)', at - UNUSED_CLIENT_TTL, at - UNUSED_CLIENT_TTL);
   return {
-    // Registering is open to anyone, so the list has a limit. When it is full, the oldest
-    // client that nobody approved makes room, unless it registered in the last ten minutes or
-    // a signed-in person looked at it in the last hour: that one may be in the middle of
-    // signing in. A client someone approved is never pushed out.
-    //   the client | null when the list is full and nothing may go
-    register({ name, redirectUris }, now = Date.now()) {
+    // Registering is open to anyone, so the list has two limits.
+    //
+    // Per address: one address has room for so many clients that nobody approved. When it has
+    // that many, its own oldest makes room, unless that one registered in the last ten
+    // minutes or a signed-in person looked at it in the last hour: it may be in the middle of
+    // signing in. Then the address has to wait.
+    //
+    // In total: when the list is full, the address with the most clients that nobody approved
+    // gives up its oldest, however new. So a flood pushes out its own clients first, and can
+    // never hold every place against a new app. A client a signed-in person looked at in the
+    // last hour stays, and a client someone approved is never pushed out.
+    //   the client | null when nothing may go
+    register({ name, redirectUris }, now = Date.now(), address = '') {
       const at = seconds(now);
+      const from = addressGroup(address);
       expire(at);
-      const count = q.get('SELECT COUNT(*) AS n FROM oauth_clients').n;
-      if (count >= MAX_CLIENTS) {
-        const wanted = count - MAX_CLIENTS + 1;
+      if (q.get('SELECT COUNT(*) AS n FROM oauth_clients WHERE approved = 0 AND address = ?', from).n >= MAX_UNAPPROVED_PER_ADDRESS) {
         const gone = q.run(
-          'DELETE FROM oauth_clients WHERE seq IN (SELECT seq FROM oauth_clients WHERE approved = 0 AND created <= ? AND (seen IS NULL OR seen <= ?) ORDER BY seq LIMIT ?)',
+          'DELETE FROM oauth_clients WHERE seq = (SELECT MIN(seq) FROM oauth_clients WHERE approved = 0 AND address = ? AND created <= ? AND (seen IS NULL OR seen <= ?))',
+          from,
           at - NEW_CLIENT_GRACE,
           at - SEEN_CLIENT_GRACE,
-          wanted,
         ).changes;
-        if (gone < wanted) return null;
+        if (!gone) return null;
+      }
+      while (q.get('SELECT COUNT(*) AS n FROM oauth_clients').n >= MAX_CLIENTS) {
+        const gone = q.run(
+          `DELETE FROM oauth_clients WHERE seq = (
+             SELECT MIN(seq) FROM oauth_clients WHERE approved = 0 AND (seen IS NULL OR seen <= ?) AND address = (
+               SELECT address FROM oauth_clients WHERE approved = 0 AND (seen IS NULL OR seen <= ?)
+               GROUP BY address ORDER BY COUNT(*) DESC, MIN(seq) LIMIT 1))`,
+          at - SEEN_CLIENT_GRACE,
+          at - SEEN_CLIENT_GRACE,
+        ).changes;
+        if (!gone) return null;
       }
       const id = `hale_c_${randomBytes(16).toString('base64url')}`;
-      q.run('INSERT INTO oauth_clients (client_id, name, redirect_uris, created) VALUES (?, ?, ?, ?)', id, name, JSON.stringify(redirectUris), at);
+      q.run('INSERT INTO oauth_clients (client_id, name, redirect_uris, created, address) VALUES (?, ?, ?, ?, ?)', id, name, JSON.stringify(redirectUris), at, from);
       return { id, name, redirectUris, created: at };
     },
     get(id, now = Date.now()) {

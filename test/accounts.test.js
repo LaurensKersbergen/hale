@@ -659,33 +659,42 @@ test('an install of one person answers under /api/v1 too, and has no admin route
 test('wrong keys and wrong codes are slowed down per address, with Retry-After', async () => {
   const s = await boot();
   try {
-    // The header is not believed here, so changing it does not give a fresh count.
-    for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' }, headers: { 'x-forwarded-for': `203.0.113.${i}` } })).status, 401);
     const anna = await s.member('Anna');
+    // The header is not believed here, so changing it does not give a fresh count.
     for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' }, headers: { 'x-forwarded-for': `203.0.113.${i}` } })).status, 401);
     const locked = await s.call('/api/login', { method: 'POST', body: { key: 'nope' }, headers: { 'x-forwarded-for': '198.51.100.9' } });
     assert.equal(locked.status, 429);
     assert.ok(Number(locked.headers.get('retry-after')) > 0 && Number(locked.headers.get('retry-after')) <= 900);
-    // Only wrong keys are refused. Everyone here may share one address (a proxy, an office),
-    // so a stranger's guessing must never keep out someone with the right key.
-    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: anna.key } })).status, 200);
-    for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
-    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 429);
-    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 200);
+    // An address over its own limit is refused before the key is compared, right key or not:
+    // otherwise the answer would still tell a right guess from a wrong one.
+    for (const key of [anna.key, OWNER_KEY]) {
+      const refused = await s.call('/api/login', { method: 'POST', body: { key } });
+      assert.equal(refused.status, 429);
+      assert.ok(Number(refused.headers.get('retry-after')) > 0);
+    }
+    // From an address that guessed nothing, the right keys sign in.
+    assert.ok(s.accounts.login(anna.key, 'another address').session);
+    assert.ok(s.accounts.login(OWNER_KEY, 'another address').session);
 
     const invitation = (await s.admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
     for (let i = 0; i < 5; i++) assert.equal((await s.call('/api/join', { method: 'POST', body: { code: `WRONG-WRONG-WRONG-WRON${i}`, name: 'Eve' } })).status, 401);
     const joinLocked = await s.call('/api/join', { method: 'POST', body: { code: 'WRONG-WRONG-WRONG-WRONG', name: 'Eve' } });
     assert.equal(joinLocked.status, 429);
     assert.ok(Number(joinLocked.headers.get('retry-after')) > 0);
-    // The refused attempts used no code up, and the person with the right code gets in.
+    // The right code from that address is refused as well, and is not used up.
+    assert.equal((await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Eve' } })).status, 429);
     assert.equal((await s.admin('/api/admin/invitations')).json.invitations.find((i) => i.id === invitation.id).used, false);
-    assert.equal((await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Eve', consent: true } })).status, 201);
+    // The person with the right code gets in from their own address.
+    assert.match(s.accounts.join(invitation.code, 'Eve', 'another address', Date.now(), { consent: '1' }).key, /^hale_u_/);
 
-    // Removing an account asks for the key again. Wrong keys are counted, the right one works.
+    // Removing an account asks for the key again. Wrong keys are counted. After too many the
+    // right key from that address is refused too, and nothing is removed.
     for (let i = 0; i < 8; i++) assert.equal((await anna.as('/api/account', { method: 'DELETE', body: { key: 'nope' } })).status, 401);
     assert.equal((await anna.as('/api/account', { method: 'DELETE', body: { key: 'nope' } })).status, 429);
-    assert.equal((await anna.as('/api/account', { method: 'DELETE', body: { key: anna.key } })).status, 200);
+    const kept = await anna.as('/api/account', { method: 'DELETE', body: { key: anna.key } });
+    assert.equal(kept.status, 429);
+    assert.ok(Number(kept.headers.get('retry-after')) > 0);
+    assert.equal((await anna.as('/api/me')).json.name, 'Anna');
   } finally {
     await s.close();
   }
@@ -694,15 +703,65 @@ test('wrong keys and wrong codes are slowed down per address, with Retry-After',
 test('behind a proxy the address comes from the header, and each address has its own count', async () => {
   const s = await boot({ app: { trustProxy: true } });
   try {
+    const anna = await s.member('Anna');
     const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
     for (let i = 0; i < 8; i++) assert.equal((await attempt('nope', '203.0.113.1')).status, 401);
     assert.equal((await attempt('nope', '203.0.113.1')).status, 429);
     assert.equal((await attempt('nope', '203.0.113.2')).status, 401);
-    // The right key signs in from either address.
+    // The right key signs in from the address that is under its limit. The address that is
+    // over it is refused, right key or not.
     assert.equal((await attempt(OWNER_KEY, '203.0.113.2')).status, 200);
-    assert.equal((await attempt(OWNER_KEY, '203.0.113.1')).status, 200);
+    assert.equal((await attempt(OWNER_KEY, '203.0.113.1')).status, 429);
+    assert.equal((await attempt(anna.key, '203.0.113.1')).status, 429);
+
+    // The same for removing an account: refused from the address that guessed, done from another.
+    const remove = (key, from) => anna.as('/api/account', { method: 'DELETE', body: { key }, headers: { 'x-forwarded-for': from } });
+    for (let i = 0; i < 8; i++) assert.equal((await remove('nope', '203.0.113.5')).status, 401);
+    assert.equal((await remove(anna.key, '203.0.113.5')).status, 429);
+    assert.equal((await remove(anna.key, '203.0.113.6')).status, 200);
   } finally {
     await s.close();
+  }
+});
+
+test('wrong tries in total never refuse a right key or code, and an address over its own limit always is', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-'));
+  const accounts = openAccounts({ dataDir, ownerKey: OWNER_KEY });
+  try {
+    const t0 = Date.now();
+    const invite = () => accounts.createInvitation(t0).code;
+    const anna = accounts.join(invite(), 'Anna', 'home', t0, { consent: '1' });
+    // A hundred wrong tries, each from another address: the total is reached for all three.
+    for (let i = 0; i < 100; i++) {
+      accounts.login('nope', `login ${i}`, t0);
+      accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', `join ${i}`, t0, { consent: '1' });
+      accounts.redeemPairing('WRONG234', 'x', t0, `pair ${i}`);
+    }
+    assert.equal(accounts.login('nope', 'new', t0).error, 'throttled');
+    assert.equal(accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', 'new', t0, { consent: '1' }).error, 'throttled');
+    assert.equal(accounts.redeemPairing('WRONG234', 'x', t0, 'new').error, 'throttled');
+    // The right values still go through, from an address that guessed nothing.
+    assert.ok(accounts.login(anna.key, 'home', t0).session);
+    assert.ok(accounts.login(OWNER_KEY, 'home', t0).session);
+    assert.match(accounts.join(invite(), 'Ben', 'home', t0, { consent: '1' }).key, /^hale_u_/);
+    const handle = accounts.acquireById(anna.user.id);
+    const pairing = handle.auth.createPairing(t0).code;
+    handle.release();
+    assert.match(accounts.redeemPairing(pairing, 'iPhone', t0, 'home').token, /^hale_w_/);
+
+    // An address that reached its own limit earlier is refused with the right value too,
+    // until its window ends.
+    const later = t0 + 16 * 60_000;
+    for (let i = 0; i < 8; i++) assert.equal(accounts.login('nope', 'guesser', later).error, 'invalid');
+    assert.deepEqual(accounts.login(anna.key, 'guesser', later + 1000), { error: 'throttled', retryAfter: 899 });
+    assert.ok(accounts.login(anna.key, 'guesser', later + 15 * 60_000).session);
+    for (let i = 0; i < 5; i++) assert.equal(accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', 'guesser', later, { consent: '1' }).error, 'invalid');
+    const code = accounts.createInvitation(later).code;
+    assert.equal(accounts.join(code, 'Cas', 'guesser', later, { consent: '1' }).error, 'throttled');
+    assert.match(accounts.join(code, 'Cas', 'guesser', later + 15 * 60_000, { consent: '1' }).key, /^hale_u_/);
+  } finally {
+    accounts.close();
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });
 
@@ -841,14 +900,18 @@ test('ten wrong pairing codes from a stranger do not take away anyone\'s code', 
     const anna = await s.member('Anna');
     const code = (await anna.as('/api/pairing', { method: 'POST', body: {} })).json.code;
     const adminCode = (await s.admin('/api/pairing', { method: 'POST', body: {} })).json.code;
-    for (let i = 0; i < 10; i++) assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 401);
+    // Under the limit the right code works from the address wrong ones came from.
+    for (let i = 0; i < 9; i++) assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 401);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: adminCode } })).status, 200);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 401);
     const refused = await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } });
     assert.equal(refused.status, 429);
-    // The right codes still work, also from the address the wrong ones came from.
-    const paired = await s.call('/api/pair', { method: 'POST', body: { code, name: { toString: 1 } } });
-    assert.equal(paired.status, 200);
-    assert.match(paired.json.token, /^hale_w_/);
-    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: adminCode } })).status, 200);
+    // Over the limit that address is refused before the code is looked at, right code or not.
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code, name: 'iPhone' } })).status, 429);
+    assert.equal((await anna.as('/api/status')).json.tokens.length, 0);
+    // The code is not taken away: Anna's phone, on its own address, still pairs with it.
+    const paired = s.accounts.redeemPairing(code, { toString: 1 }, Date.now(), 'the phone');
+    assert.match(paired.token, /^hale_w_/);
     assert.equal((await anna.as('/api/status')).json.tokens.length, 1);
 
     // Counted per address: the wrong codes of one address do not count for another.
@@ -875,6 +938,41 @@ test('one person\'s many jobs do not push out what another person still wants to
   assert.equal(failed.status, 'failed');
   // Each person keeps their own last twenty.
   assert.deepEqual(listJobs(a).map((j) => j.name), Array.from({ length: 20 }, (_, i) => `job ${i + 5} for a`));
+});
+
+test('one person\'s queue of jobs does not hold up another person\'s job', async () => {
+  const [ann, bob] = [9003, 9004];
+  const order = [];
+  const steps = function* (label, n) {
+    for (let i = 0; i < n; i++) {
+      order.push(label);
+      yield 1;
+    }
+  };
+  // Thirty profile changes by Ann, each asking for a recount of twenty slices.
+  const asked = Array.from({ length: 30 }, (_, i) => startJob('count active minutes again', steps(`ann${i}`, 20), { owner: ann }));
+  // The first runs. The second waits, and every later one takes its place instead of queueing.
+  assert.equal(new Set(asked).size, 2);
+  assert.deepEqual(listJobs(ann).map((j) => [j.name, j.status]), [['count active minutes again', 'running'], ['count active minutes again', 'waiting']]);
+  assert.equal(asked[1], asked[29]);
+
+  // Bob's retention starts at once and takes turns with Ann's job, slice by slice.
+  const retention = startJob('apply retention', steps('bob', 5), { owner: bob });
+  assert.equal(retention.status, 'running');
+  await retention.finished;
+  assert.equal(retention.status, 'done');
+  assert.equal(asked[0].status, 'running');
+  assert.equal(order.filter((label) => label.startsWith('ann')).length <= 6, true, order.join(' '));
+
+  // Ann's jobs still run one at a time, and the one that waited did the newest work asked for.
+  await Promise.all(asked.map((job) => job.finished));
+  assert.deepEqual(order.slice(-21), ['ann0', ...Array(20).fill('ann29')]);
+  assert.equal(order.includes('ann1'), false);
+  assert.deepEqual(listJobs(ann).map((j) => [j.status, j.done]), [['done', 20], ['done', 20]]);
+  // A job of the same name for someone else is not replaced.
+  const other = startJob('count active minutes again', steps('bob2', 1), { owner: bob });
+  assert.notEqual(other, asked[1]);
+  await other.finished;
 });
 
 test('signing out ends the session on the server, for a member and for the admin', async () => {
