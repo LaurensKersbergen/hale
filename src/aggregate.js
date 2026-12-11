@@ -51,6 +51,13 @@ function mergeIntervals(intervals, maxGap = 0) {
 
 const unionSeconds = (intervals) => mergeIntervals(intervals).reduce((n, [a, b]) => n + (b - a), 0);
 
+// Sleep in the daytime, as a day value of its own. It stays part of sleep_min as well: the
+// briefing reads that total and must not change because a nap is now told apart.
+export const NAP_DAILY = 'sleep_nap_min';
+const NAP_FROM = 9 * 3600;
+const NAP_UNTIL = 20 * 3600;
+const NAP_SHORTER_THAN = 3 * 3600;
+
 const ASLEEP = [SLEEP_STAGE.asleep, SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem];
 const STAGED = [SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem];
 
@@ -95,6 +102,12 @@ export function summarizeNight(day, all) {
 
   const tz = samples[0].tz;
   const midnight = dayStartLocal(day);
+  // A nap is a block of sleep other than the main one that starts and ends between 09:00 and
+  // 20:00 local time on one day and is shorter than three hours. A night cut in two by an hour
+  // awake is not a nap: its second half starts before 09:00.
+  const clock = (t) => (((t + tz * 60) % 86400) + 86400) % 86400;
+  const isNap = (b) => b !== main && b[1] - b[0] < NAP_SHORTER_THAN && clock(b[0]) >= NAP_FROM && clock(b[1]) <= NAP_UNTIL && clock(b[1]) > clock(b[0]);
+  const napSeconds = blocks.filter(isNap).reduce((n, b) => n + asleepIn(b), 0);
   const awake = by([SLEEP_STAGE.awake]).map(([a, b]) => [Math.max(a, main[0]), Math.min(b, main[1])]).filter(([a, b]) => b > a);
 
   return {
@@ -104,6 +117,8 @@ export function summarizeNight(day, all) {
     sleep_awake_min: unionSeconds(awake) / 60,
     sleep_onset: (main[0] + tz * 60 - midnight) / 60,
     sleep_wake: (main[1] + tz * 60 - midnight) / 60,
+    // Only a day with a nap has this value: no value means no nap, not a nap of zero minutes.
+    ...(napSeconds > 0 ? { [NAP_DAILY]: napSeconds / 60 } : {}),
   };
 }
 
@@ -151,6 +166,8 @@ export function recompute(db, touched) {
           if (night) upsert(day, key, night[key]);
           else remove(day, key);
         }
+        if (night?.[NAP_DAILY] > 0) upsert(day, NAP_DAILY, night[NAP_DAILY]);
+        else remove(day, NAP_DAILY);
         continue;
       }
       if (def.kind !== 'sum') rows = preferred(rows);
@@ -189,4 +206,17 @@ export function recomputeFor(db, metrics) {
     recompute(db, touched);
   });
   return days;
+}
+
+// Naps exist as a day value since version 2.3. For the nights that were already stored they
+// are worked out once, in slices; the other sleep values come out as they were.
+export function* napBackfillSteps(db, slice = 40) {
+  if (db.getSetting('derived_naps', 0) >= 1) return;
+  const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'sleep'").map((r) => r.day);
+  for (let i = 0; i < days.length; i += slice) {
+    const part = days.slice(i, i + slice);
+    db.tx(() => recompute(db, new Map([['sleep', new Set(part)]])));
+    yield part.length;
+  }
+  db.setSetting('derived_naps', 1);
 }
