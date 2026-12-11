@@ -5,8 +5,9 @@
 const jobs = [];
 const KEEP = 20;
 
-export function startJob(name, steps, { total = null } = {}) {
-  const job = { id: (jobs.at(-1)?.id ?? 0) + 1, name, status: 'running', done: 0, total, started: Date.now() / 1000, ended: null, error: null };
+// owner says whose data a job works on, on a server with several people.
+export function startJob(name, steps, { total = null, owner = null } = {}) {
+  const job = { id: (jobs.at(-1)?.id ?? 0) + 1, name, status: 'running', done: 0, total, started: Date.now() / 1000, ended: null, error: null, owner };
   jobs.push(job);
   while (jobs.length > KEEP && jobs[0].status !== 'running') jobs.shift();
   job.finished = (async () => {
@@ -26,4 +27,6 @@ export function startJob(name, steps, { total = null } = {}) {
   return job;
 }
 
-export const listJobs = () => jobs.map(({ finished, ...job }) => job);
+// Without an owner: every job. With one: only the jobs on that person's data.
+export const listJobs = (owner = null) =>
+  jobs.filter((job) => owner == null || job.owner === owner).map(({ finished, owner: _, ...job }) => job);

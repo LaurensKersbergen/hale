@@ -2,7 +2,7 @@
 
 Hale is an archive with views on top. Everything a source sends is kept; the briefing is one view that reads nine of the metrics.
 
-One SQLite file per user. The first user's file is `data/hale.db`; any other user (`HALE_USER=anna`) gets `data/users/anna/hale.db`. Nothing is shared between files, so removing a user is removing a file.
+One SQLite file per person. The admin's file is `data/hale.db`; everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server makes up. Nothing is shared between files, so removing a person is removing a file. Every file has the same tables; this version changes nothing in them (the schema version stays 3).
 
 ## Tables
 
@@ -71,6 +71,25 @@ The reply: `{ ok, received: { <kind>: n }, deleted?, warnings: [], message }`.
 A source that stops for good says so with `DELETE /api/token` and its own key: the key stops working and the delivery log records a disconnect, so "disconnected" can be told from "gone quiet".
 
 Payloads that arrive through a send link are stored in `raw`. What the owner uploads by hand (an export file) is not: the file itself is the original.
+
+## Several people
+
+Who is on the server is kept apart from anyone's data, in `data/system.db`:
+
+| Table | What it holds |
+| --- | --- |
+| `users` | `id` (never used twice), `slug` (the folder under `users/`), `name`, `role` (`admin` or `member`), `key_hash` (SHA-256 of a member's key; empty for the admin, whose key is `OWNER_KEY`), `created`, `removed` |
+| `invitations` | `code_hash`, `created`, `expires` (seven days later), `used_by`, `used_at` |
+| `token_index` | `hash` of an agent key, send key or pairing code, and the `user_id` it belongs to. It only says which file to look in; whether a key is valid is decided by the `tokens` table in that person's own file |
+| `meta` | the secret that members' sessions are signed with. It is not made from `OWNER_KEY`, so the admin's key cannot make a member's session |
+
+How a request finds its database: a session cookie names the person; an agent key, send key or pairing code is looked up in `token_index` and then checked in that person's file. The request is answered from that one file. No address takes a person's id or name to read data. The only thing the server reads from a member's file for someone else is the time of the last delivery, for the admin's list of people.
+
+Removing a person (`DELETE /api/admin/users` by the admin, `DELETE /api/account` by the person) deletes their folder and their rows in `token_index`, and empties the name and key hash in `users`. The row itself stays so the id is not handed out again. Keys made on an install from before this version are put in `token_index` at the first start; nothing else is migrated.
+
+**The limit.** This separates accounts from each other, the admin's included. It does not protect against whoever runs the server: the files in `data/` are ordinary SQLite files, readable by anyone with access to the disk or to a copy of it, and the master key next to them opens the stored provider sign-ins.
+
+`node hale backup` copies the database of the person who asks. A backup of everyone is a copy of the data folder.
 
 ## Getting everything out
 

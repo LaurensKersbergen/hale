@@ -88,22 +88,23 @@ function openDialog(title, body, { onClose } = {}) {
 // ------------------------------------------------------------------ state
 
 const root = document.getElementById('root');
-const state = { status: null, briefing: null, health: null, series: [], strengthDays: new Set(), onboarding: null };
+const state = { status: null, briefing: null, health: null, me: null, series: [], strengthDays: new Set(), onboarding: null };
 let cleanup = null;
 // Things a page starts (timers, observers) and must stop when it is drawn again.
 const cleanups = [];
 let lastSnapshot = '';
 
 async function load() {
-  const [status, briefing, series, workouts, health] = await Promise.all([
+  const [status, briefing, series, workouts, health, me] = await Promise.all([
     api('/api/status'),
     api('/api/briefing'),
     api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,resting_hr'),
     api('/api/workouts?days=7'),
     // The page works without it, so a failing health check must not lock anyone out.
     api('/api/health').catch(() => null),
+    api('/api/me').catch(() => null),
   ]);
-  Object.assign(state, { status, briefing, health, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
+  Object.assign(state, { status, briefing, health, me, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
   // Uptime and memory change all the time, so only what a person would act on is compared.
   return JSON.stringify([status, briefing.pillars, briefing.focus, briefing.stale, health?.problems, health?.providers]);
 }
@@ -112,12 +113,14 @@ const hasData = () => state.status.coverage.length > 0 || state.status.workouts.
 const PAGES = ['data', 'sources', 'connections', 'settings'];
 const route = () => (PAGES.includes(location.hash.slice(2)) ? location.hash.slice(2) : 'today');
 
-const views = createViews({ h, api, num, plural, ago, state, refresh: (force) => refresh(force), addCleanup: (fn) => cleanups.push(fn) });
+const views = createViews({ h, api, num, plural, ago, copyField, openDialog, state, refresh: (force) => refresh(force), addCleanup: (fn) => cleanups.push(fn) });
 
 // ------------------------------------------------------------------ login
 
+const tooMany = 'Too many attempts. Try again in 15 minutes.';
+
 function renderLogin(message) {
-  const input = h('input', { id: 'owner-key', type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Owner key', 'aria-label': 'Owner key' });
+  const input = h('input', { id: 'owner-key', type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your key', 'aria-label': 'Your key' });
   const error = h('p', { cls: 'error', role: 'alert' }, message || '');
   const form = h('form', { cls: 'login-form' }, input, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Continue'), error);
   form.addEventListener('submit', async (e) => {
@@ -127,19 +130,81 @@ function renderLogin(message) {
       await api('/api/login', { method: 'POST', body: { key: input.value.trim() } });
       await start();
     } catch (err) {
-      error.textContent = err.status === 401 ? 'That key is not right.' : err.status === 429 ? 'Too many attempts. Try again in 15 minutes.' : err.message;
+      error.textContent = err.status === 401 ? 'That key is not right.' : err.status === 429 ? tooMany : err.message;
     }
   });
+  const join = h('button', { cls: 'link', type: 'button', id: 'show-join' }, 'Join with an invitation code');
+  join.addEventListener('click', () => renderJoin(''));
   root.replaceChildren(
     h('main', { cls: 'login' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
       h('h1', {}, 'Hale'),
       h('p', { cls: 'muted' }, 'Your Apple Health data, for your own agents.'),
       form,
-      h('p', { cls: 'hint' }, 'The sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
+      h('p', { cls: 'hint' }, 'If you run this server: the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
+      h('p', { cls: 'hint' }, 'Invited by someone who runs it? ', join),
     ),
   );
   input.focus();
+}
+
+// ------------------------------------------------------------------- join
+
+// Someone who was given an invitation code makes their account here. The server answers
+// with their key once, so the page does not move on until they say they saved it.
+function renderJoin(code) {
+  const codeInput = h('input', { id: 'join-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Invitation code', 'aria-label': 'Invitation code', value: code || null });
+  const nameInput = h('input', { id: 'join-name', type: 'text', autocomplete: 'name', required: true, maxlength: 40, placeholder: 'Your name', 'aria-label': 'Your name' });
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const form = h('form', { cls: 'login-form' }, codeInput, nameInput, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Join'), error);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    try {
+      const joined = await api('/api/join', { method: 'POST', body: { code: codeInput.value.trim(), name: nameInput.value.trim() } });
+      renderNewKey(joined);
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'That code is not right, was used already or has expired. Ask for a new one.' : err.status === 429 ? 'Too many attempts. Try again later.' : err.status === 404 ? 'This server does not take new people.' : err.message;
+    }
+  });
+  const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
+  back.addEventListener('click', () => renderLogin(''));
+  root.replaceChildren(
+    h('main', { cls: 'login' },
+      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      h('h1', {}, 'Join Hale'),
+      h('p', { cls: 'muted' }, 'You get a place of your own on this server. Nobody else who signs in here can read your data, also not the person who invited you. Whoever runs the server itself could still read its disk.'),
+      form,
+      h('p', { cls: 'hint' }, 'Already joined? ', back),
+    ),
+  );
+  (code ? nameInput : codeInput).focus();
+}
+
+function renderNewKey({ name, key }) {
+  const saved = h('input', { type: 'checkbox', id: 'key-saved' });
+  const go = h('button', { cls: 'btn btn-primary btn-large', type: 'button', id: 'key-continue', disabled: true }, 'Continue');
+  const error = h('p', { cls: 'error', role: 'alert' });
+  saved.addEventListener('change', () => (go.disabled = !saved.checked));
+  go.addEventListener('click', async () => {
+    try {
+      await api('/api/login', { method: 'POST', body: { key } });
+      await start();
+    } catch (err) {
+      error.textContent = err.status === 429 ? tooMany : err.message;
+    }
+  });
+  root.replaceChildren(
+    h('main', { cls: 'login login-wide' },
+      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      h('h1', {}, `Welcome, ${name}`),
+      h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.'),
+      copyField('Your key', key),
+      h('label', { cls: 'check', for: 'key-saved' }, saved, ' I saved my key somewhere safe'),
+      go,
+      error,
+    ),
+  );
 }
 
 // ---------------------------------------------------------- pairing panel
@@ -598,6 +663,31 @@ function renderSettings() {
     await api('/api/data', { method: 'DELETE' });
     refresh(true);
   });
+  // Only a member can remove their own account; it asks for their key once more.
+  const isMember = state.me?.role === 'member';
+  const leave = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', id: 'remove-account' }, 'Remove');
+  leave.addEventListener('click', () => {
+    const key = h('input', { type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your key', 'aria-label': 'Your key' });
+    const error = h('p', { cls: 'error', role: 'alert' });
+    const form = h('form', { cls: 'stack' },
+      h('p', {}, 'This deletes your account and everything stored for you on this server: readings, keys and connections. It cannot be undone. Take an export first if you want to keep your data.'),
+      key,
+      h('button', { cls: 'btn btn-danger', type: 'submit' }, 'Remove my account and data'),
+      error,
+    );
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/account', { method: 'DELETE', body: { key: key.value.trim() } });
+        history.replaceState(null, '', location.pathname);
+        location.reload();
+      } catch (err) {
+        error.textContent = err.status === 401 ? 'That is not your key. Nothing was removed.' : err.message;
+      }
+    });
+    openDialog('Remove your account', form);
+    key.focus();
+  });
   const signOut = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   signOut.addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST', body: {} });
@@ -619,9 +709,13 @@ function renderSettings() {
     views.profileSection(),
     views.keepingSection(),
     views.serverSection(),
+    views.peopleSection(),
     h('section', {},
       h('h2', { cls: 'section-title' }, 'Session'),
-      h('ul', { cls: 'list' }, h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.')), signOut)),
+      h('ul', { cls: 'list' },
+        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.')), signOut),
+        isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Remove my account'), h('div', { cls: 'setting-sub' }, 'Deletes your account and everything stored for you on this server.')), leave),
+      ),
     ),
   );
 }
@@ -664,6 +758,12 @@ async function refresh(force = false) {
 }
 
 async function start() {
+  // An invitation link carries the code in the fragment, which never reaches a server.
+  const invited = /^#join=([A-Za-z0-9-]{1,40})$/.exec(location.hash)?.[1];
+  if (invited) {
+    history.replaceState(null, '', location.pathname);
+    return renderJoin(invited);
+  }
   const key = /^#key=(.+)$/.exec(location.hash)?.[1];
   if (key) {
     // The fragment never reaches the server; remove it from the address bar and history as well.
@@ -680,7 +780,7 @@ async function start() {
 }
 
 window.addEventListener('hashchange', () => {
-  if (location.hash.startsWith('#key=')) start();
+  if (location.hash.startsWith('#key=') || location.hash.startsWith('#join=')) start();
   else if (state.status && !state.onboarding) render();
 });
 setInterval(() => {
