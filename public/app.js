@@ -135,17 +135,67 @@ function renderLogin(message) {
   });
   const join = h('button', { cls: 'link', type: 'button', id: 'show-join' }, 'Join with an invitation code');
   join.addEventListener('click', () => renderJoin(''));
+  const lost = h('button', { cls: 'link', type: 'button', id: 'show-reset' }, 'I lost my key');
+  lost.addEventListener('click', () => renderReset());
   root.replaceChildren(
     h('main', { cls: 'login' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
       h('h1', {}, 'Hale'),
       h('p', { cls: 'muted' }, 'Your Apple Health data, for your own agents.'),
+      consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.'),
       form,
       h('p', { cls: 'hint' }, 'If you run this server: the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
       h('p', { cls: 'hint' }, 'Invited by someone who runs it? ', join),
+      h('p', { cls: 'hint' }, lost),
     ),
   );
   input.focus();
+}
+
+// ------------------------------------------------------------- a lost key
+
+// Shown with the tick box that ends agent keys, send keys and connected agents with the key.
+const END_AGENTS_WHY = 'If someone else may have signed in as you, they can have made a key or connected an agent that keeps working after your key is replaced. This ends them all. Your phone and your agents have to be connected again.';
+// What the server ended, as a sentence, or nothing when it was not asked to.
+const endedText = (ended) => (ended ? ` ${ended.keys} ${ended.keys === 1 ? 'key' : 'keys'} and ${ended.agents} connected ${ended.agents === 1 ? 'agent' : 'agents'} were ended.` : '');
+
+// A member who lost their key asks the admin for a reset code and trades it here for a new
+// key. The server makes the key and shows it once, on the next screen.
+function renderReset() {
+  const codeInput = h('input', { id: 'reset-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Reset code', 'aria-label': 'Reset code' });
+  const error = h('p', { cls: 'error', role: 'alert' });
+  // On unless the member turns it off: a key someone else made while they had the account
+  // would otherwise keep reading after the reset.
+  const endAgents = h('input', { type: 'checkbox', id: 'reset-end-agents', checked: true });
+  const form = h('form', { cls: 'login-form' },
+    codeInput,
+    h('label', { cls: 'check', for: 'reset-end-agents' }, endAgents, ' Also end every agent key, send key and connected agent'),
+    h('p', { cls: 'muted' }, END_AGENTS_WHY),
+    h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Get a new key'),
+    error,
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    try {
+      const made = await api('/api/reset', { method: 'POST', body: { code: codeInput.value.trim(), end_agents: endAgents.checked } });
+      renderNewKey({ ...made, title: `A new key for ${made.name}`, note: endedText(made.ended) });
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'That code is not right, was used already or has expired. Ask for a new one.' : err.status === 429 ? 'Too many attempts. Try again later.' : err.message;
+    }
+  });
+  const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
+  back.addEventListener('click', () => renderLogin(''));
+  root.replaceChildren(
+    h('main', { cls: 'login' },
+      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      h('h1', {}, 'I lost my key'),
+      h('p', { cls: 'muted' }, 'Ask the person who runs this server for a reset code. It works once, for 24 hours. Enter it here and you get a new key. Your old key stops working and you are signed out everywhere. Your data stays.'),
+      form,
+      h('p', { cls: 'hint' }, 'Found your key? ', back),
+    ),
+  );
+  codeInput.focus();
 }
 
 // ------------------------------------------------------------------- join
@@ -181,7 +231,7 @@ function renderJoin(code) {
   (code ? nameInput : codeInput).focus();
 }
 
-function renderNewKey({ name, key }) {
+function renderNewKey({ name, key, title = `Welcome, ${name}`, note = '' }) {
   const saved = h('input', { type: 'checkbox', id: 'key-saved' });
   const go = h('button', { cls: 'btn btn-primary btn-large', type: 'button', id: 'key-continue', disabled: true }, 'Continue');
   const error = h('p', { cls: 'error', role: 'alert' });
@@ -197,13 +247,72 @@ function renderNewKey({ name, key }) {
   root.replaceChildren(
     h('main', { cls: 'login login-wide' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
-      h('h1', {}, `Welcome, ${name}`),
-      h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.'),
+      h('h1', {}, title),
+      h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.', note),
       copyField('Your key', key),
       h('label', { cls: 'check', for: 'key-saved' }, saved, ' I saved my key somewhere safe'),
       go,
       error,
     ),
+  );
+}
+
+// ----------------------------------------------------------------- consent
+
+// An agent that signs in through OAuth sends the browser to /oauth/authorize. The request
+// it made is in the address; it is read once, before anything changes the address bar.
+const consentQuery = location.pathname === '/oauth/authorize' ? location.search : null;
+
+// Shows who is asking and what they get, and waits for the person to approve or refuse.
+// Everything the app says about itself is put on the page as text.
+async function renderConsent() {
+  const frame = (...body) => root.replaceChildren(h('main', { cls: 'login login-wide consent' }, h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }), ...body));
+  let info;
+  try {
+    info = await api('/api/oauth/consent', { method: 'POST', body: { query: consentQuery } });
+  } catch (err) {
+    if (err.status === 401) return renderLogin('');
+    return frame(h('h1', {}, 'This request cannot be handled'), h('p', { cls: 'error', role: 'alert' }, err.message), h('p', { cls: 'hint' }, 'Nothing was connected. Start again from the app.'));
+  }
+  // The request itself is wrong: the app is told, as OAuth asks.
+  if (info.redirect) return location.assign(info.redirect);
+
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const approve = h('button', { cls: 'btn btn-primary btn-large', type: 'button', id: 'consent-approve' }, 'Approve');
+  const refuse = h('button', { cls: 'btn btn-large', type: 'button', id: 'consent-refuse' }, 'Refuse');
+  const decide = async (yes) => {
+    approve.disabled = refuse.disabled = true;
+    error.textContent = '';
+    try {
+      const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes } });
+      location.assign(redirect);
+    } catch (err) {
+      error.textContent = err.message;
+      approve.disabled = refuse.disabled = false;
+    }
+  };
+  approve.addEventListener('click', () => decide(true));
+  refuse.addEventListener('click', () => decide(false));
+  const other = h('button', { cls: 'link', type: 'button' }, 'Sign in as someone else');
+  other.addEventListener('click', async () => {
+    await api('/api/logout', { method: 'POST', body: {} });
+    renderLogin('');
+  });
+  frame(
+    h('h1', {}, 'Connect an agent?'),
+    h('p', { cls: 'lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' asks to read your health data on this server.'),
+    h('ul', { cls: 'plain consent-facts' },
+      h('li', {}, h('strong', {}, 'It may read: '), 'your briefing, readings, sleep, workouts and where they come from.'),
+      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything.'),
+      h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
+      info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person),
+    ),
+    h('p', { cls: 'notice' }, info.loopback
+      ? 'This app runs on the computer your browser is on, and Hale cannot check which app it is. The name above is what it says about itself. Approve only if you started this yourself a moment ago.'
+      : 'The name above is what the app says about itself. Approve only if you started this yourself and the address above belongs to that app.'),
+    h('div', { cls: 'consent-actions' }, refuse, approve),
+    error,
+    h('p', { cls: 'hint' }, 'You can end this at any time under Connections. ', other),
   );
 }
 
@@ -297,41 +406,63 @@ function pairPanel({ onPaired } = {}) {
 
 // ------------------------------------------------------------- link panel
 
+// Why a link with a key in it is the older way, in one sentence.
+const KEY_LINK_WHY = 'The key is part of the address, so it shows up in the request logs of whoever hosts this server.';
+
 // One link per direction: an agent reads through its link, a source sends through its own.
 const LINKS = {
   read: {
-    lead: 'One link gives an agent your four pillars, read-only. It works in Claude, ChatGPT, Grok and anything else that takes an MCP server.',
+    lead: 'For an agent that cannot sign in. It gets a key that can only read.',
     placeholder: 'Name, for example Claude',
     name: 'Agent',
     button: 'Create agent link',
-    after: (b, t) => [
-      copyField('Agent link', `${b}/mcp/${t}`, { secret: true }),
-      h('ol', { cls: 'steps' },
-        h('li', {}, 'Paste it where your agent asks for an MCP server or connector, and choose “no authentication”: the key is in the link.'),
-        h('li', {}, 'Ask it: “How am I doing today?”'),
-      ),
-      h('p', { cls: 'hint' }, 'Opened in a browser or fetched by a script, the same link shows today’s briefing as text. It can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
-      h('details', { cls: 'more' },
-        h('summary', {}, 'Where to paste it, and other ways to connect'),
-        h('div', { cls: 'more-body' },
-          h('ul', { cls: 'plain' },
-            h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
-            h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
-            h('li', {}, h('strong', {}, 'Grok and your own bots: '), 'add it as a remote MCP server, or use the address and header below.'),
-          ),
-          copyField('MCP address without the key', `${b}/mcp`),
-          copyField('Authorization header', `Bearer ${t}`, { secret: true }),
-          copyField('OpenAPI schema, for agents without MCP', `${b}/openapi.json`),
+    after: (b, t) => {
+      const inLink = state.status.key_in_link !== 'off';
+      const other = [
+        copyField('MCP address without the key', `${b}/mcp`),
+        copyField('Authorization header', `Bearer ${t}`, { secret: true }),
+        copyField('OpenAPI schema, for agents without MCP', `${b}/openapi.json`),
+      ];
+      if (!inLink) {
+        return [
+          h('p', {}, 'Links with a key in them are turned off, so this key works in an Authorization header only.'),
+          ...other,
+          h('p', { cls: 'hint' }, 'The key can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
+        ];
+      }
+      return [
+        copyField('Agent link', `${b}/mcp/${t}`, { secret: true }),
+        h('ol', { cls: 'steps' },
+          h('li', {}, 'Paste it where your agent asks for an MCP server or connector, and choose “no authentication”: the key is in the link.'),
+          h('li', {}, 'Ask it: “How am I doing today?”'),
         ),
-      ),
-    ],
+        h('p', { cls: 'hint' }, KEY_LINK_WHY, ' Opened in a browser or fetched by a script, the same link shows today’s briefing as text. It can only read and is shown once, so copy it now and treat it like a password. You can revoke it under Connections.'),
+        h('details', { cls: 'more' },
+          h('summary', {}, 'Where to paste it, and other ways to connect'),
+          h('div', { cls: 'more-body' },
+            h('ul', { cls: 'plain' },
+              h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
+              h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
+              h('li', {}, h('strong', {}, 'Grok and your own bots: '), 'add it as a remote MCP server, or use the address and header below.'),
+            ),
+            ...other,
+          ),
+        ),
+      ];
+    },
   },
   write: {
     lead: 'Anything that can send JSON can add measurements: a script, an automation, another tracker. One link, and it can only send.',
     placeholder: 'Name, for example Garmin script',
     name: 'Source',
     button: 'Create send link',
-    after: (b, t) => [
+    after: (b, t) => state.status.key_in_link === 'off' ? [
+      h('p', {}, 'Links with a key in them are turned off, so this key works in an Authorization header only.'),
+      copyField('Address', `${b}/ingest`),
+      copyField('Authorization header', `Bearer ${t}`, { secret: true }),
+      h('p', {}, 'POST measurements to the address as JSON, with that header. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
+      h('p', { cls: 'hint' }, 'This key cannot read anything back. It is shown once, so copy it now. You can revoke it under Connections.'),
+    ] : [
       copyField('Send link', `${b}/ingest/${t}`, { secret: true }),
       h('p', {}, 'POST measurements to it as JSON. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
       h('p', { cls: 'hint' }, 'This link cannot read anything back. It is shown once, so copy it now. You can revoke it under Connections.'),
@@ -360,7 +491,31 @@ function linkPanel(scope, { onCreated } = {}) {
       error.textContent = err.message;
     }
   });
-  body.replaceChildren(...[reach].filter(Boolean), h('p', {}, def.lead), form, error);
+  if (scope !== 'read') {
+    body.replaceChildren(h('p', {}, def.lead), form, error);
+    return { el: h('div', { cls: 'agent' }, body) };
+  }
+  // An agent signs in: it gets the plain address, and the person approves it on this page.
+  // The link with a key comes second, for agents that cannot do that.
+  const b = state.status.base_url;
+  body.replaceChildren(
+    ...[reach].filter(Boolean),
+    h('p', {}, 'Give your agent this address. It sends you back to this page to sign in and approve it, and it can only read. It works in Claude, ChatGPT, Grok and anything else that takes an MCP server and can sign in.'),
+    copyField('MCP address', `${b}/mcp`),
+    h('ol', { cls: 'steps' },
+      h('li', {}, 'Paste it where your agent asks for an MCP server or connector.'),
+      h('li', {}, 'When it opens this page, sign in and choose Approve.'),
+      h('li', {}, 'Ask it: “How am I doing today?”'),
+    ),
+    h('details', { cls: 'more', id: 'key-link' },
+      h('summary', {}, 'Older way: a link with a key in it'),
+      h('div', { cls: 'more-body' },
+        h('p', {}, def.lead, ' ', state.status.key_in_link === 'off' ? 'Links with a key in them are turned off, so the key works in an Authorization header only.' : KEY_LINK_WHY),
+        form,
+        error,
+      ),
+    ),
+  );
   return { el: h('div', { cls: 'agent' }, body) };
 }
 
@@ -399,7 +554,7 @@ function renderOnboarding() {
   const panel = linkPanel('read');
   return h('main', { cls: 'onboarding' },
     dots,
-    h('h1', {}, 'Give your agents the link'),
+    h('h1', {}, 'Connect your agents'),
     h('p', { cls: 'lead' }, 'Every agent you use reads the same four pillars: sleep, cardio, strength and recovery.'),
     h('div', { cls: 'card' }, panel.el),
     h('div', { cls: 'onboarding-foot' }, skip, done),
@@ -578,11 +733,61 @@ function renderConnections() {
     return btn;
   };
 
+  // Agents that signed in through OAuth: the name the app gave, when it connected, when it last read.
+  const agentRow = (a) =>
+    h('li', { cls: 'conn' },
+      h('span', { cls: 'avatar read', 'aria-hidden': 'true' }, a.name.slice(0, 1).toUpperCase()),
+      h('div', { cls: 'conn-main' },
+        h('div', { cls: 'conn-name' }, a.name),
+        h('div', { cls: 'conn-meta' }, 'Can only read', ' · ', `connected ${new Date(a.created * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}`, ' · ', a.last_used ? `last used ${ago(a.last_used)}` : 'not used yet'),
+      ),
+      h('button', {
+        cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Revoke ${a.name}`,
+        onclick: async () => {
+          if (!confirm(`Revoke access for “${a.name}”? It stops working immediately.`)) return;
+          await api(`/api/oauth/grants/${a.id}`, { method: 'DELETE' });
+          refresh(true);
+        },
+      }, 'Revoke'),
+    );
+  const agents = state.status.agents || [];
+  const keyLinks = h('input', { type: 'checkbox', id: 'key-in-link', checked: state.status.key_in_link !== 'off' });
+  const keyLinksNote = h('span', { cls: 'saved', 'aria-live': 'polite' });
+  keyLinks.addEventListener('change', async () => {
+    try {
+      state.status.key_in_link = (await api('/api/key-in-link', { method: 'PUT', body: { enabled: keyLinks.checked } })).key_in_link;
+      keyLinksNote.textContent = 'Saved';
+      keyLinksNote.className = 'saved is-on';
+    } catch (err) {
+      keyLinks.checked = !keyLinks.checked;
+      keyLinksNote.textContent = err.message;
+      keyLinksNote.className = 'saved is-on is-bad';
+    }
+    setTimeout(() => keyLinksNote.classList.remove('is-on'), 1800);
+  });
+
   const tokens = state.status.tokens;
   return h('main', { cls: 'page' },
     h('header', { cls: 'page-head' }, h('h1', {}, 'Connections')),
     group('Sources', 'Where your measurements come from. A source can only send.', tokens.filter((t) => t.scope === 'write'), h('div', { cls: 'actions' }, linkBtn('Other source', 'Other source', 'write'), pairBtn), 'No source connected yet.'),
-    group('Agents', 'Who reads your pillars. A link can only read, and you can revoke each one on its own.', tokens.filter((t) => t.scope === 'read'), linkBtn('Agent link', 'Agent link', 'read'), 'No agent connected yet.'),
+    h('section', { id: 'connected-agents' },
+      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, 'Connected agents'), h('p', { cls: 'muted small' }, 'Agents that signed in and that you approved. Each can only read, and you can revoke each one on its own.')), linkBtn('Connect agent', 'Connect an agent', 'read')),
+      agents.length ? h('ul', { cls: 'list' }, agents.map(agentRow)) : h('div', { cls: 'empty empty-small' }, 'No agent has signed in yet.'),
+    ),
+    h('section', { id: 'agent-keys' },
+      h('div', { cls: 'section-row' }, h('div', {}, h('h2', { cls: 'section-title' }, 'Agent keys'), h('p', { cls: 'muted small' }, 'The older way, for agents that cannot sign in: a key that can only read.'))),
+      tokens.some((t) => t.scope === 'read') ? h('ul', { cls: 'list' }, tokens.filter((t) => t.scope === 'read').map(row)) : h('div', { cls: 'empty empty-small' }, 'No agent key.'),
+      h('ul', { cls: 'list' },
+        h('li', { cls: 'setting' },
+          h('div', { cls: 'setting-main' },
+            h('label', { cls: 'setting-name', for: 'key-in-link' }, 'Allow links with a key in them'),
+            h('div', { cls: 'setting-sub' }, KEY_LINK_WHY, ' This goes for agent links and send links alike. Turned off, a key works in an Authorization header only, and links you gave out before stop working. The iPhone app is not affected.'),
+          ),
+          keyLinksNote,
+          keyLinks,
+        ),
+      ),
+    ),
     views.fitbitSection(),
   );
 }
@@ -688,6 +893,44 @@ function renderSettings() {
     openDialog('Remove your account', form);
     key.focus();
   });
+  // A member replaces their own key; it asks for the one they have. The new key is shown once.
+  const changeKey = h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key' }, 'Change');
+  changeKey.addEventListener('click', () => {
+    const key = h('input', { type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your current key', 'aria-label': 'Your current key' });
+    const error = h('p', { cls: 'error', role: 'alert' });
+    const endAgents = h('input', { type: 'checkbox', id: 'key-end-agents' });
+    const form = h('form', { cls: 'stack' },
+      h('p', {}, 'You get a new key, shown once. Your current key stops working and you are signed out on your other devices. Your data stays, and so do your connections unless you tick the box.'),
+      key,
+      h('label', { cls: 'check', for: 'key-end-agents' }, endAgents, ' Also end every agent key, send key and connected agent'),
+      h('p', { cls: 'muted' }, END_AGENTS_WHY),
+      h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Make a new key'),
+      error,
+    );
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const made = await api('/api/account/key', { method: 'POST', body: { key: key.value.trim(), end_agents: endAgents.checked } });
+        form.replaceChildren(
+          h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ` It is how you sign in from now on, and it is shown this one time.${endedText(made.ended)}`),
+          copyField('Your new key', made.key, { secret: true }),
+        );
+        state.me = await api('/api/me').catch(() => state.me);
+      } catch (err) {
+        error.textContent = err.status === 401 ? 'That is not your key. Nothing was changed.' : err.message;
+      }
+    });
+    openDialog('Change your key', form);
+    key.focus();
+  });
+  // Every time the key was replaced is shown, so a replacement the member did not make
+  // themselves does not go unseen.
+  const when = (at) => new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  const changes = state.me?.key_changes || [];
+  const how = (c) => `${when(c.at)} (${c.how === 'self' ? 'by you, while signed in' : 'with a reset code from the admin'})`;
+  const keyNotice = changes.length
+    ? `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you. Change your key now and tick "Also end every agent key, send key and connected agent": a key or an agent they added keeps working otherwise. Then look at the keys and connected agents on this page and at your data for anything you do not know.`
+    : 'Replace the key you sign in with.';
   const signOut = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   signOut.addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST', body: {} });
@@ -714,6 +957,7 @@ function renderSettings() {
       h('h2', { cls: 'section-title' }, 'Session'),
       h('ul', { cls: 'list' },
         h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.')), signOut),
+        isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Change my key'), h('div', { cls: 'setting-sub', id: 'key-replaced' }, keyNotice)), changeKey),
         isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Remove my account'), h('div', { cls: 'setting-sub' }, 'Deletes your account and everything stored for you on this server.')), leave),
       ),
     ),
@@ -770,12 +1014,13 @@ async function start() {
     history.replaceState(null, '', location.pathname);
     await api('/api/login', { method: 'POST', body: { key: decodeURIComponent(key) } }).catch(() => {});
   }
+  if (consentQuery != null) return renderConsent();
   try {
     lastSnapshot = await load();
   } catch (err) {
     return renderLogin(err.status === 401 ? '' : 'The server cannot be reached. Try again in a moment.');
   }
-  if (!hasData() && state.status.tokens.length === 0 && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
+  if (!hasData() && state.status.tokens.length === 0 && !(state.status.agents || []).length && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
   render();
 }
 

@@ -453,11 +453,40 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
               note.textContent = `${u.name} was removed.`;
             });
           });
+          // For a member who lost their key. The admin gets a code, never a key: the server
+          // makes the new key and shows it to whoever redeems the code on the sign-in page.
+          const newKey = h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `Reset code for ${u.name}` }, 'Reset code');
+          newKey.addEventListener('click', async () => {
+            if (!confirm(`Make a reset code for ${u.name}? Nothing changes for them until the code is redeemed. Whoever redeems it gets their new key, and their old key and sign-ins stop working. Their data and connections stay as they are.`)) return;
+            newKey.disabled = true;
+            try {
+              const made = await api('/api/admin/users/reset', { method: 'POST', body: { id: u.id } });
+              openDialog(
+                `Reset code for ${u.name}`,
+                h('div', { cls: 'stack' },
+                  h('p', {}, `Give this code to ${u.name} and to nobody else. It works once, for 24 hours, and is shown only now.`),
+                  copyField('Reset code', made.code, { secret: true }),
+                  h('p', {}, `They open the sign-in page, choose “I lost my key” and enter it. The server then shows them a new key. You never see it.`),
+                  h('p', { cls: 'muted small' }, `Whoever redeems the code gets the new key. If you redeemed it yourself, you would be signed in as ${u.name}. They would notice: their key stops working, and their page says from then on that the key was replaced, and when.`),
+                ),
+              );
+              note.textContent = `A reset code for ${u.name} is open. Their key works until the code is redeemed.`;
+              reload();
+            } catch (err) {
+              note.textContent = err.message;
+            }
+            newKey.disabled = false;
+          });
+          const withdrawReset = h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `Withdraw the reset code for ${u.name}` }, 'Withdraw code');
+          withdrawReset.addEventListener('click', () => act(withdrawReset, () => api('/api/admin/users/reset', { method: 'DELETE', body: { id: u.id } })));
+          const resetText = u.reset?.state === 'open' ? ' · reset code open' : u.reset?.state === 'used' ? ` · reset code used ${ago(u.reset.at)}` : '';
           return row(
             [
               h('div', { cls: 'setting-name' }, u.name, u.role === 'admin' && h('span', { cls: 'badge' }, 'Admin')),
-              h('div', { cls: 'setting-sub' }, `Joined ${dayText(new Date(u.created * 1000).toISOString().slice(0, 10))} · last delivery ${ago(u.last_delivery)} · ${bytes(u.bytes)}`),
+              h('div', { cls: 'setting-sub' }, `Joined ${dayText(new Date(u.created * 1000).toISOString().slice(0, 10))} · last delivery ${ago(u.last_delivery)} · ${bytes(u.bytes)}${resetText}`),
             ],
+            u.reset?.state === 'open' && withdrawReset,
+            u.role === 'member' && newKey,
             u.role === 'member' && remove,
           );
         });

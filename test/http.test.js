@@ -310,18 +310,31 @@ test('an agent that only has the OpenAPI description can call everything it desc
   }
 });
 
-test('an app that looks for OAuth before connecting is told plainly that there is none', async () => {
+test('without being told about a proxy, the address in a header is not believed', async () => {
+  const s = await boot();
+  try {
+    const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
+    for (let i = 0; i < 8; i++) assert.equal((await attempt('nope', `203.0.113.${i}`)).status, 401);
+    // Eight wrong keys came from one connection, whatever each of them claimed.
+    assert.equal((await attempt('nope', '198.51.100.7')).status, 429);
+    // This address is over its own limit, so the right key is refused from it as well.
+    assert.equal((await attempt(OWNER_KEY, '198.51.100.8')).status, 429);
+  } finally {
+    s.close();
+  }
+});
+
+test('an app that looks for OAuth before connecting is told where signing in starts, and a link with a key needs none', async () => {
   const s = await boot();
   try {
     const key = await s.token('read', 'Agent');
-    const lookups = [
-      '/.well-known/oauth-protected-resource',
-      '/.well-known/oauth-protected-resource/mcp',
-      `/.well-known/oauth-protected-resource/mcp/${key}`,
-      '/.well-known/oauth-authorization-server',
-      '/.well-known/openid-configuration',
-    ];
-    for (const path of lookups) {
+    for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+      const res = await s.call(path);
+      assert.equal(res.status, 200, path);
+      assert.match(res.headers.get('content-type'), /^application\/json/);
+    }
+    // Nothing is described for an address with a key in it, and Hale is no OpenID provider.
+    for (const path of [`/.well-known/oauth-protected-resource/mcp/${key}`, '/.well-known/openid-configuration']) {
       const res = await s.call(path);
       assert.equal(res.status, 404, path.replace(key, '<key>'));
       assert.match(res.headers.get('content-type'), /^application\/json/);
@@ -330,7 +343,7 @@ test('an app that looks for OAuth before connecting is told plainly that there i
 
     const refused = await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
     assert.equal(refused.status, 401);
-    assert.doesNotMatch(refused.headers.get('www-authenticate'), /resource_metadata/);
+    assert.equal(refused.headers.get('www-authenticate'), `Bearer realm="hale", resource_metadata="${s.base}/.well-known/oauth-protected-resource/mcp", scope="read"`);
 
     const listed = await s.call(`/mcp/${key}`, {
       method: 'POST',
