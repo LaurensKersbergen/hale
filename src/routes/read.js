@@ -8,6 +8,7 @@
 import { metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
+import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
 
 // The query string as arguments for the same functions the MCP tools call.
 function args(url) {
@@ -37,6 +38,14 @@ export async function handle(ctx) {
     const metrics = replacePriorities(db, Array.isArray(body) ? body : body?.priorities);
     const recomputed = recomputeFor(db, metrics);
     return send(res, 200, { ok: true, priorities: listPriorities(db), recomputed_days: recomputed }), true;
+  }
+  // What a calculation needs to know about the person: a birth year or a maximum heart rate
+  // for the heart rate zones, and where exercise minutes are counted from.
+  if (path === '/api/profile' && (method === 'GET' || method === 'PUT')) {
+    need(identify(req), 'owner');
+    if (method === 'PUT') sameOrigin(req);
+    const profile = method === 'PUT' ? setProfile(db, await readJson(req)) : getProfile(db);
+    return send(res, 200, { ...profile, max_hr_used: maxHeartRate(profile, new Date().toISOString().slice(0, 10)) }), true;
   }
   return false;
 }

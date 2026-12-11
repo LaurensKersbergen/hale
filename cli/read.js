@@ -14,8 +14,27 @@ export default function commands(h) {
     usage: `  metrics                     the kinds of readings you have, with unit, first and last day, count
   prefer [metric provider [device_type]]
                               show which source counts, or put a provider first for a metric
-                              (use * for all metrics); --reset goes back to the built-in order`,
+                              (use * for all metrics); --reset goes back to the built-in order
+  profile [name=value ...]    show or set birth_year, max_hr and exercise_minutes_from
+                              (auto, heart_rate or device): what active minutes are counted with`,
     commands: {
+      async profile() {
+        const changes = {};
+        for (const pair of h.rest) {
+          const [name, value] = pair.split('=');
+          if (!['birth_year', 'max_hr', 'exercise_minutes_from'].includes(name) || value === undefined) h.fail('Write a setting as name=value. The names are: birth_year, max_hr, exercise_minutes_from. An empty value clears it.');
+          changes[name] = name === 'exercise_minutes_from' ? value : value === '' ? null : Number(value);
+        }
+        const p = await h.api('/api/profile', h.rest.length ? { method: 'PUT', body: changes } : {});
+        if (h.asJson) return console.log(JSON.stringify(p));
+        console.log(h.table([
+          ['birth_year', p.birth_year ?? 'not set'],
+          ['max_hr', p.max_hr ?? (p.max_hr_used ? `not set; ${p.max_hr_used} from your age` : 'not set')],
+          ['exercise_minutes_from', p.exercise_minutes_from],
+        ].map(([k, v]) => [k, String(v)])));
+        if (!p.max_hr_used) console.log('\nWithout a birth year or a maximum heart rate, active minutes cannot be counted from heart rate.');
+      },
+
       async metrics() {
         const { metrics } = await h.api('/api/metric-types');
         if (h.asJson) return console.log(JSON.stringify(metrics));

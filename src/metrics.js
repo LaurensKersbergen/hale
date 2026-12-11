@@ -9,6 +9,8 @@ export const METRICS = {
   exercise_min: { kind: 'sum', hk: 'HKQuantityTypeIdentifierAppleExerciseTime', unit: 'min', integer: true, decimals: 0 },
   resting_hr: { kind: 'avg', hk: 'HKQuantityTypeIdentifierRestingHeartRate', unit: 'bpm', decimals: 0 },
   hrv: { kind: 'avg', hk: 'HKQuantityTypeIdentifierHeartRateVariabilitySDNN', unit: 'ms', decimals: 0 },
+  // HRV measured as RMSSD. A different number from SDNN, kept as its own metric with its own baseline.
+  hrv_rmssd: { kind: 'avg', hk: 'HKQuantityTypeIdentifierHeartRateVariabilityRMSSD', unit: 'ms', decimals: 0 },
   vo2max: { kind: 'last', hk: 'HKQuantityTypeIdentifierVO2Max', unit: 'ml/kg/min', decimals: 1 },
   weight: { kind: 'last', hk: 'HKQuantityTypeIdentifierBodyMass', unit: 'kg', decimals: 1 },
   body_fat: { kind: 'last', hk: 'HKQuantityTypeIdentifierBodyFatPercentage', unit: '%', decimals: 1 },
@@ -20,9 +22,13 @@ export const METRICS = {
 // to local midnight of the wake-up day (onset is negative before midnight).
 export const SLEEP_DAILY = ['sleep_min', 'sleep_deep_min', 'sleep_rem_min', 'sleep_awake_min', 'sleep_onset', 'sleep_wake'];
 
+// Per-day values derived from heart rate (see intensity.js).
+export const INTENSITY_DAILY = ['intensity_min', 'intensity_vigorous_min'];
+
 export const DAILY_METRICS = [
   ...Object.keys(METRICS).filter((m) => METRICS[m].kind !== 'sleep'),
   ...SLEEP_DAILY,
+  ...INTENSITY_DAILY,
 ];
 
 export const HK_TO_METRIC = Object.fromEntries(Object.entries(METRICS).map(([k, v]) => [v.hk, k]));
