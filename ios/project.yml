@@ -43,9 +43,12 @@ targets:
           - CFBundleURLName: dev.hale.pair
             CFBundleURLSchemes:
               - hale
-        NSHealthShareUsageDescription: Hale reads everything you allow it to in Apple Health, such as sleep, activity, workouts, heart, body measurements and nutrition, and sends it to the server you paired with. Nothing is sent anywhere else.
-        NSCameraUsageDescription: The camera reads the pairing code shown by your Hale server.
-        NSLocalNetworkUsageDescription: Hale sends your health data to your own server when it runs on your home network.
+        # The purpose strings iOS shows when it asks for access. Each says what is read, why, and
+        # where it goes. Keep them true to the code: HealthReader.swift (read only, toShare is
+        # empty, so there is no NSHealthUpdateUsageDescription), PairView.swift, Connection.swift.
+        NSHealthShareUsageDescription: Hale reads the health data you allow here, such as sleep, activity, workouts, heart, body measurements, nutrition and meals, and the cycle log with pregnancy when you allow those, and sends it to the Hale server you paired this iPhone with, so that you and the AI agents you connect can read it there. Hale never writes to Apple Health and sends your data nowhere else.
+        NSCameraUsageDescription: Hale uses the camera only to scan the pairing code shown by your Hale server. No photo or video is kept.
+        NSLocalNetworkUsageDescription: Hale sends your health data to your Hale server when that server runs on your home network.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     entitlements:

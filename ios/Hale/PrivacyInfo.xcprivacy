@@ -1,5 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	The app's privacy manifest. Keep it in step with the code and with the App Privacy answers
+	in docs/launch/app-store.md.
+
+	Tracking: none. The app has no advertising, no analytics and no third-party SDK, and it
+	talks to one server only: the one the person paired it with (Connection.swift).
+
+	Collected data: what the app sends to that server. On the hosted service the operator of
+	the server is the developer of this app, so in Apple's terms the data is collected, and it
+	is linked to the person because it is stored under their account.
+	  Health, Fitness   every kind of reading in HealthReader.swift (Metric.all, sleep, mindful
+	                    minutes, workouts)
+	  Other data        what Apple Health says measured each reading: the name of the device or
+	                    app, its model, maker, software version and bundle id; and the name of
+	                    this iPhone, sent once when pairing (AppModel.pair)
+	  Other diagnostic  with each upload: what made the app sync, whether it is history or new
+	  data              data, and one id per sync (Connection.swift, the X-Hale-Sync headers).
+	                    The server keeps them in its delivery log, to trace a gap in the data
+	On a server someone runs for themselves the developer receives nothing. The manifest
+	declares the wider of the two cases.
+
+	Required reason API: UserDefaults only (AppModel.swift), for the app's own sync progress:
+	reason CA92.1, access from the app itself. The code was searched for the other four
+	categories (file timestamp, system boot time, disk space, active keyboards): none is used.
+-->
 <plist version="1.0">
 <dict>
 	<key>NSPrivacyTracking</key>
@@ -7,7 +32,56 @@
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
 	<key>NSPrivacyCollectedDataTypes</key>
-	<array/>
+	<array>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeHealth</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeFitness</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDataTypes</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>

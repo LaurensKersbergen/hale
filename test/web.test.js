@@ -27,7 +27,10 @@ const chrome = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/c
 let browser = null;
 if (!skip) {
   try {
-    browser = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), args: ['--no-sandbox'] });
+    // The tests do not call the internet, and neither does the browser they drive. Left to
+    // itself Chrome asks accounts.google.com about a signed-in account when it starts. With
+    // these two flags it goes through no proxy and can find no host but this computer.
+    browser = await chromium.launch({ ...(chrome ? { executablePath: chrome } : {}), args: ['--no-sandbox', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] });
   } catch (err) {
     skip = `No browser could be started: ${String(err.message).split('\n')[0]}`;
   }
@@ -58,9 +61,14 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
 
   await t.test('sign in', async () => {
     await page.goto(app.base + '/');
+    // The papers can be found before signing in.
+    await page.waitForSelector('#owner-key');
+    assert.deepEqual(await page.locator('main .legal a').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), ['/privacy', '/terms', '/security']);
     await page.fill('#owner-key', KEY);
     await page.click('button[type=submit]');
     await page.waitForSelector('.pillar');
+    // Alone on a server of their own: nobody is asked for consent.
+    assert.equal(await page.locator('#data-consent').count(), 0);
   });
 
   // From here on nothing may reach the console: that includes every content security policy violation.
@@ -169,6 +177,54 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     assert.equal(await page.getByRole('button', { name: 'Connect Fitbit' }).count(), 1);
   });
 
+  await t.test('before Google: what Hale reads and how to stop, and nothing is asked until Continue', async () => {
+    let asked = 0;
+    await page.route('**/api/providers/google-health/connect', (route) => {
+      asked++;
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, url: `${app.base}/healthz`, start: `${app.base}/healthz`, redirect_uri: `${app.base}/api/providers/google-health/callback`, expires_in: 600 }) });
+    });
+    await page.getByRole('button', { name: 'Connect Fitbit' }).click();
+    const text = await page.locator('#fitbit-disclosure').innerText();
+    // The three groups are the three read-only scopes the server asks Google for.
+    assert.match(text, /read-only: activity and fitness, health metrics and measurements, and sleep/);
+    assert.match(text, /e-mail address of your Google account/);
+    assert.match(text, /your own database file on this server/);
+    assert.match(text, /How to stop: choose Disconnect/);
+    assert.match(text, /How to delete: .*Forget under Sources.*Delete all health data under Settings/);
+    assert.equal(asked, 0, 'reading the screen sends nobody to Google');
+    await page.locator('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    assert.equal(asked, 0, 'neither does closing it');
+    await page.getByRole('button', { name: 'Connect Fitbit' }).click();
+    const popup = page.waitForEvent('popup');
+    await page.locator('#fitbit-continue').click();
+    await (await popup).close();
+    await page.getByRole('link', { name: 'Open the Google sign-in' }).waitFor();
+    assert.equal(asked, 1);
+    await page.unroute('**/api/providers/google-health/connect');
+  });
+
+  await t.test('the papers are pages of the server, linked from the foot of every page', async () => {
+    await go('settings');
+    assert.deepEqual(await page.locator('footer.foot a').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), ['/privacy', '/terms', '/security']);
+    for (const [path, title] of [['/privacy', 'Privacy statement'], ['/terms', 'Terms of use'], ['/security', 'Security']]) {
+      const res = await page.goto(app.base + path);
+      assert.equal(res.status(), 200);
+      assert.equal(await page.locator('main.doc h1').innerText(), title);
+      // The stylesheet of the page applies: the strict policy did not block it.
+      assert.equal(await page.locator('main.doc').evaluate((el) => getComputedStyle(el).maxWidth), '720px');
+      // While the owner still has decisions to make, the page says it is a draft.
+      const open = (await res.text()).includes('[DECISION');
+      assert.equal(await page.getByText('Draft: not final').count(), open ? 1 : 0, path);
+      assert.equal(await page.locator('main.doc script').count(), 0);
+    }
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto(app.base + '/privacy');
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375, 'the privacy statement fits a phone');
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await go('');
+  });
+
   await t.test('phone width: no sideways scrolling anywhere', async () => {
     await page.setViewportSize({ width: 375, height: 800 });
     for (const route of ['', 'data', 'sources', 'connections', 'settings']) {
@@ -208,6 +264,10 @@ test('several people: the admin invites, a member joins and sees only their own 
   let link = null;
   await t.test('the admin sees People in Settings and makes an invitation', async () => {
     await admin.goto(`${base}/#key=${KEY}`);
+    // The first step says what the app sends: every kind the person allows, not "a few".
+    const lead = await admin.locator('.onboarding .lead').innerText();
+    assert.match(lead, /every kind of measurement you allow on the Health permission screen/);
+    assert.doesNotMatch(lead, /the few|Nothing else leaves/);
     await admin.getByRole('button', { name: 'Skip setup' }).click();
     await admin.goto(`${base}/#/settings`);
     await admin.getByRole('heading', { name: 'People' }).waitFor();
@@ -228,7 +288,21 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.equal(await member.inputValue('#join-code'), link.split('#join=')[1]);
     assert.equal(new URL(member.url()).hash, '', 'the code is taken out of the address bar');
     watch(member);
+    // The screen says what is stored, links to the papers, and says how consent is taken back.
+    const told = await member.locator('main').innerText();
+    assert.match(told, /What Hale stores for you on this server/);
+    assert.match(told, /every kind you allow in Apple Health/);
+    assert.match(told, /take your consent back at any time by removing your account under Settings/);
+    assert.deepEqual(await member.locator('.consent-data a').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), ['/privacy', '/terms']);
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    // The box is not ticked for them, and without it nobody joins.
+    assert.equal(await member.isChecked('#join-consent'), false);
     await member.fill('#join-name', 'Mila');
+    await member.getByRole('button', { name: 'Join' }).click();
+    await member.getByText('Hale stores health data only with your consent. Tick the box to agree.').waitFor();
+    assert.equal(await member.getByText('Save this key now.').count(), 0);
+    assert.equal((await (await admin.request.get(`${base}/api/admin/users`)).json()).users.length, 1);
+    await member.check('#join-consent');
     await member.getByRole('button', { name: 'Join' }).click();
     await member.getByText('Save this key now.').waitFor();
     const key = await member.locator('.field-box code').innerText();
@@ -244,6 +318,11 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.fill('#owner-key', key);
     await member.click('button[type=submit]');
     await member.waitForSelector('.shell');
+    // They agreed when they joined, so they are not asked again.
+    assert.equal(await member.locator('#data-consent').count(), 0);
+    const me = await (await member.request.get(`${base}/api/me`)).json();
+    assert.equal(me.consent.needed, false);
+    assert.equal(typeof me.consent.given_at, 'number');
   });
 
   await t.test('a member has no People part, and can remove their own account', async () => {
@@ -253,6 +332,26 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.equal(await member.getByRole('heading', { name: 'People' }).count(), 0);
     assert.equal(await member.locator('#remove-account').count(), 1);
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+  });
+
+  await t.test('the admin, no longer alone, is asked for consent once', async () => {
+    await admin.reload();
+    await admin.waitForSelector('#data-consent');
+    assert.equal(await admin.locator('.shell').count(), 0, 'nothing else is shown until they answer');
+    assert.equal(await admin.isChecked('#data-consent'), false);
+    await admin.locator('#consent-continue').click();
+    await admin.getByText('Hale stores health data only with your consent. Tick the box to agree.').waitFor();
+    assert.equal((await (await admin.request.get(`${base}/api/me`)).json()).consent.needed, true);
+    await admin.check('#data-consent');
+    await admin.locator('#consent-continue').click();
+    await admin.waitForSelector('.shell');
+    assert.equal((await (await admin.request.get(`${base}/api/me`)).json()).consent.needed, false);
+    await admin.reload();
+    await admin.waitForSelector('.shell');
+    assert.equal(await admin.locator('#data-consent').count(), 0, 'asked once');
+    // The record can be read back where the person manages their account.
+    await admin.goto(`${base}/#/settings`);
+    assert.match(await admin.locator('#consent-record').innerText(), /^You agreed to the storing of your health data on \w+ \d+, \d{4}, with version \S+ of the privacy statement\.$/);
   });
 
   await t.test('a lost key: the admin makes a reset code, the member trades it for a new key and sees that it was replaced', async () => {
@@ -328,7 +427,7 @@ test('several people: the admin invites, a member joins and sees only their own 
   });
 
   await t.test('the admin sees the new person and removes them after a confirmation', async () => {
-    await admin.reload();
+    await admin.goto(`${base}/#/settings`);
     await admin.getByText('Mila').waitFor();
     assert.equal(await admin.getByText('Invitation, not used yet').count(), 0);
     admin.once('dialog', (d) => d.accept());
@@ -451,3 +550,59 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
 });
 
 test.after(() => browser?.close());
+
+test('consent for health data comes first: before the page, and before an agent is approved', { skip: skip || false }, async (t) => {
+  // Run as a service: the one person here is asked too, and has not answered yet.
+  const db = openDb(':memory:');
+  const auth = createAuth(db, KEY);
+  const send = auth.createToken('iPhone', 'write').token;
+  const server = createServer(createApp({ db, auth, hosted: true }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    server.close();
+  });
+  const failed = [];
+  page.on('response', (res) => res.status() >= 400 && res.status() !== 401 && failed.push(`${res.status()} ${new URL(res.url()).pathname}`));
+  page.on('pageerror', (e) => failed.push(String(e)));
+
+  const redirect = `${base}/healthz`;
+  const registered = await (await fetch(`${base}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Reader', redirect_uris: [redirect] }) })).json();
+  const query = new URLSearchParams({ response_type: 'code', client_id: registered.client_id, redirect_uri: redirect, state: 's', code_challenge: createHash('sha256').update(randomBytes(32).toString('base64url')).digest('base64url'), code_challenge_method: 'S256', resource: `${base}/mcp` });
+
+  await t.test('an agent asks: the person signs in and is asked for consent, not for approval', async () => {
+    await page.goto(`${base}/oauth/authorize?${query}`);
+    await page.fill('#owner-key', KEY);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('#data-consent');
+    assert.equal(await page.locator('#consent-approve').count(), 0, 'no agent is approved before consent');
+    assert.match(await page.locator('main').innerText(), /Deleting all health data under Settings removes the data, and keeps the record that you agreed/);
+    // The server holds off meanwhile: a phone is refused and nothing is stored.
+    const refused = await fetch(`${base}/ingest`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${send}` }, body: JSON.stringify({ samples: [{ metric: 'steps', start: new Date(Date.now() - 7200_000).toISOString(), end: new Date(Date.now() - 3600_000).toISOString(), value: 100 }] }) });
+    assert.equal(refused.status, 403);
+    assert.equal(db.get('SELECT COUNT(*) AS n FROM samples').n, 0);
+  });
+
+  await t.test('after agreeing, the approval screen for the agent follows', async () => {
+    await page.check('#data-consent');
+    await page.locator('#consent-continue').click();
+    await page.waitForSelector('#consent-approve');
+    assert.equal(await page.locator('#consent-client').innerText(), 'Reader');
+    assert.equal((await (await page.request.get(`${base}/api/me`)).json()).consent.needed, false);
+  });
+
+  await t.test('without an agent waiting, the page itself follows the consent screen', async () => {
+    db.run("DELETE FROM settings WHERE key = 'consent'");
+    await page.goto(`${base}/`);
+    await page.waitForSelector('#data-consent');
+    assert.equal(await page.locator('.shell').count(), 0);
+    await page.check('#data-consent');
+    await page.locator('#consent-continue').click();
+    await page.waitForSelector('.shell, .onboarding');
+  });
+
+  await t.test('the page asked the server for nothing it refuses', () => assert.deepEqual(failed, []));
+});

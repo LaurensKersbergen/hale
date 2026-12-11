@@ -432,6 +432,9 @@ export function ingest(db, body, opts = {}) {
     });
   });
 
+  // Records the source deleted must not stay behind in the write-ahead log.
+  if (removed) db.foldLog();
+
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
   left.sort();
   const span = left[0] === left.at(-1) ? `on ${left[0]}` : `from ${left[0]} to ${left.at(-1)}`;

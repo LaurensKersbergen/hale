@@ -3,15 +3,19 @@
 // could not reach the database.
 import { PROVIDER, syncGoogleHealth } from './providers/google-health.js';
 import { NAPS_LEVEL, napBackfillSteps } from './aggregate.js';
+import { UPGRADED_AT, removeUpgradeCopy } from './db.js';
 import { startJob } from './jobs.js';
 import { retentionDays, retentionSteps } from './retention.js';
 
 const HOUR = 3600_000;
 
 // Housekeeping on the archive, as jobs that work in slices between requests: once, the day
-// values that are new in this version; every time, what is older than the owner keeps.
+// values that are new in this version; every time, what is older than the owner keeps, and
+// the copy from before an upgrade once it has had its time.
 // The jobs run one after the other (jobs.js), never in turns.
 export function upkeep(db, start = startJob) {
+  // The copy from before an upgrade is taken away once it is two weeks old.
+  removeUpgradeCopy(db.path, { upgradedAt: db.getSetting(UPGRADED_AT, null) });
   const started = [];
   if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('tell naps apart in stored nights', napBackfillSteps(db)));
   if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));
@@ -28,7 +32,9 @@ export function upkeep(db, start = startJob) {
 //           before it goes on to the next, and how many people are fetched for at the same
 //           time. One slow account then does not keep the others waiting. A fetch that runs
 //           over its time is not stopped; it finishes on its own.
-export function startScheduler({ db, people = null, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000, budget = 10 * 60_000, together = 2 }) {
+//   allowed(user)  false for a person nothing may be fetched for: someone who is asked for
+//           consent for health data and has not given it. Their fetch is skipped, every round.
+export function startScheduler({ db, people = null, secrets, allowed = () => true, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000, budget = 10 * 60_000, together = 2 }) {
   let timer = null;
   let upkeepTimer = null;
   let running = false;
@@ -51,7 +57,8 @@ export function startScheduler({ db, people = null, secrets, log = console.log, 
         outcome = 'failed';
       };
       await each(
-        async (db) => {
+        async (db, user) => {
+          if (!allowed(user)) return;
           // A connection that needs a new sign-in is left alone: asking every hour changes nothing.
           if (!connected(db)) return;
           const result = await sync({ db, secrets, cause: 'schedule' });
