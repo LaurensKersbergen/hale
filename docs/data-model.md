@@ -2,7 +2,7 @@
 
 Hale is an archive with views on top. Everything a source sends is kept; the briefing is one view that reads nine of the metrics.
 
-One SQLite file per person. The admin's file is `data/hale.db`; everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server makes up. Nothing is shared between files, so removing a person is removing a file. Every file has the same tables; this version changes nothing in them (the schema version stays 3).
+One SQLite file per person. The admin's file is `data/hale.db`; everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server makes up. Nothing is shared between files, so removing a person is removing a file. Every file has the same tables. Version 2.5 adds two, `oauth_grants` and `oauth_tokens`, and changes nothing in the others (the schema version stays 3).
 
 ## Tables
 
@@ -21,7 +21,9 @@ One SQLite file per person. The admin's file is `data/hale.db`; everyone who joi
 | `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `skipped` (readings left out because their day value is frozen), `window_start`, `window_end`, `error`, `raw_id` |
 | `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`). Parsing can be redone from it |
 | `connections` | An account at a provider that Hale fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
-| `tokens`, `settings` | Keys of agents and sources (hashed), and settings |
+| `tokens`, `settings` | Keys of agents and sources (hashed), and settings. `key_in_link` (`on` unless set to `off`) says whether a key may be part of a link, an agent link or a send link |
+| `oauth_grants` | An agent this person approved through OAuth sign-in: `client_id`, `client_name` (what the app called itself), `resource` (the MCP address its tokens are for), `scope` (`read`), `created`, `last_used` |
+| `oauth_tokens` | The tokens of a grant: `hash` (SHA-256, never the token), `grant_id`, `kind` (`access` or `refresh`), `expires`, `spent` (when a refresh token was traded in) |
 
 Rules that keep the numbers honest:
 
@@ -33,7 +35,7 @@ Rules that keep the numbers honest:
 
 ## What a source can send
 
-`POST /ingest/<send-key>` (or `/ingest` with `Authorization: Bearer <send-key>`), JSON. Every part is optional. Sending the same thing again is safe.
+`POST /ingest/<send-key>` (or `/ingest` with `Authorization: Bearer <send-key>`, the only way once links with a key in them are turned off), JSON. Every part is optional. Sending the same thing again is safe.
 
 ```json
 {
@@ -75,6 +77,10 @@ A source that stops for good says so with `DELETE /api/token` and its own key: t
 
 Payloads that arrive through a send link are stored in `raw`. What the owner uploads by hand (an export file) is not: the file itself is the original.
 
+## Agents that signed in
+
+A grant is one agent that one person approved. It lives in that person's own file, in `oauth_grants`, with its tokens as hashes in `oauth_tokens`, so removing a person or their account removes their grants with the file. An access token works for an hour and a refresh token for sixty days. A refresh token that was traded in stays in the table, marked `spent`, until its time is over: that is how a second use is noticed, and a second use deletes the grant and all its tokens. Tokens past their time are deleted when the person's grants are next touched, and a grant without a usable token goes with them. On a server with several people each token hash is also in `token_index` (see below), with its end time, so a request finds the right file; the row leaves the index when the token does. Clients that registered themselves are not a person's: they are in `oauth_clients` (`client_id`, `name`, `redirect_uris`, `created`, `approved`), in `data/system.db` when the server has several people and in `data/hale.db` otherwise. A client that is a metadata document is not stored at all; it is fetched and remembered in memory. Authorization codes are never written to disk: they live in memory for sixty seconds, as hashes.
+
 ## Several people
 
 Who is on the server is kept apart from anyone's data, in `data/system.db`:
@@ -83,12 +89,15 @@ Who is on the server is kept apart from anyone's data, in `data/system.db`:
 | --- | --- |
 | `users` | `id` (never used twice), `slug` (the folder under `users/`), `name`, `role` (`admin` or `member`), `key_hash` (SHA-256 of a member's key; empty for the admin, whose key is `OWNER_KEY`), `created`, `removed` |
 | `invitations` | `code_hash`, `created`, `expires` (seven days later), `used_by`, `used_at` |
-| `token_index` | `hash` of an agent key, send key or pairing code, and the `user_id` it belongs to. It only says which file to look in; whether a key is valid is decided by the `tokens` table in that person's own file |
+| `token_index` | `hash` of an agent key, send key, pairing code or OAuth token, and the `user_id` it belongs to. It only says which file to look in; whether a key or token is valid is decided by the `tokens` and `oauth_tokens` tables in that person's own file |
+| `oauth_clients` | OAuth clients that registered themselves. Known to the server, not to one person; a client gives no access until a person approves it. `address` is where it registered from (an IPv6 address as its /64), for the limit per address |
 | `meta` | the secret that members' sessions are signed with. It is not made from `OWNER_KEY`, so the admin's key cannot make a member's session |
 
-How a request finds its database: a session cookie names the person; an agent key, send key or pairing code is looked up in `token_index` and then checked in that person's file. The request is answered from that one file. No address takes a person's id or name to read data. The only thing the server reads from a member's file for someone else is the time of the last delivery, for the admin's list of people.
+How a request finds its database: a session cookie names the person; an agent key, send key, pairing code or OAuth token is looked up in `token_index` and then checked in that person's file. The request is answered from that one file. No address takes a person's id or name to read data. The only thing the server reads from a member's file for someone else is the time of the last delivery, for the admin's list of people.
 
-Removing a person (`DELETE /api/admin/users` by the admin, `DELETE /api/account` by the person) deletes their folder and their rows in `token_index`, and empties the name and key hash in `users`. The row itself stays so the id is not handed out again. Keys made on an install from before this version are put in `token_index` at the first start; nothing else is migrated.
+Removing a person (`DELETE /api/admin/users` by the admin, `DELETE /api/account` by the person) deletes their folder and their rows in `token_index`, and empties the name and key hash in `users`. The row itself stays so the id is not handed out again. Keys made on an install from before this version are put in `token_index` at the first start; nothing else is migrated. The same happens at every start for keys and OAuth tokens that are in a file but not in the index, which is what makes a file put back from a backup work again.
+
+A member who lost their key gets a reset code from the admin (`POST /api/admin/users/reset`), kept as a hash in `key_resets` for 24 hours. Redeeming it (`POST /api/reset`) replaces the `key_hash` in `users` with that of a key the server makes and shows once. Sessions are signed over that hash, so the old ones end with it. Every replacement gets a row in `key_changes` (when, and `reset` or `self`), which the member sees in `/api/me`. A member changes their own key with `POST /api/account/key`. Both take `end_agents`: when true, the rows in `tokens`, `oauth_grants` and `oauth_tokens` in the member's file are removed, with their entries in `token_index`, and the answer has `ended: { keys, agents }`. It is true for a reset unless `false` is sent, and false for a member's own change unless `true` is sent.
 
 **The limit.** This separates accounts from each other, the admin's included. It does not protect against whoever runs the server: the files in `data/` are ordinary SQLite files, readable by anyone with access to the disk or to a copy of it, and the master key next to them opens the stored provider sign-ins.
 

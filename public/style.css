@@ -364,3 +364,8 @@ table.values thead th { position: sticky; top: 0; background: var(--surface); fo
 .login .check { justify-content: center; }
 .hint .link { font-size: inherit; text-decoration: underline; }
 .login-wide .field-box code { white-space: normal; overflow-wrap: anywhere; }
+
+/* The screen where a person approves an agent. */
+.consent .lead { overflow-wrap: anywhere; }
+.consent-facts { display: grid; gap: 8px; text-align: left; overflow-wrap: anywhere; }
+.consent-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }

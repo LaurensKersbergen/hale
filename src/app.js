@@ -12,6 +12,9 @@ import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
 import { handleMcp } from './mcp.js';
+import { createDocumentClients } from './client-metadata.js';
+import { ACCESS_RE, createClients, createGrants } from './oauth.js';
+import { createOAuth } from './routes/oauth.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
 import { clampDays, metricsTable, today, workouts } from './query.js';
@@ -34,6 +37,11 @@ const SLOW_MS = 2000;
 // Requests per minute for one key or one signed-in person. A phone sending years of history
 // stays far below this; a client that runs wild does not.
 const REQUESTS_PER_MINUTE = 6000;
+// Requests per minute from one address to the sign-in addresses for agents, which anyone can
+// call. Registering a client writes to the database, so it gets less.
+// "document" counts the times one address makes this server fetch a client metadata document.
+const OAUTH_PER_MINUTE = { discovery: 120, authorize: 60, token: 60, register: 10, document: 10 };
+const KEY_LINKS_OFF = 'Links with a key in them are turned off here.';
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -88,6 +96,30 @@ async function readJson(req, limit = MAX_BODY) {
 }
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+// What a Host header may hold: a name, an IPv4 address or an IPv6 address in brackets, with
+// or without a port. Anything else is not used to build an address from.
+const HOST_RE = /^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*\.?|\[[0-9a-f:.]{2,45}\])(?::\d{1,5})?$/i;
+export const validHost = (host) => typeof host === 'string' && host.length <= 255 && HOST_RE.test(host);
+// True for a host that is this computer or on the local network: the places where a server
+// without a public address is used.
+export function localHost(host) {
+  if (!validHost(host)) return false;
+  const name = host.replace(/:\d+$/, '').toLowerCase();
+  if (name.startsWith('[')) return name === '[::1]' || /^\[f[cd][0-9a-f]{2}:/.test(name) || /^\[fe[89ab][0-9a-f]:/.test(name);
+  // An address is judged as an address, whole: "10.evil.example" is a name, not 10.0.0.0/8.
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.?$/.exec(name);
+  if (v4) return v4.slice(1).every((part) => Number(part) <= 255) && (isLoopback(name) || isPrivate(name));
+  if (/^[\d.]+$/.test(name)) return false;
+  return name === 'localhost' || !name.includes('.') || /\.(local|lan|home|internal|localhost)$/.test(name);
+}
+// True for the address at the other end of a connection when that is this computer or the
+// local network. Unlike the Host header, the caller does not get to write this one.
+export function localAddress(address) {
+  const a = String(address ?? '').toLowerCase().replace(/%.*$/, '');
+  const v4 = /^(?:::ffff:)?(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(a)?.[1];
+  if (v4) return /^127\./.test(v4) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(v4);
+  return a === '::1' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a);
+}
 const isPrivate = (host) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) || /\.(local|lan|home|internal)$/.test(host) || !host.includes('.');
 
 // "this-device": only this computer; "network": devices on the same network; "public": anywhere.
@@ -106,14 +138,18 @@ export function lanAddress(interfaces = networkInterfaces()) {
 
 // An install of one person: the same database and keys for every request.
 function installOfOne(db, auth) {
-  const handle = () => ({ db, auth, user: null, release() {} });
+  const grants = createGrants(db);
+  const handle = () => ({ db, auth, grants, user: null, release() {} });
   return {
     multi: false,
+    clients: createClients(db),
     login: (key, client) => auth.login(key, client),
     endSession: (cookie) => auth.endSession(cookie),
-    identify: ({ token, cookie }) => ({ ...handle(), owner: auth.validSession(cookie), token: auth.checkToken(token) }),
+    // resource is set only where an OAuth access token may be used: the MCP address.
+    identify: ({ token, cookie, resource = null }) => ({ ...handle(), owner: auth.validSession(cookie), token: auth.checkToken(token) || (resource ? grants.checkAccess(token, resource) : null) }),
     redeemPairing: (code, name, now, client) => auth.redeemPairing(code, name, now, client),
     acquireById: handle,
+    acquireByToken: handle,
   };
 }
 
@@ -124,9 +160,21 @@ function installOfOne(db, auth) {
 //               anyone can write that header, so it is off unless asked for. server.js asks
 //               for it when TRUST_PROXY=1, and on Railway unless TRUST_PROXY=0.
 //   rateLimit   requests per minute for one key or one signed-in person
-export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE }) {
+//   oauthRateLimit  requests per minute from one address to the sign-in addresses for agents:
+//               { discovery, authorize, token, register }
+//               { discovery, authorize, token, register, document }
+//   oauthMaxCodes  how many sign-in codes may wait to be traded in at once
+//   clientDocuments  looks up an OAuth client by the address of its metadata document
+//
+// Without publicUrl the server only knows its address from the Host header, which the caller
+// writes. That is fine on this computer and on the local network, when the connection itself
+// comes from there too. For any other host or caller, and always behind a proxy (trustProxy),
+// agents cannot sign in until publicUrl is set (server.js: PUBLIC_URL).
+export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, oauthMaxCodes = undefined, clientDocuments = createDocumentClients() }) {
   const people = accounts || installOfOne(db, auth);
   const limiter = createRateLimiter({ max: rateLimit });
+  const oauthLimits = { ...OAUTH_PER_MINUTE, ...oauthRateLimit };
+  const oauthLimiters = Object.fromEntries(Object.entries(oauthLimits).map(([kind, max]) => [kind, createRateLimiter({ max })]));
   // Wrong keys given to remove an account are counted like wrong sign-ins.
   const accountGate = createFailureGate();
 
@@ -134,11 +182,20 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   // the last entry is the one the nearest proxy wrote.
   const clientAddress = (req) => (trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress || 'unknown';
 
+  // The header that says the caller used HTTPS is written by a proxy, or by anyone when
+  // there is none. Like the caller's address, it is believed only behind a proxy.
   const baseUrl = (req) => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '');
-    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http';
+    if (!validHost(req.headers.host)) throw new HttpError(400, 'The Host header of this request is not a host name.');
+    const proto = trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',').pop().trim() === 'https' ? 'https' : 'http';
     return `${proto}://${req.headers.host}`;
   };
+  // Whether agents can sign in on the address this request came in on. Without a public
+  // address that is only so for a request that really is local: the Host header names this
+  // computer or the local network, and so does the connection it came over. The header alone
+  // proves nothing, because the caller writes it. Behind a proxy every connection comes from
+  // the proxy, so there the server has to be told its address.
+  const oauthServed = (req) => Boolean(publicUrl) || (!trustProxy && localHost(req.headers.host) && localAddress(req.socket.remoteAddress));
 
   // The address the phone should use. A browser on the server itself says "localhost", which a phone
   // cannot reach, so pairing falls back to this machine's address on the local network.
@@ -168,7 +225,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     try {
       host = new URL(origin).host;
     } catch {}
-    const own = [req.headers.host, req.headers['x-forwarded-host'], publicUrl && new URL(publicUrl).host];
+    const own = [req.headers.host, trustProxy && req.headers['x-forwarded-host'], publicUrl && new URL(publicUrl).host];
     if (!host || !own.includes(host)) throw new HttpError(403, 'Cross-origin request refused.');
   };
 
@@ -183,6 +240,31 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     res.end(payload);
   };
 
+  const page = (res) => send(res, 200, readFileSync(PUBLIC_DIR + STATIC['/'][0], 'utf8'), { 'Content-Type': STATIC['/'][1], 'Cache-Control': 'no-cache' });
+  const oauth = createOAuth({
+    people,
+    baseUrl,
+    served: oauthServed,
+    send,
+    readBody,
+    HttpError,
+    maxCodes: oauthMaxCodes,
+    documents: clientDocuments,
+    page,
+    addressOf: clientAddress,
+    take(kind, req) {
+      const wait = oauthLimiters[kind].take(clientAddress(req));
+      if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
+    },
+  });
+
+  // Ends a member's agent keys, send keys and connected agents, and the sign-in codes that
+  // still wait to be traded in. Answers how many keys and agents that were.
+  const endAccess = (user) => {
+    oauth.dropCodes(user.id);
+    return people.endAccess(user);
+  };
+
   async function route(req, res) {
     const url = new URL(req.url, 'http://local');
     // Every /api/... route also answers under /api/v1/...
@@ -192,13 +274,15 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // Who this request is from, worked out once. With it comes that person's database, which
     // is the only one this request gets to see.
     let who = null;
-    const identify = (_req, pathToken) => {
+    // oauth: this address also takes an access token an agent got by signing in.
+    const identify = (_req, pathToken, { oauth: tokens = false } = {}) => {
       if (who) return who;
       // Some agent platforms add "Bearer" themselves and some send the value as typed, so the
       // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
       const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
       const cookie = /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
-      who = people.identify({ token: pathToken || bearer, cookie });
+      // An access token is only looked at in the header, and only for the address it was made for.
+      who = people.identify({ token: pathToken || bearer, cookie, resource: tokens && !pathToken ? oauth.resourceOf(req) : null });
       // The database is given back when the answer is out, also when it is a long download.
       if (res.writableFinished || res.destroyed) who.release();
       else res.once('close', who.release);
@@ -225,15 +309,29 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // --- agents: MCP -------------------------------------------------------
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
     if (mcp) {
+      // Whoever comes without a valid key or token is told where signing in starts.
+      const reader = () => {
+        try {
+          need(identify(req, mcp[1], { oauth: true }), 'read');
+        } catch (err) {
+          if (err.status === 401) err.headers = { 'WWW-Authenticate': oauth.challenge(req, !mcp[1] && ACCESS_RE.test(/(\S+)\s*$/.exec(req.headers.authorization || '')?.[1] || '')) };
+          throw err;
+        }
+        // A person can turn off keys in the link: such a link ends up in the logs of the host.
+        if (mcp[1] && who.db.getSetting('key_in_link', 'on') === 'off') {
+          throw new HttpError(403, `${KEY_LINKS_OFF} Use the MCP address without the key and sign in, or send the key in an Authorization header.`);
+        }
+        return who;
+      };
       // The same link also answers anything that simply opens it (a browser, curl, an agent that
       // fetches pages) with the briefing as text. MCP clients ask for an event stream here.
       if (method === 'GET' && !/text\/event-stream/i.test(req.headers.accept || '')) {
-        const { db } = need(identify(req, mcp[1]), 'read');
+        const { db } = reader();
         const text = buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }).text;
         return send(res, 200, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
-      const { db } = need(identify(req, mcp[1]), 'read');
+      const { db } = reader();
       const out = handleMcp(db, await readJson(req));
       return out == null ? send(res, 202, null) : send(res, 200, out);
     }
@@ -244,6 +342,10 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     if (method === 'POST' && source) {
       const { db } = need(identify(req, source[1]), 'write');
       if (!who.token) sameOrigin(req);
+      // The switch is for every link with a key in it, a send link as much as an agent link.
+      if (source[1] && db.getSetting('key_in_link', 'on') === 'off') {
+        throw new HttpError(403, `${KEY_LINKS_OFF} Send to the address without the key, with the key in an Authorization header: "Bearer <send key>".`);
+      }
       // The send link names the provider; the sender may say what kind of delivery this is.
       const header = (name) => String(req.headers[name] || '').slice(0, 64);
       const kind = header('x-hale-sync-type');
@@ -339,6 +441,28 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(res, 201, { ok: true, name: result.user.name, key: result.key });
     }
 
+    // --- a lost key: trade a reset code from the admin for a new key -------------------
+    // Answers with the new key, once, to whoever holds the code. The key is made here; the
+    // admin never sees it. Every session of the member ends, and the member's page says
+    // from then on that the key was replaced.
+    // Every agent key, send key and connected agent of the member ends too, unless the body
+    // says "end_agents": false. A key is reset because it was lost or someone else had it,
+    // and whoever had it may have made a key or approved an agent that would outlive the reset.
+    if (method === 'POST' && path === '/api/reset') {
+      if (!people.multi) throw new HttpError(404, 'This server has one person, who signs in with the owner key. It is saved on the server in data/owner-key.');
+      sameOrigin(req);
+      const { code, end_agents: endAgents = true } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      if (typeof endAgents !== 'boolean') throw new HttpError(400, 'end_agents must be true or false.');
+      const result = people.redeemReset(code, clientAddress(req));
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
+      if (result.error) throw new HttpError(401, 'This reset code is wrong, used or has expired.');
+      logger.info('a reset code was redeemed');
+      return send(res, 200, { ok: true, name: result.user.name, key: result.key, ...(endAgents ? { ended: endAccess(result.user) } : {}) });
+    }
+
+    // --- agents signing in through OAuth ----------------------------------------
+    if (await oauth.handle({ req, res, url, path, method, identify, need, readJson, sameOrigin })) return;
+
     // --- everything outside the core ------------------------------------------
     const ctx = {
       req, res, url, path, method, secrets, send, need, identify, readJson, sameOrigin, baseUrl, HttpError, hold,
@@ -366,10 +490,42 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
 
     // --- the signed-in person: management ---------------------------------------
     if (path.startsWith('/api/')) {
-      const { db, auth, user } = need(identify(req), 'owner');
+      const { db, auth, grants, user } = need(identify(req), 'owner');
       if (method !== 'GET') sameOrigin(req);
 
-      if (method === 'GET' && path === '/api/me') return send(res, 200, user ? { name: user.name, role: user.role } : { name: 'Owner', role: 'admin' });
+      // key_changes: every time this member's key was replaced, newest first, and how:
+      // "reset" with a reset code from the admin, "self" by the member. key_replaced is the
+      // time of the latest one. Whoever got in with a reset code cannot take this away.
+      if (method === 'GET' && path === '/api/me') {
+        if (!user) return send(res, 200, { name: 'Owner', role: 'admin' });
+        if (user.role !== 'member') return send(res, 200, { name: user.name, role: user.role });
+        const changes = people.keyChanges(user.id);
+        // Only there when there is something to look at.
+        return send(res, 200, changes.length ? { name: user.name, role: user.role, key_replaced: changes[0].at, key_changes: changes } : { name: user.name, role: user.role });
+      }
+
+      // A member replaces their own key. It asks for the key they have, so an open browser
+      // tab is not enough. The new key is made here and shown once. Every session ends with
+      // the old key; this browser gets a new one.
+      if (method === 'POST' && path === '/api/account/key') {
+        if (!user || user.role === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
+        // With "end_agents": true every agent key, send key and connected agent ends as well.
+        const { key, end_agents: endAgents = false } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        if (typeof endAgents !== 'boolean') throw new HttpError(400, 'end_agents must be true or false.');
+        const client = clientAddress(req);
+        const own = accountGate.blocked(client);
+        if (own) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own) });
+        if (!people.ownKey(user, key)) {
+          const wait = accountGate.wait(client);
+          if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
+          accountGate.fail(client);
+          throw new HttpError(401, 'That is not your key. Nothing was changed.');
+        }
+        const made = people.changeKey(user);
+        const session = people.login(made.key, clientAddress(req));
+        const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
+        return send(res, 200, { ok: true, key: made.key, ...(endAgents ? { ended: endAccess(made.user) } : {}) }, { 'Set-Cookie': `hale_session=${session.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${session.maxAge}${secure}` });
+      }
 
       // A person removes their own account and everything stored for them. It asks for
       // their key again, so an open browser tab is not enough.
@@ -404,6 +560,24 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           if (!done) throw new HttpError(404, 'There is no such person.');
           return send(res, 200, { ok: true });
         }
+        // A member lost their key: a reset code, shown once, that works once within 24 hours.
+        // The admin never gets a key. Whoever redeems the code on the sign-in screen gets
+        // the new key from the server. An admin who redeems it themselves does get in; the
+        // member is then locked out and sees on their page that the key was replaced.
+        if (method === 'POST' && path === '/api/admin/users/reset') {
+          const { id } = await readJson(req);
+          if (!Number.isInteger(id)) throw new HttpError(400, 'id must be the number of a person from the list.');
+          const made = people.createReset(id);
+          if (made === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
+          if (!made) throw new HttpError(404, 'There is no such person.');
+          logger.info('a reset code was made for a member');
+          return send(res, 201, { ok: true, id: made.id, name: made.name, code: made.code, expires: made.expires });
+        }
+        if (method === 'DELETE' && path === '/api/admin/users/reset') {
+          const { id } = await readJson(req);
+          if (!Number.isInteger(id) || !people.withdrawReset(id)) throw new HttpError(404, 'There is no reset code to withdraw.');
+          return send(res, 200, { ok: true });
+        }
         if (method === 'GET' && path === '/api/admin/invitations') return send(res, 200, { invitations: people.listInvitations() });
         if (method === 'POST' && path === '/api/admin/invitations') {
           const made = people.createInvitation();
@@ -427,6 +601,9 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           coverage,
           workouts: w,
           tokens: auth.listTokens(),
+          // Agents that signed in through OAuth, and whether a key may still be part of a link.
+          agents: grants.list(),
+          key_in_link: db.getSetting('key_in_link', 'on'),
           targets: getTargets(db),
           ios_app_url: iosAppUrl,
           schema_version: db.getSetting('schema_version', null),
@@ -495,8 +672,14 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         db.setSetting('raw_storage', enabled ? 'on' : 'off');
         return send(res, 200, { ok: true, raw_storage: enabled ? 'on' : 'off' });
       }
+      if (method === 'PUT' && path === '/api/key-in-link') {
+        const { enabled } = await readJson(req);
+        if (typeof enabled !== 'boolean') throw new HttpError(400, 'enabled must be true or false.');
+        db.setSetting('key_in_link', enabled ? 'on' : 'off');
+        return send(res, 200, { ok: true, key_in_link: enabled ? 'on' : 'off' });
+      }
       if (method === 'DELETE' && path === '/api/tokens') {
-        return send(res, 200, { ok: true, revoked: auth.revokeAllTokens() });
+        return send(res, 200, { ok: true, revoked: auth.revokeAllTokens() + grants.revokeAll() });
       }
       if (method === 'POST' && path === '/api/pairing') {
         const { code, expires_in } = auth.createPairing();
@@ -524,7 +707,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   }
 
   // The path of a request as it may appear in a log: never the part that can hold a key.
-  const safePath = (req) => new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[rw]_[\w-]+/, 'hale_***');
+  const safePath = (req) => new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[a-z]+_[\w-]+/, 'hale_***');
   const accessLog = process.env.ACCESS_LOG || 'slow';
 
   return async function handler(req, res) {

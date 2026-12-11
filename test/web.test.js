@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -254,6 +255,78 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
   });
 
+  await t.test('a lost key: the admin makes a reset code, the member trades it for a new key and sees that it was replaced', async () => {
+    await admin.reload();
+    await admin.getByText('Mila').waitFor();
+    let asked = '';
+    admin.once('dialog', (d) => {
+      asked = d.message();
+      d.accept();
+    });
+    await admin.getByRole('button', { name: 'Reset code for Mila' }).click();
+    await admin.getByText('It works once, for 24 hours, and is shown only now.').waitFor();
+    assert.match(asked, /Nothing changes for them until the code is redeemed\. Whoever redeems it gets their new key/);
+    // The admin is told what the code can do in the wrong hands, their own included.
+    await admin.getByText('If you redeemed it yourself, you would be signed in as Mila. They would notice').waitFor();
+    const code = await admin.locator('dialog .field-box code').innerText();
+    assert.match(code, /^[A-Z0-9]{5}(-[A-Z0-9]{5}){3}$/);
+    assert.equal(await admin.locator('dialog').getByText('hale_u_').count(), 0, 'the admin gets a code, never a key');
+    await admin.getByRole('button', { name: 'Close' }).click();
+    await admin.getByText('reset code open').waitFor();
+
+    // The member is still signed in: nothing changed yet. They sign out and use the code.
+    await member.reload();
+    await member.getByText('Signed in as Mila').waitFor();
+    await member.getByText('Replace the key you sign in with.').waitFor();
+    await memberContext.clearCookies();
+    await member.goto(base + '/');
+    await member.locator('#show-reset').click();
+    await member.getByRole('heading', { name: 'I lost my key' }).waitFor();
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await member.fill('#reset-code', 'AAAAA-AAAAA-AAAAA-AAAAA');
+    await member.getByRole('button', { name: 'Get a new key' }).click();
+    await member.getByText('That code is not right, was used already or has expired.').waitFor();
+    await member.fill('#reset-code', code);
+    // Ending every agent key, send key and connected agent is offered, and on unless turned off.
+    await member.getByLabel('Also end every agent key, send key and connected agent').waitFor();
+    assert.equal(await member.isChecked('#reset-end-agents'), true);
+    await member.getByRole('button', { name: 'Get a new key' }).click();
+    await member.getByRole('heading', { name: 'A new key for Mila' }).waitFor();
+    await member.getByText('Save this key now.').waitFor();
+    await member.getByText(/\d+ keys? and \d+ connected agents? were ended\./).waitFor();
+    const fresh = await member.locator('.field-box code').innerText();
+    assert.match(fresh, /^hale_u_[A-Za-z0-9_-]{43}$/);
+    await member.check('#key-saved');
+    await member.locator('#key-continue').click();
+    await member.waitForSelector('.shell');
+    await member.goto(`${base}/#/settings`);
+    await member.locator('#key-replaced').getByText(/^Your key was replaced on .*\d{4} \(with a reset code from the admin\)\. If that was not you/).waitFor();
+    // The notice says what to do and what to check.
+    await member.locator('#key-replaced').getByText(/Change your key now and tick "Also end every agent key, send key and connected agent".*Then look at the keys and connected agents on this page/).waitFor();
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+
+    // The member changes the key themselves, with the one they have.
+    await member.locator('#change-key').click();
+    // Here the same box is a choice, off until ticked.
+    assert.equal(await member.isChecked('#key-end-agents'), false);
+    await member.locator('dialog input[type=password]').fill('not my key');
+    await member.getByRole('button', { name: 'Make a new key' }).click();
+    await member.getByText('That is not your key. Nothing was changed.').waitFor();
+    await member.locator('dialog input[type=password]').fill(fresh);
+    await member.getByRole('button', { name: 'Make a new key' }).click();
+    await member.locator('dialog').getByText('Save this key now.').waitFor();
+    const own = await member.locator('dialog .field-box code').innerText();
+    assert.match(own, /^hale_u_[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(own, fresh);
+    await member.getByRole('button', { name: 'Close' }).click();
+    // Still signed in here, and the page lists both replacements.
+    await member.reload();
+    await member.locator('#key-replaced').getByText(/\(by you, while signed in\)\. Before that on .*\(with a reset code from the admin\)/).waitFor();
+
+    await admin.reload();
+    await admin.getByText(/reset code used/).waitFor();
+  });
+
   await t.test('the admin sees the new person and removes them after a confirmation', async () => {
     await admin.reload();
     await admin.getByText('Mila').waitFor();
@@ -266,6 +339,115 @@ test('several people: the admin invites, a member joins and sees only their own 
   });
 
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/401/.test(p)), []));
+});
+
+test('an agent signs in: the person signs in, sees who asks, approves, and can revoke', { skip: skip || false }, async (t) => {
+  const app = await boot();
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    app.close();
+  });
+  const problems = [];
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+
+  // The app returns to this same computer; the health check stands in for its callback page.
+  const redirect = `${app.base}/healthz`;
+  const NAME = '<b>Bold</b> <img src=x onerror="document.title=1"> Agent';
+  const registered = await (await fetch(`${app.base}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: NAME, redirect_uris: [redirect] }) })).json();
+  const verifier = randomBytes(32).toString('base64url');
+  const query = (state) => new URLSearchParams({ response_type: 'code', client_id: registered.client_id, redirect_uri: redirect, state, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: `${app.base}/mcp` });
+
+  await t.test('not signed in: sign in first, then the request is shown', async () => {
+    await page.goto(`${app.base}/oauth/authorize?${query('state-1')}`);
+    await page.waitForSelector('#owner-key');
+    assert.match(await page.locator('main').innerText(), /An app wants to connect to your data/);
+    await page.fill('#owner-key', KEY);
+    await page.click('button[type=submit]');
+    await page.waitForSelector('#consent-approve');
+  });
+
+  await t.test('the name and the address are shown as text, never as HTML', async () => {
+    assert.equal(await page.locator('#consent-client').innerText(), NAME);
+    assert.equal(await page.locator('#consent-client *').count(), 0);
+    assert.equal(await page.locator('main img[src=x]').count(), 0);
+    assert.equal(await page.title(), 'Hale');
+    assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
+    const text = await page.locator('main').innerText();
+    assert.match(text, /It cannot: change, add or delete anything/);
+    assert.match(text, /runs on the computer your browser is on/);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+  });
+
+  await t.test('refusing tells the app so', async () => {
+    await page.click('#consent-refuse');
+    await page.waitForURL(/\/healthz\?error=access_denied/);
+    assert.equal(new URL(page.url()).searchParams.get('state'), 'state-1');
+  });
+
+  await t.test('approving hands the app a code, and the agent is listed and can be revoked', async () => {
+    await page.goto(`${app.base}/oauth/authorize?${query('state-2')}`);
+    await page.click('#consent-approve');
+    await page.waitForURL(/\/healthz\?code=/);
+    const back = new URL(page.url());
+    assert.deepEqual([...back.searchParams.keys()].sort(), ['code', 'iss', 'state']);
+    assert.equal(back.searchParams.get('state'), 'state-2');
+    const tokens = await (await fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: back.searchParams.get('code'), code_verifier: verifier, client_id: registered.client_id, redirect_uri: redirect }) })).json();
+    const read = () => fetch(`${app.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.access_token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    assert.equal((await read()).status, 200);
+
+    await page.goto(`${app.base}/#/connections`);
+    await page.getByRole('heading', { name: 'Connected agents' }).waitFor();
+    const row = page.locator('#connected-agents .conn');
+    assert.equal(await row.locator('.conn-name').innerText(), NAME);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can only read · connected \w+ \d+, \d{4} · last used just now/);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    page.once('dialog', (d) => d.accept());
+    await row.getByRole('button', { name: /^Revoke/ }).click();
+    await page.getByText('No agent has signed in yet.').waitFor();
+    assert.equal((await read()).status, 401);
+  });
+
+  await t.test('the plain address comes first, the link with a key is the older way, and it can be turned off', async () => {
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    const dialog = page.locator('dialog');
+    assert.equal(await dialog.locator('.field-box code').first().innerText(), `${app.base}/mcp`);
+    assert.equal(await dialog.locator('#key-link').getAttribute('open'), null, 'the older way is folded away');
+    await dialog.getByText('Older way: a link with a key in it').click();
+    assert.match(await dialog.locator('#key-link').innerText(), /shows up in the request logs of whoever hosts this server/);
+    await dialog.getByRole('button', { name: 'Create agent link' }).click();
+    await dialog.getByText('Agent link', { exact: true }).waitFor();
+    const link = await dialog.locator('.field-box code').first().innerText();
+    assert.match(link, /\/mcp\/hale_r_/);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    assert.equal((await fetch(link)).status, 200);
+
+    await page.getByRole('heading', { name: 'Agent keys' }).waitFor();
+    await page.uncheck('#key-in-link');
+    await page.getByText('Saved', { exact: true }).waitFor();
+    assert.equal((await fetch(link)).status, 403);
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    await page.locator('dialog').getByText('Older way: a link with a key in it').click();
+    assert.match(await page.locator('dialog #key-link').innerText(), /Links with a key in them are turned off/);
+    await page.locator('dialog').getByRole('button', { name: 'Create agent link' }).click();
+    await page.locator('dialog').getByText('Authorization header', { exact: true }).waitFor();
+    assert.equal(await page.locator('dialog').getByText('Agent link', { exact: true }).count(), 0);
+  });
+
+  await t.test('a request that cannot be shown says so and connects nothing', async () => {
+    const bad = query('state-3');
+    bad.set('redirect_uri', 'https://evil.example/cb');
+    const res = await page.goto(`${app.base}/oauth/authorize?${bad}`);
+    assert.equal(res.status(), 400);
+    assert.match(await page.locator('body').innerText(), /not one the app registered/);
+  });
+
+  // The stand-in callback and the plain-text refusal are pages without an icon, so the browser
+  // asks for /favicon.ico there and reports the 404. The 401 is the page finding out nobody is
+  // signed in, the 400 the refused request.
+  await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
 });
 
 test.after(() => browser?.close());
