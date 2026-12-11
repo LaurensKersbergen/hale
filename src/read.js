@@ -3,7 +3,7 @@ import { addDays, dayDiff, hhmm, weekdayIndex } from './time.js';
 import { clampDays, display, requestedDay } from './query.js';
 import { listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
-import { dedupedPieces } from './aggregate.js';
+import { NAP_DAILY, dedupedPieces } from './aggregate.js';
 import { listPriorities, preference } from './priorities.js';
 
 // What the agents read, shared by the MCP tools and the REST endpoints: the kinds that have
@@ -16,6 +16,11 @@ const MAX_READINGS = 400000;
 const MAX_METRICS = 12;
 const BUCKETS = ['raw', '5min', '15min', 'hour', 'day', 'week', 'month'];
 const STEP = { raw: 1, '5min': 300, '15min': 900, hour: 3600 };
+// An event carries its details as JSON, so fewer of them fit in one answer than rows of numbers.
+export const MAX_EVENTS = 500;
+// Every day value Hale computes. The nap is in none of the default tables: asking for it by
+// name, or get_sleep, shows it.
+const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY];
 const SOURCES_HELP = 'source must be best, all or the name of a provider';
 
 const iso = (t) => (t == null ? null : new Date(t * 1000).toISOString().slice(0, 16) + 'Z');
@@ -57,7 +62,7 @@ export function metricTypesText(db) {
 
 // --- ranges ---------------------------------------------------------------------------------
 
-function range(db, a, fallbackDays) {
+export function range(db, a, fallbackDays) {
   if ((a.from ?? '') !== '' || (a.to ?? '') !== '') {
     const to = requestedDay(db, a.to, 'to');
     const from = (a.from ?? '') === '' ? addDays(to, -(fallbackDays - 1)) : requestedDay(db, a.from, 'from');
@@ -189,7 +194,7 @@ export function readings(db, a = {}) {
       providerDay(db, metric, from, to, source, prefs, units, addColumn, put);
       continue;
     }
-    const pillar = DAILY_METRICS.includes(metric);
+    const pillar = DAY_VALUES.includes(metric);
     const type = types.get(metric) || (pillar ? { code: metric, unit: unitOfPillar(metric), agg: 'avg' } : null);
     if (!type) throw new RangeError(`Unknown metric "${metric}". list_metrics shows the kinds that have data.`);
     units[metric] = type.unit;
@@ -297,11 +302,12 @@ export function sleepNights(db, a = {}) {
   const { from, to } = range(db, a, 7);
   const nights = new Map();
   const night = (day) => {
-    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, deep_min: null, rem_min: null, awake_min: null, onset: null, wake: null, provider_reports: [] });
+    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, deep_min: null, rem_min: null, awake_min: null, nap_min: null, onset: null, wake: null, provider_reports: [] });
     return nights.get(day);
   };
-  const names = { sleep_min: 'sleep_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', sleep_awake_min: 'awake_min' };
-  for (const r of db.all(`SELECT day, metric, value FROM daily WHERE metric IN (${SLEEP_DAILY.map(() => '?').join(',')}) AND day >= ? AND day <= ?`, ...SLEEP_DAILY, from, to)) {
+  const names = { sleep_min: 'sleep_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', sleep_awake_min: 'awake_min', [NAP_DAILY]: 'nap_min' };
+  const wanted = [...SLEEP_DAILY, NAP_DAILY];
+  for (const r of db.all(`SELECT day, metric, value FROM daily WHERE metric IN (${wanted.map(() => '?').join(',')}) AND day >= ? AND day <= ?`, ...wanted, from, to)) {
     const n = night(r.day);
     if (names[r.metric]) n[names[r.metric]] = Math.round(r.value);
     else n[r.metric === 'sleep_onset' ? 'onset' : 'wake'] = hhmm(r.value);
@@ -330,13 +336,13 @@ export function sleepText(db, a = {}) {
   if (nights.length === 0) return `No sleep between ${from} and ${to}.`;
   const rows = [];
   for (const n of nights) {
-    const base = { day: n.day, sleep_min: n.sleep_min, deep_min: n.deep_min, rem_min: n.rem_min, awake_min: n.awake_min, onset: n.onset, wake: n.wake };
+    const base = { day: n.day, sleep_min: n.sleep_min, deep_min: n.deep_min, rem_min: n.rem_min, awake_min: n.awake_min, nap_min: n.nap_min, onset: n.onset, wake: n.wake };
     if (n.provider_reports.length === 0) rows.push(base);
     for (const p of n.provider_reports) {
       rows.push({ ...base, provider: p.provider, type: p.type, start: p.start, end: p.end, final: p.final ? 'yes' : 'no', details: Object.keys(p.details).length ? JSON.stringify(p.details) : '' });
     }
   }
-  const lines = [`Nights from ${from} to ${to}. The first columns are Hale's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times). The columns from provider are what a provider reported for that night.`, csv(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows)];
+  const lines = [`Nights from ${from} to ${to}. The first columns are Hale's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours, which is part of sleep_min as well). The columns from provider are what a provider reported for that night.`, csv(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows)];
   if (nights.some((n) => n.provider_reports.some((p) => !p.final))) lines.push('final = no: the provider may still change that night.');
   return lines.join('\n');
 }
@@ -344,15 +350,27 @@ export function sleepText(db, a = {}) {
 // --- workouts -------------------------------------------------------------------------------
 
 const DETAIL_COLUMNS = ['energy_kcal', 'distance_m', 'avg_hr', 'max_hr', 'elevation_m'];
+// What Hale works out from the heart rate readings inside a session (see workouts.js).
+const HEART_COLUMNS = ['moderate_min', 'vigorous_min', 'hr_curve'];
 
 export function workoutsText(list, from, to, details) {
   if (list.length === 0) return `No workouts between ${from} and ${to}.`;
   if (!details) return ['date,start,type,minutes,strength', ...list.map((w) => `${w.day},${w.start_time},${w.type},${w.minutes},${w.strength ? 'yes' : 'no'}`)].join('\n');
   const rows = list.map((w) => {
     const more = Object.fromEntries(Object.entries(w.details).filter(([k]) => !DETAIL_COLUMNS.includes(k)));
-    return { date: w.day, start: w.start_time, type: w.type, minutes: w.minutes, strength: w.strength ? 'yes' : 'no', source: w.source, ...Object.fromEntries(DETAIL_COLUMNS.map((k) => [k, w.details[k]])), more: Object.keys(more).length ? JSON.stringify(more) : '' };
+    const heart = w.heart || {};
+    return {
+      date: w.day, start: w.start_time, type: w.type, minutes: w.minutes, strength: w.strength ? 'yes' : 'no', source: w.source,
+      ...Object.fromEntries(DETAIL_COLUMNS.map((k) => [k, w.details[k] ?? heart[k]])),
+      moderate_min: heart.moderate_min, vigorous_min: heart.vigorous_min,
+      hr_curve: (heart.curve || []).map(([minute, bpm]) => `${minute}:${bpm}`).join(' '),
+      more: Object.keys(more).length ? JSON.stringify(more) : '',
+    };
   });
-  return csv(['date', 'start', 'type', 'minutes', 'strength', 'source', ...DETAIL_COLUMNS, 'more'], rows);
+  const lines = [csv(['date', 'start', 'type', 'minutes', 'strength', 'source', ...DETAIL_COLUMNS, ...HEART_COLUMNS, 'more'], rows)];
+  if (list.some((w) => w.heart)) lines.push('avg_hr and max_hr are the source\'s own numbers when it sent them, otherwise worked out from the heart rate readings inside the session. moderate_min is minutes at 64 to 77% of maximum heart rate, vigorous_min at 77% or more (empty when no maximum heart rate is known). hr_curve is minute:bpm from the start of the session.');
+  if (list.some((w) => w.heart && w.heart.curve == null && w.heart.readings > 0)) lines.push('The curve is shown for the newest sessions only. Ask for fewer days to see the others.');
+  return lines.join('\n');
 }
 
 // --- sources --------------------------------------------------------------------------------
@@ -395,5 +413,49 @@ export function sourcesText(db, a = {}, now) {
   const quiet = r.providers.filter((p) => p.quiet).map((p) => p.provider);
   if (quiet.length) lines.push(`Nothing has arrived for two days (or ever) from: ${quiet.join(', ')}. Their latest numbers may be old.`);
   if (r.scores.length) lines.push(`Scores the providers computed, ${r.from} to ${r.to} (their own scale, not comparable between providers):`, csv(['day', 'category', 'provider', 'value', 'qualifier'], r.scores));
+  return lines.join('\n');
+}
+
+// --- events ---------------------------------------------------------------------------------
+
+// Things that are more than one number: a meal with its nutrients, an entry in the cycle log,
+// a night as a provider summarised it. The newest come first when there are more than fit.
+export function events(db, a = {}) {
+  const { from, to } = range(db, a, 30);
+  const category = a.category == null || a.category === '' ? null : String(a.category).toLowerCase();
+  if (category && !/^[a-z][a-z_]{1,31}$/.test(category)) throw new RangeError('category must be a name such as meal, menstrual_cycle or sleep');
+  const where = `e.day >= ? AND e.day <= ?${category ? ' AND e.category = ?' : ''}`;
+  const params = category ? [from, to, category] : [from, to];
+  const total = db.get(`SELECT COUNT(*) AS n FROM events e WHERE ${where}`, ...params).n;
+  const rows = db.all(
+    `SELECT e.category, e.type, e.start, e.end, e.tz, e.day, e.final, e.details, so.provider, so.name
+     FROM events e LEFT JOIN sources so ON so.id = e.source_id WHERE ${where} ORDER BY e.start DESC, e.id DESC LIMIT ?`,
+    ...params, MAX_EVENTS,
+  );
+  const list = rows.reverse().map((e) => ({
+    day: e.day,
+    category: e.category,
+    type: e.type,
+    start: local(e.start, e.tz),
+    end: local(e.end, e.tz),
+    provider: e.provider ?? 'unknown',
+    source: e.name ?? '',
+    final: e.final === 1,
+    details: JSON.parse(e.details || '{}'),
+  }));
+  const categories = category ? [category] : db.all('SELECT DISTINCT category FROM events ORDER BY category').map((r) => r.category);
+  return { from, to, category, categories, events: list, total, capped: total > list.length };
+}
+
+export function eventsText(db, a = {}) {
+  const r = events(db, a);
+  const what = r.category ? `events of category ${r.category}` : 'events';
+  if (r.events.length === 0) {
+    const others = db.all('SELECT DISTINCT category FROM events ORDER BY category').map((c) => c.category);
+    return `No ${what} between ${r.from} and ${r.to}.${others.length ? ` Categories that have events: ${others.join(', ')}.` : ''}`;
+  }
+  const rows = r.events.map((e) => ({ ...e, final: e.final ? 'yes' : 'no', details: Object.keys(e.details).length ? JSON.stringify(e.details) : '' }));
+  const lines = [`${r.from} to ${r.to}, ${what}. start and end are local times; details are as the source sent them.`, csv(['day', 'start', 'end', 'category', 'type', 'provider', 'final', 'details'], rows)];
+  if (r.capped) lines.push(`Showing the newest ${r.events.length} of ${r.total} events, from ${r.events[0].day} on. To see the others, ask for fewer days, an earlier end, or one category.`);
   return lines.join('\n');
 }

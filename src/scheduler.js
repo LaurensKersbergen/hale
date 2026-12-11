@@ -2,14 +2,28 @@
 // It runs inside the server: a volume belongs to one service, so a separate cron service
 // could not reach the database.
 import { PROVIDER, syncGoogleHealth } from './providers/google-health.js';
+import { napBackfillSteps } from './aggregate.js';
+import { startJob } from './jobs.js';
+import { retentionSteps } from './retention.js';
 
 const HOUR = 3600_000;
+
+// Housekeeping on the archive, as jobs that work in slices between requests: once, the day
+// values that are new in this version; every time, what is older than the owner keeps.
+export function upkeep(db, start = startJob) {
+  const started = [];
+  if (db.getSetting('derived_naps', 0) < 1) started.push(start('tell naps apart in stored nights', napBackfillSteps(db)));
+  if (db.getSetting('retention_days', null) != null) started.push(start('apply retention', retentionSteps(db)));
+  return started;
+}
 
 // sync, every, jitter and random are there for the tests; the server passes db and secrets.
 //   every   the time between two fetches
 //   jitter  how far a fetch may move either way, so not every Hale asks Google on the hour
-export function startScheduler({ db, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random }) {
+//   upkeepEvery, upkeepAfter  the time between two rounds of housekeeping, and until the first
+export function startScheduler({ db, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000 }) {
   let timer = null;
+  let upkeepTimer = null;
   let running = false;
   let stopped = false;
   let failures = 0;
@@ -52,11 +66,28 @@ export function startScheduler({ db, secrets, log = console.log, sync = syncGoog
   // The first fetch comes soon after the start, so a deploy does not cost an hour of data.
   plan(Math.min(every, 30_000) + jitter * random());
 
+  // Retention runs once a day, and first a little after the start: a server that is
+  // restarted every night would otherwise never reach its daily run.
+  function planUpkeep(delay) {
+    if (stopped) return;
+    upkeepTimer = setTimeout(() => {
+      try {
+        upkeep(db);
+      } catch (err) {
+        log(`Housekeeping failed: ${err?.message || err}`);
+      }
+      planUpkeep(upkeepEvery);
+    }, Math.max(0, delay));
+    upkeepTimer.unref();
+  }
+  planUpkeep(upkeepAfter);
+
   return {
     tick,
     stop() {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(upkeepTimer);
     },
   };
 }

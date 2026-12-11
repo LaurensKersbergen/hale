@@ -173,8 +173,8 @@ test('workouts list their details only when asked', () => {
   const plain = callTool(db, 'get_workouts', { days: 3650 });
   const full = callTool(db, 'get_workouts', { days: 3650, details: true });
   assert.match(plain, /^date,start,type,minutes,strength\n2026-12-04,07:00,Running,60,no$/);
-  assert.match(full, /^date,start,type,minutes,strength,source,energy_kcal,distance_m,avg_hr,max_hr,elevation_m,more\n/);
-  assert.match(full, /2026-12-04,07:00,Running,60,no,garmin,412,7100,151,,,"{""indoor"":false}"/);
+  assert.match(full, /^date,start,type,minutes,strength,source,energy_kcal,distance_m,avg_hr,max_hr,elevation_m,moderate_min,vigorous_min,hr_curve,more\n/);
+  assert.match(full, /2026-12-04,07:00,Running,60,no,garmin,412,7100,151,,,,,,"{""indoor"":false}"/);
 });
 
 async function boot() {
@@ -233,7 +233,7 @@ test('an MCP client can list and call the archive tools', async () => {
     const rpc = async (id, method, params) => (await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id, method, params }, headers: read })).json.result;
 
     const tools = (await rpc(1, 'tools/list')).tools;
-    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources']);
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events']);
     assert.ok(tools.length <= 7 && tools.every((t) => t.annotations.readOnlyHint === true));
     assert.match((await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, headers: read })).json.result.instructions, /^Read-only access.*Start with get_longevity_briefing/);
 
