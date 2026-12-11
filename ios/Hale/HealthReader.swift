@@ -351,6 +351,21 @@ final class Stamp {
     }
 }
 
+/// Tells the first call of an observer from the later ones. Health calls from its own threads.
+private final class FirstCall: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+
+    /// True the first time, false ever after.
+    func take() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if taken { return false }
+        taken = true
+        return true
+    }
+}
+
 /// Reads from Apple Health. This type never writes to Health and never talks to the network.
 actor HealthReader {
     private let store = HKHealthStore()
@@ -371,8 +386,12 @@ actor HealthReader {
         observing = true
         for feed in Feed.all {
             let type = feed.sampleType
+            let first = FirstCall()
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, done, error in
-                guard error == nil else {
+                // Health calls every observer once when it is registered, whether or not there
+                // is anything new. That happens inside a sync, which reads everything anyway:
+                // answering it with another sync sent the last days of totals a second time.
+                guard error == nil, !first.take() else {
                     done()
                     return
                 }

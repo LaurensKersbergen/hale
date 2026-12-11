@@ -206,7 +206,7 @@ struct Check {
         var runs = await deliveries()
         var got = arrived(runs)
         expect(["heart_rate", "respiratory_rate", "dietary_protein", "mindful_min"].map { got[$0] ?? 0 } == [3, 1, 1, 1], "kinds outside the briefing arrive: heart rate, breathing, food, mindful minutes", "\(got)")
-        expect(got["active_energy"] == 1, "active energy arrives as one hourly total, merged by Apple Health", "\(got)")
+        expect(got["active_energy"] == 1 && got["exercise_min"] == 1, "active energy arrives as one hourly total, merged by Apple Health, and each total is sent once", "\(got)")
         expect(got["dietary_calcium"] == 1, "a kind the server has no name for is kept as well", "\(got)")
         expect((got["hrv"] ?? 0) >= 12_000 && runs.allSatisfy { size($0) <= 2000 }, "with the app open a request carries at most 2000 records", "\(runs.map(size))")
         let sorts = Set(runs.map { text($0, "kind") })
