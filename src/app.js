@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, pipeline } from 'node:stream';
 import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -310,7 +310,10 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       // Everything about the user as JSON lines, gzipped: the way out that needs no Hale.
       if (method === 'GET' && path === '/api/export') {
         res.writeHead(200, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="hale-export.ndjson.gz"' });
-        Readable.from(exportLines(db, { raw: url.searchParams.get('raw') === '1' })).pipe(createGzip()).pipe(res);
+        // pipeline, not pipe: a row that cannot be read ends the download instead of the server.
+        pipeline(Readable.from(exportLines(db, { raw: url.searchParams.get('raw') === '1' })), createGzip(), res, (err) => {
+          if (err) console.error('[error] export stopped:', err.message);
+        });
         return;
       }
       // A consistent copy of the database file itself, for backups.
