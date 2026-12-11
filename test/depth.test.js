@@ -7,11 +7,14 @@ import { openDb } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { createApp } from '../src/app.js';
 import { ingest } from '../src/ingest.js';
+import { eraseData } from '../src/archive.js';
 import { napBackfillSteps, summarizeNight } from '../src/aggregate.js';
 import { setProfile } from '../src/intensity.js';
+import { startJob } from '../src/jobs.js';
 import { callTool, TOOLS } from '../src/mcp.js';
-import { events, readings, sleepNights } from '../src/read.js';
-import { applyRetention, forgetSource, retentionStatus, retentionSteps } from '../src/retention.js';
+import { EVENTS_BUDGET_BYTES, events, readings, sleepNights } from '../src/read.js';
+import { replay } from '../src/replay.js';
+import { applyRetention, forgetSource, retentionStatus, retentionSteps, setRetention } from '../src/retention.js';
 import { upkeep } from '../src/scheduler.js';
 import { heartCurve, workoutDetail, workoutStats } from '../src/workouts.js';
 
@@ -77,7 +80,7 @@ test('retention removes old readings, payloads and log rows in slices and keeps 
   const db = openDb(':memory:');
   oldAndNew(db);
   assert.deepEqual(sizes(db), { samples: 15, workouts: 2, events: 2, provider_daily: 1, provider_scores: 1, sync_runs: 2, raw: 2 });
-  db.setSetting('retention_days', 90);
+  setRetention(db, 90, { confirm: true });
 
   // Five rows at a time: the thirteen old readings take more than one slice.
   const slices = [...retentionSteps(db, { now: NOW, slice: 5 })];
@@ -105,7 +108,7 @@ test('a payload that a delivery in the log still points to is kept', () => {
   send(db, body, 'scale', HALF_A_YEAR_AGO);
   // The same payload again this week: stored once, under its first arrival.
   send(db, body, 'scale');
-  db.setSetting('retention_days', 90);
+  setRetention(db, 90, { confirm: true });
   applyRetention(db, { now: NOW });
   assert.deepEqual([count(db, 'sync_runs'), count(db, 'raw')], [1, 1]);
 });
@@ -116,7 +119,7 @@ test('the daily round of housekeeping starts retention only when it is set', () 
   const start = (name, steps) => (started.push(name), [...steps]);
   upkeep(db, start);
   assert.deepEqual(started, ['tell naps apart in stored nights']);
-  db.setSetting('retention_days', 365);
+  setRetention(db, 365, { confirm: true });
   upkeep(db, start);
   assert.deepEqual(started, ['tell naps apart in stored nights', 'apply retention']);
   assert.equal(retentionStatus(db).last_run != null, true);
@@ -409,7 +412,7 @@ test('the new read routes refuse a write token, and removing data belongs to the
 
     const unset = await s.owner('/api/retention/apply', { method: 'POST', body: {} });
     assert.deepEqual([unset.status, unset.json.applied, unset.json.retention.last_run], [200, false, null]);
-    assert.equal((await s.owner('/api/retention', { method: 'PUT', body: { days: 30 } })).status, 200);
+    assert.equal((await s.owner('/api/retention', { method: 'PUT', body: { days: 30, confirm: true } })).status, 200);
     const applied = await s.owner('/api/retention/apply', { method: 'POST', body: {} });
     assert.deepEqual([applied.status, applied.json.applied, applied.json.retention.days, applied.json.retention.removed_total], [200, true, 30, 0]);
     const health = (await s.owner('/api/health')).json;
@@ -428,7 +431,7 @@ test('the new read routes refuse a write token, and removing data belongs to the
 test('the health report says when retention has stopped running', async () => {
   const s = await boot();
   try {
-    s.db.setSetting('retention_days', 365);
+    setRetention(s.db, 365, { confirm: true });
     applyRetention(s.db, { now: Date.now() / 1000 - 5 * 86400 });
     const late = (await s.owner('/api/health')).json;
     assert.ok(late.problems.some((p) => /kept for 365 days, but nothing has been removed for 5 days/.test(p)), `${late.problems}`);
@@ -454,7 +457,7 @@ test('the command line applies retention and forgets a provider only with --yes'
     assert.match((await hale('retention', '--apply')).out, /^Everything is kept\./);
     assert.equal(count(s.db, 'samples'), 16);
 
-    const set = await hale('retention', '90');
+    const set = await hale('retention', '90', '--yes');
     assert.match(set.out, /kept for 90 days\. What is older is removed once a day; the day values stay\.\nNothing has been removed yet\. To do it now: node hale retention --apply\n$/);
     const applied = await hale('retention', '--apply');
     assert.match(applied.out, /\nRemoved now: 13 samples, 1 workouts, 1 events, 1 provider_daily, 1 provider_scores, 1 sync_runs, 1 raw \(everything before \d{4}-\d\d-\d\d\)\.\n$/);
@@ -472,4 +475,364 @@ test('the command line applies retention and forgets a provider only with --yes'
   } finally {
     s.close();
   }
+});
+
+// --- days that retention has frozen ---------------------------------------------------------
+
+const allDaily = (db) => db.all('SELECT day, metric, value FROM daily ORDER BY day, metric');
+// Two hundred nights and days with heart rate, the newest sixty days old, as epoch seconds
+// counted back from the given moment.
+function oldNights(db, now, extra = () => []) {
+  const samples = [];
+  for (let d = 0; d < 200; d++) {
+    const t = Math.floor(now) - (60 + d) * 86400;
+    samples.push({ metric: 'sleep', start: t, end: t + 7 * 3600, value: 'asleep', source: 'Watch' }, ...extra(t));
+  }
+  send(db, { samples }, 'watch', now - 50 * 86400);
+}
+
+test('a job that works through days in slices leaves the days retention removed in between alone', () => {
+  const db = openDb(':memory:');
+  setProfile(db, { max_hr: 180 });
+  oldNights(db, NOW, (t) => [{ metric: 'heart_rate', start: t, value: 150, source: 'Watch' }]);
+  const before = allDaily(db);
+  assert.deepEqual([count(db, 'daily', "metric = 'sleep_min'"), count(db, 'daily', "metric = 'intensity_min'")], [200, 200]);
+  setRetention(db, 30, { confirm: true });
+
+  // Both jobs list their days first. Retention then removes every reading before they go on.
+  db.setSetting('derived_naps', 0);
+  const naps = napBackfillSteps(db);
+  let recount = null;
+  setProfile(db, { max_hr: 185 }, { later: (steps) => (recount = steps) });
+  assert.equal(naps.next().value, 40);
+  assert.equal(recount.next().value, 40);
+  assert.equal(applyRetention(db, { now: NOW }).removed.samples, 400);
+  for (const _ of naps) void _;
+  for (const _ of recount) void _;
+
+  // Not one day value is lost or changed: the days are frozen.
+  assert.deepEqual(allDaily(db), before);
+});
+
+test('the day is frozen from the first slice of a retention run, not from its end', () => {
+  const db = openDb(':memory:');
+  oldNights(db, NOW);
+  const before = allDaily(db);
+  setRetention(db, 30, { confirm: true });
+  // The nap job lists its two hundred days and does the first forty.
+  db.setSetting('derived_naps', 0);
+  const naps = napBackfillSteps(db);
+  assert.equal(naps.next().value, 40);
+  const run = retentionSteps(db, { now: NOW, slice: 50 });
+  assert.equal(run.next().value, 50);
+  // Halfway: fifty nights are gone, the run has not recorded anything yet.
+  assert.equal(retentionStatus(db).last_run, null);
+  for (const _ of naps) void _;
+  assert.deepEqual(allDaily(db), before);
+  for (const _ of run) void _;
+  assert.deepEqual([count(db, 'samples'), allDaily(db).length], [0, before.length]);
+});
+
+test('jobs run one at a time, in the order they were started', async () => {
+  const order = [];
+  const steps = function* (name, fail = false) {
+    for (let i = 0; i < 3; i++) {
+      order.push(`${name}${i}`);
+      if (fail && i === 1) throw new Error('stopped');
+      yield 1;
+    }
+  };
+  const a = startJob('a', steps('a'));
+  const b = startJob('b', steps('b', true));
+  const c = startJob('c', steps('c'));
+  assert.deepEqual([a.status, b.status, c.status], ['running', 'waiting', 'waiting']);
+  await Promise.all([a.finished, b.finished, c.finished]);
+  assert.deepEqual(order, ['a0', 'a1', 'a2', 'b0', 'b1', 'c0', 'c1', 'c2']);
+  // A job that fails does not hold up the ones behind it.
+  assert.deepEqual([a.status, b.status, c.status], ['done', 'failed', 'done']);
+});
+
+test('housekeeping for real: telling naps apart and retention together lose no day value', async () => {
+  const db = openDb(':memory:');
+  const now = Date.now() / 1000;
+  setProfile(db, { max_hr: 180 });
+  oldNights(db, now, (t) => [{ metric: 'heart_rate', start: t, value: 150, source: 'Watch' }]);
+  const before = allDaily(db);
+  assert.equal(count(db, 'daily', "metric = 'sleep_min'"), 200);
+  setRetention(db, 30, { confirm: true });
+  db.setSetting('derived_naps', 0);
+
+  // As after an upgrade: the nap job and retention from the daily round, and a recount of the
+  // active minutes because the profile changed, all asked for at the same moment.
+  const jobs = upkeep(db);
+  setProfile(db, { max_hr: 185 }, { later: (steps) => jobs.push(startJob('count active minutes again', steps)) });
+  assert.deepEqual(jobs.map((j) => j.name), ['tell naps apart in stored nights', 'apply retention', 'count active minutes again']);
+  assert.deepEqual(jobs.slice(1).map((j) => j.status), ['waiting', 'waiting']);
+  await Promise.all(jobs.map((j) => j.finished));
+  assert.deepEqual(jobs.map((j) => j.status), ['done', 'done', 'done']);
+
+  assert.equal(count(db, 'samples'), 0);
+  assert.deepEqual(allDaily(db), before);
+});
+
+test('a replay or a reading sent again after retention does not touch a frozen day', async () => {
+  const db = openDb(':memory:');
+  const day2 = (h) => at(h, 0, '02', '11');
+  // The steps of 2 November arrive in two deliveries: one that day, one with a later sync.
+  send(db, { samples: [{ metric: 'steps', start: day2(8), end: day2(9), value: 9000, source: 'Watch', id: 'early' }] }, 'watch', epoch(day2(20)));
+  send(db, {
+    samples: [{ metric: 'steps', start: day2(22), end: day2(23), value: 500, source: 'Watch', id: 'late' }, { metric: 'steps', start: at(8, 0, '05', '11'), end: at(9, 0, '05', '11'), value: 700, source: 'Watch' }],
+    workouts: [{ type: 'Running', start: day2(7), end: day2(7, 30), id: 'run' }],
+    events: [{ category: 'meal', type: 'lunch', start: day2(12), id: 'meal' }],
+    daily: [{ day: '2026-11-02', metric: 'steps', value: 9600, source: 'Watch' }],
+    scores: [{ day: '2026-11-02', category: 'readiness', value: 70 }],
+  }, 'watch', epoch(at(9, 0, '05', '11')));
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
+  setRetention(db, 30, { confirm: true });
+  assert.equal(applyRetention(db, { now: NOW }).before_day, '2026-11-04');
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
+
+  // The first payload is too old and gone; the second is replayed. Its part of 2 November is
+  // skipped, the rest is read again.
+  const replayed = await replay(db, {});
+  assert.deepEqual([replayed.ran, replayed.received, replayed.skipped], [1, { steps: 1 }, { count: 5, before: '2026-11-04' }]);
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
+  assert.equal(dayValue(db, '2026-11-05', 'steps'), 700);
+
+  // The source sends one reading of that day again: not stored, and it says why.
+  const again = send(db, { samples: [{ metric: 'steps', start: day2(22), end: day2(23), value: 500, source: 'Watch', id: 'late' }] }, 'watch');
+  assert.deepEqual(again.received, {});
+  assert.equal(again.skipped.count, 1);
+  assert.match(again.skipped.reason, /^1 record is for days before 2026-11-04, whose detail retention has removed\. Not stored: the day values of those days stay as they are\.$/);
+  assert.equal(again.message, again.skipped.reason);
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
+  // Removing a record of a frozen day changes nothing either.
+  send(db, { deleted: ['late', 'early'] }, 'watch');
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
+  for (const table of ['samples', 'workouts', 'events', 'provider_daily', 'provider_scores']) assert.equal(count(db, table, "day < '2026-11-04'"), 0, table);
+
+  // Keeping everything again does not thaw a day: its readings are still gone.
+  setRetention(db, null);
+  send(db, { samples: [{ metric: 'steps', start: day2(22), end: day2(23), value: 500, source: 'Watch' }] }, 'watch');
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 9500);
+  // Erasing all data does: the day values are gone as well, so history can be sent again.
+  eraseData(db);
+  send(db, { samples: [{ metric: 'steps', start: day2(22), end: day2(23), value: 500, source: 'Watch' }] }, 'watch');
+  assert.equal(dayValue(db, '2026-11-02', 'steps'), 500);
+});
+
+test('clearing the profile keeps the active minutes of frozen days', () => {
+  const db = openDb(':memory:');
+  setProfile(db, { max_hr: 180 });
+  send(db, { samples: [{ metric: 'heart_rate', start: at(10, 0, '01', '06'), value: 150, source: 'Watch' }] }, 'watch', HALF_A_YEAR_AGO);
+  send(db, { samples: [{ metric: 'heart_rate', start: at(10), value: 150, source: 'Watch' }] }, 'watch');
+  setRetention(db, 90, { confirm: true });
+  applyRetention(db, { now: NOW });
+  const minutes = () => ['2026-06-01', '2026-12-04'].map((day) => [dayValue(db, day, 'intensity_min'), dayValue(db, day, 'intensity_vigorous_min')]);
+  assert.deepEqual(minutes(), [[1, 1], [1, 1]]);
+
+  // Without a maximum heart rate there is nothing to count with: the days that can be counted
+  // again lose their minutes, the frozen day keeps what it had.
+  setProfile(db, { max_hr: null });
+  assert.deepEqual(minutes(), [[1, 1], [undefined, undefined]]);
+  // New zones: the frozen day still holds the count of the zones it was made with.
+  setProfile(db, { max_hr: 230 });
+  assert.deepEqual(minutes(), [[1, 1], [1, 0]]);
+});
+
+test('forgetting a source says how many frozen days may still hold its numbers', async () => {
+  const s = await boot();
+  try {
+    oldAndNew(s.db);
+    send(s.db, { samples: [{ metric: 'steps', start: at(10), end: at(11), value: 500, source: 'Forerunner' }] }, 'garmin');
+    // Before any retention there are no frozen days, and nothing is said about them.
+    const none = forgetSource(s.db, { provider: 'garmin' });
+    assert.deepEqual([none.frozen_days, 'frozen' in none], [0, false]);
+
+    setRetention(s.db, 90, { confirm: true });
+    applyRetention(s.db, { now: NOW });
+    const done = (await s.owner('/api/sources/data', { method: 'DELETE', body: { provider: 'fitbit' } })).json;
+    assert.deepEqual([done.frozen_days, done.recomputed_days], [1, 1]);
+    assert.equal(done.frozen, 'The day values of at most 1 day before 2026-09-05 may still include what this source measured. They stay as they are: retention removed the readings of those days, so they cannot be worked out again.');
+    // The day of this week is worked out again; the frozen day keeps its value.
+    assert.deepEqual([dayValue(s.db, '2026-06-01', 'steps'), dayValue(s.db, '2026-12-04', 'steps')], [4000, undefined]);
+  } finally {
+    s.close();
+  }
+});
+
+// --- a workout two providers sent -----------------------------------------------------------
+
+test('a workout stays with the provider that delivered it first', async () => {
+  const db = openDb(':memory:');
+  const session = { type: 'Running', start: at(7), end: at(8) };
+  const stored = () => db.all('SELECT w.end, w.minutes, w.source, w.external_id, w.details, so.provider FROM workouts w LEFT JOIN sources so ON so.id = w.source_id');
+  send(db, { workouts: [{ ...session, id: 'a1', source: 'Watch' }] }, 'apple');
+  // Strava sends the same session, a little longer and with a total the watch did not send.
+  send(db, { workouts: [{ ...session, end: at(8, 5), id: 's1', source: 'Strava', energy_kcal: 400 }] }, 'strava');
+  assert.deepEqual(stored().map((w) => ({ ...w })), [{ end: epoch(at(8)), minutes: 60, source: 'Watch', external_id: 'a1', details: '{"energy_kcal":400}', provider: 'apple' }]);
+  // What the owner sent is not replaced by another provider, and the owner still updates it.
+  send(db, { workouts: [{ ...session, id: 's1', source: 'Strava', energy_kcal: 999 }] }, 'strava');
+  send(db, { workouts: [{ ...session, end: at(8, 10), id: 'a1', source: 'Watch', distance_m: 10000 }] }, 'apple');
+  assert.deepEqual(stored().map((w) => ({ ...w })), [{ end: epoch(at(8, 10)), minutes: 70, source: 'Watch', external_id: 'a1', details: '{"distance_m":10000}', provider: 'apple' }]);
+
+  // Only the owner can remove it: not the other provider's delete, not forgetting the other.
+  send(db, { deleted: ['s1'] }, 'strava');
+  assert.equal(forgetSource(db, { provider: 'strava' }).removed.workouts, 0);
+  assert.equal(stored()[0].provider, 'apple');
+
+  // The limit that is left: forgetting the owner removes it, though Strava sent it too.
+  // Replaying what Strava sent brings it back, as Strava's.
+  send(db, { workouts: [{ ...session, id: 's1', source: 'Strava', energy_kcal: 400 }] }, 'strava');
+  assert.equal(forgetSource(db, { provider: 'apple' }).removed.workouts, 1);
+  assert.equal(count(db, 'workouts'), 0);
+  await replay(db, { provider: 'strava' });
+  assert.deepEqual(stored().map((w) => [w.provider, w.external_id, w.details]), [['strava', 's1', '{"energy_kcal":400}']]);
+});
+
+// --- retention has to be confirmed ----------------------------------------------------------
+
+test('a number of days saved before removing existed is not acted on until it is confirmed', async () => {
+  const s = await boot();
+  try {
+    const CLI = fileURLToPath(new URL('../hale.js', import.meta.url));
+    const hale = (...args) =>
+      new Promise((resolve) => {
+        execFile(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env: { PATH: process.env.PATH, HALE_URL: s.base, OWNER_KEY } }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, out: stdout, err: stderr }));
+      });
+    oldAndNew(s.db);
+    const before = sizes(s.db);
+    // As the previous version left it: a number, and nothing that says it was meant to delete.
+    s.db.setSetting('retention_days', 30);
+
+    assert.equal(applyRetention(s.db, { now: NOW }), null);
+    assert.deepEqual([...retentionSteps(s.db, { now: NOW })], []);
+    assert.deepEqual(upkeep(s.db, (name) => name), ['tell naps apart in stored nights']);
+    const applied = await s.owner('/api/retention/apply', { method: 'POST', body: {} });
+    assert.deepEqual([applied.status, applied.json.applied], [200, false]);
+    assert.match(applied.json.message, /^Retention is set to 30 days but not confirmed; nothing is removed until you confirm\./);
+    assert.deepEqual(sizes(s.db), before);
+
+    const status = (await s.owner('/api/status')).json;
+    assert.deepEqual([status.retention_days, status.retention_confirmed], [30, false]);
+    const health = (await s.owner('/api/health')).json;
+    assert.deepEqual([health.ok, health.retention.days, health.retention.confirmed], [false, 30, false]);
+    assert.ok(health.problems.includes('Retention is set to 30 days but not confirmed; nothing is removed until you confirm. To confirm: node hale retention 30 --yes. To keep everything: node hale retention forever'), `${health.problems}`);
+    assert.equal((await hale('retention')).out, 'Retention is set to 30 days but not confirmed; nothing is removed until you confirm.\nTo confirm: node hale retention 30 --yes. To keep everything: node hale retention forever\n');
+    assert.match((await hale('retention', '--apply')).out, /^Retention is set to 30 days but not confirmed/);
+    assert.deepEqual(sizes(s.db), before);
+
+    // Setting a number of days asks for the confirmation, over HTTP and on the command line.
+    const refused = await s.owner('/api/retention', { method: 'PUT', body: { days: 90 } });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.json.error, 'Keeping readings for 90 days removes readings, workouts, events, provider values, stored payloads and delivery log rows older than that, for good; only the day values stay. Send "confirm": true with the days to go ahead.');
+    assert.equal((await s.owner('/api/retention', { method: 'PUT', body: { days: 90, confirm: 'yes' } })).status, 400);
+    const asked = await hale('retention', '90');
+    assert.notEqual(asked.code, 0);
+    assert.equal(asked.err, 'This removes readings, workouts, events, provider values, stored payloads and delivery log rows older than 90 days: a first time within minutes, then once a day. It cannot be undone. The day values stay. To go ahead: node hale retention 90 --yes\n');
+    assert.deepEqual([s.db.getSetting('retention_days'), (await s.owner('/api/status')).json.retention_confirmed], [30, false]);
+
+    // Keeping everything needs no confirmation, and clears the old number.
+    assert.equal((await hale('retention', 'forever')).out, 'Everything is kept. Nothing is removed while no number of days is set.\n');
+    assert.deepEqual([(await s.owner('/api/status')).json.retention_days, (await s.owner('/api/health')).json.problems.filter((p) => /Retention/.test(p))], [null, []]);
+
+    // Confirmed, it counts.
+    assert.match((await hale('retention', '90', '--yes')).out, /kept for 90 days\./);
+    assert.deepEqual([(await s.owner('/api/status')).json.retention_confirmed, JSON.parse((await hale('retention', '--json')).out).retention_confirmed], [true, true]);
+    assert.equal((await s.owner('/api/retention/apply', { method: 'POST', body: {} })).json.applied, true);
+    assert.equal(count(s.db, 'samples'), 2);
+    // A confirmation is for the number it was given with.
+    s.db.setSetting('retention_days', 30);
+    assert.equal((await s.owner('/api/status')).json.retention_confirmed, false);
+  } finally {
+    s.close();
+  }
+});
+
+// --- an answer with events has a size -------------------------------------------------------
+
+test('get_events keeps an answer within its size, cuts large details and says so', async () => {
+  const s = await boot();
+  try {
+    // Forty meals with 100 KB of details each: 4 MB, where one answer holds 256 KB.
+    const big = Array.from({ length: 40 }, (_, i) => ({ category: 'meal', type: 'dinner', start: at(8, i, '03'), id: `big-${i}`, details: { n: i, note: 'é' + 'x'.repeat(100_000) } }));
+    send(s.db, { events: [...big, MEAL] }, 'iPhone');
+    const read = await s.bearer('read', 'Agent');
+
+    const got = await s.call('/api/events?category=meal&from=2026-12-01&to=2026-12-04', { headers: read });
+    assert.equal(got.status, 200);
+    assert.ok(got.text.length < EVENTS_BUDGET_BYTES, `${got.text.length}`);
+    assert.deepEqual([got.json.events.length, got.json.total, got.json.capped, got.json.details_cut], [41, 41, false, 40]);
+    const first = got.json.events[0].details;
+    assert.deepEqual([first.cut, first.bytes, first.starts_with.length], [true, Buffer.byteLength(JSON.stringify(big[0].details)), 1000]);
+    assert.ok(first.starts_with.startsWith('{"n":0,"note":"éxxx'));
+    // A small one in the same answer is whole.
+    assert.deepEqual(got.json.events.at(-1).details, MEAL.details);
+    assert.equal(got.json.note, 'The details of 40 events are cut to their first 1000 characters, because one answer holds at most 256 KB of details. To get them whole, ask for a shorter range, such as one day and one category: an answer that fits is never cut. The export (node hale export) has everything.');
+
+    const text = callTool(s.db, 'get_events', { category: 'meal', days: 4, end: '2026-12-04' });
+    assert.ok(text.length < EVENTS_BUDGET_BYTES, `${text.length}`);
+    assert.ok(text.includes(`,meal,dinner,iPhone,yes,"{""n"":0,""note"":""é${'x'.repeat(984)} ...[cut: ${first.bytes} bytes in full]"\n`));
+    assert.ok(text.endsWith(got.json.note));
+    assert.match(text, /Lentil soup/);
+
+    // The way to the rest: an answer that fits is never cut.
+    s.db.run("DELETE FROM events WHERE external_id != 'big-0' AND external_id != 'meal-1'");
+    const whole = events(s.db, { category: 'meal', from: '2026-12-03', to: '2026-12-03' });
+    assert.deepEqual([whole.events.length, whole.details_cut, 'note' in whole], [1, 0, false]);
+    assert.deepEqual(whole.events[0].details, big[0].details);
+  } finally {
+    s.close();
+  }
+});
+
+test('events that are small but many are left out, oldest first, when they pass the size', () => {
+  const db = openDb(':memory:');
+  // Five hundred events of 2 KB: within the count, four times the size.
+  const many = Array.from({ length: 500 }, (_, i) => ({ category: 'meal', type: 'snack', start: at(Math.floor(i / 60), i % 60, '03'), id: `snack-${i}`, details: { n: i, note: 'x'.repeat(2000) } }));
+  send(db, { events: many }, 'iPhone');
+  const got = events(db, { category: 'meal', from: '2026-12-03', to: '2026-12-03' });
+  const bytes = got.events.reduce((sum, e) => sum + JSON.stringify(e.details).length, 0);
+  assert.ok(bytes <= EVENTS_BUDGET_BYTES && bytes > EVENTS_BUDGET_BYTES - 4000, `${bytes}`);
+  assert.deepEqual([got.total, got.capped, got.details_cut, got.events.at(-1).details.n], [500, true, 0, 499]);
+  assert.ok(got.events.length > 100 && got.events.length < 500, `${got.events.length}`);
+  assert.equal(got.note, `Showing the newest ${got.events.length} of 500 events, from 2026-12-03 on. To see the others, ask for fewer days, an earlier end, or one category.`);
+  assert.ok(callTool(db, 'get_events', { category: 'meal', days: 2, end: '2026-12-04' }).endsWith(got.note));
+});
+
+// --- a nap in the evening -------------------------------------------------------------------
+
+test('a nap in the evening counts on its own day, and the nights stay what they were', () => {
+  const db = openDb(':memory:');
+  const sleepOf = (day) => Object.fromEntries(db.all("SELECT metric, value FROM daily WHERE day = ? AND metric LIKE 'sleep_%' ORDER BY metric", day).map((r) => [r.metric, r.value]));
+  const nights = [
+    { metric: 'sleep', start: at(23, 0, '01'), end: at(6, 0, '02'), value: 'asleep', source: 'Watch', id: 'n1' },
+    { metric: 'sleep', start: at(23, 0, '02'), end: at(6, 0, '03'), value: 'asleep', source: 'Watch', id: 'n2' },
+  ];
+  send(db, { samples: nights });
+  const without = [sleepOf('2026-12-02'), sleepOf('2026-12-03')];
+  assert.deepEqual(without.map((d) => [d.sleep_min, d.sleep_nap_min]), [[420, undefined], [420, undefined]]);
+
+  // An hour of sleep from 18:30 on 2 December. Sleep after 18:00 counts towards the total of
+  // the next day, as it always did; as a nap it belongs to the day it was taken on.
+  send(db, { samples: [{ metric: 'sleep', start: at(18, 30, '02'), end: at(19, 30, '02'), value: 'asleep', source: 'Watch', id: 'evening' }] });
+  assert.deepEqual(sleepOf('2026-12-02'), { ...without[0], sleep_nap_min: 60 });
+  assert.deepEqual(sleepOf('2026-12-03'), { ...without[1], sleep_min: 480 });
+  assert.deepEqual(sleepNights(db, { from: '2026-12-02', to: '2026-12-03' }).nights.map((n) => [n.day, n.sleep_min, n.nap_min, n.onset, n.wake]), [['2026-12-02', 420, 60, '23:00', '06:00'], ['2026-12-03', 480, null, '23:00', '06:00']]);
+
+  // A nap earlier that day adds to it, from the samples of its own day.
+  send(db, { samples: [{ metric: 'sleep', start: at(13, 0, '02'), end: at(13, 30, '02'), value: 'asleep', source: 'Watch', id: 'noon' }] });
+  assert.deepEqual([sleepOf('2026-12-02').sleep_nap_min, sleepOf('2026-12-02').sleep_min, sleepOf('2026-12-03').sleep_nap_min], [90, 450, undefined]);
+
+  // Removed at the source, the evening nap leaves its own day again.
+  send(db, { deleted: ['evening'] });
+  assert.deepEqual([sleepOf('2026-12-02').sleep_nap_min, sleepOf('2026-12-03')], [30, without[1]]);
+
+  // Nights that were stored before this are put right by the one-off job.
+  send(db, { samples: [{ metric: 'sleep', start: at(18, 30, '02'), end: at(19, 30, '02'), value: 'asleep', source: 'Watch', id: 'evening' }] });
+  db.run("DELETE FROM daily WHERE metric = 'sleep_nap_min'");
+  db.run("INSERT INTO daily (day, metric, value) VALUES ('2026-12-03', 'sleep_nap_min', 60)");
+  db.setSetting('derived_naps', 1);
+  assert.deepEqual([...napBackfillSteps(db)], [2]);
+  assert.deepEqual([sleepOf('2026-12-02').sleep_nap_min, sleepOf('2026-12-03').sleep_nap_min], [90, undefined]);
 });

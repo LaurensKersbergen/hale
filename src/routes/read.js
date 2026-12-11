@@ -9,7 +9,7 @@
 //   send(res, status, body, headers) answers with JSON (or a string as given).
 import { events, metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
 import { workoutDetail, workoutStats } from '../workouts.js';
-import { forgetSource, retentionStatus, retentionSteps } from '../retention.js';
+import { forgetSource, retentionDays, retentionStatus, retentionSteps, unconfirmedNote } from '../retention.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
@@ -65,7 +65,7 @@ export async function handle(ctx) {
   if (method === 'POST' && path === '/api/retention/apply') {
     need(identify(req), 'owner');
     sameOrigin(req);
-    if (db.getSetting('retention_days', null) == null) return send(res, 200, { ok: true, applied: false, message: 'Everything is kept: no retention is set, so nothing was removed.', retention: retentionStatus(db) }), true;
+    if (retentionDays(db) == null) return send(res, 200, { ok: true, applied: false, message: unconfirmedNote(db) ?? 'Everything is kept: no retention is set, so nothing was removed.', retention: retentionStatus(db) }), true;
     const job = await startJob('apply retention', retentionSteps(db)).finished;
     if (job.status !== 'done') throw new HttpError(500, `Retention stopped halfway: ${job.error}`);
     return send(res, 200, { ok: true, applied: true, retention: retentionStatus(db) }), true;

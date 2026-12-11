@@ -28,6 +28,7 @@ export default function commands(h) {
         if (h.asJson) return console.log(JSON.stringify(r));
         const counts = Object.entries(r.received).map(([kind, n]) => `${h.num(n)} ${kind}`).join(', ');
         console.log(`Replayed ${h.plural(r.ran, 'payload')}${r.failed ? `, ${h.num(r.failed)} failed` : ''}${counts ? `: ${counts}` : ''}.`);
+        if (r.skipped) console.log(`${h.plural(r.skipped.count, 'record')} for days before ${r.skipped.before} not stored again: retention removed the detail of those days, and their day values stay as they are.`);
         for (const e of r.errors) console.log(`  payload ${e.id}: ${e.error}`);
       },
     },

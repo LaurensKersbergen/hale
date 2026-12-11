@@ -2,18 +2,19 @@
 // It runs inside the server: a volume belongs to one service, so a separate cron service
 // could not reach the database.
 import { PROVIDER, syncGoogleHealth } from './providers/google-health.js';
-import { napBackfillSteps } from './aggregate.js';
+import { NAPS_LEVEL, napBackfillSteps } from './aggregate.js';
 import { startJob } from './jobs.js';
-import { retentionSteps } from './retention.js';
+import { retentionDays, retentionSteps } from './retention.js';
 
 const HOUR = 3600_000;
 
 // Housekeeping on the archive, as jobs that work in slices between requests: once, the day
 // values that are new in this version; every time, what is older than the owner keeps.
+// The jobs run one after the other (jobs.js), never in turns.
 export function upkeep(db, start = startJob) {
   const started = [];
-  if (db.getSetting('derived_naps', 0) < 1) started.push(start('tell naps apart in stored nights', napBackfillSteps(db)));
-  if (db.getSetting('retention_days', null) != null) started.push(start('apply retention', retentionSteps(db)));
+  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('tell naps apart in stored nights', napBackfillSteps(db)));
+  if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));
   return started;
 }
 
