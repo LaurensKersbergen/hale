@@ -77,10 +77,10 @@ export function readRaw(db, id) {
 
 export function recordRun(db, run) {
   const info = db.run(
-    `INSERT INTO sync_runs (provider, kind, cause, session, started, ended, status, received, deleted, window_start, window_end, error, raw_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sync_runs (provider, kind, cause, session, started, ended, status, received, deleted, window_start, window_end, error, raw_id, skipped)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     run.provider, run.kind || 'live', text(run.cause, 40), text(run.session, 64), Math.round(run.started), Math.round(run.ended ?? run.started),
-    run.status, JSON.stringify(run.received || {}), run.deleted || 0, run.window_start ?? null, run.window_end ?? null, run.error ? text(run.error, 500) : null, run.raw_id ?? null,
+    run.status, JSON.stringify(run.received || {}), run.deleted || 0, run.window_start ?? null, run.window_end ?? null, run.error ? text(run.error, 500) : null, run.raw_id ?? null, run.skipped || 0,
   );
   return Number(info.lastInsertRowid);
 }
@@ -102,12 +102,13 @@ export function eraseData(db) {
     for (const table of DATA_TABLES) db.run(`DELETE FROM ${table}`);
     db.run('DELETE FROM metric_types WHERE known = 0');
     db.run("UPDATE connections SET cursor = '{}', last_synced = NULL");
-    // The day values are gone too, so no day is frozen any more and history can be sent again.
-    db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until', 'retention_last', 'frozen_before')");
+    // The day values are gone too, and with them the list of frozen ones (a data table), so
+    // history can be sent again.
+    db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until', 'retention_last')");
   });
 }
 
-const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs'];
+const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs'];
 
 // Everything Hale holds about the user, one JSON object per line, in a format that needs no
 // Hale to read: {"table": "...", "row": {...}}. Keys and credentials are left out.

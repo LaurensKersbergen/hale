@@ -12,7 +12,7 @@
 // What this cannot see: a device that only samples every few minutes at rest reports few
 // minutes of a brisk walk it did not record as a workout. Minutes from heart rate are
 // therefore a floor, and usually lower than a brand's own count.
-import { frozenBefore, recompute } from './aggregate.js';
+import { frozenValues, recompute } from './aggregate.js';
 import { INTENSITY_DAILY } from './metrics.js';
 import { preference } from './priorities.js';
 
@@ -99,8 +99,8 @@ function oneSource(rows, prefs) {
 // measure against, and the day values are removed. A generator: it yields the number of days
 // done after every slice, so a long recount can share the server with requests.
 //
-// Frozen days (frozenBefore) are left out of all of it: their heart rate is gone, so their
-// active minutes keep the zones they were counted with, also when the profile is cleared.
+// Frozen day values (frozenValues) are left out of all of it: their heart rate is gone, so
+// those active minutes keep the zones they were counted with, also when the profile is cleared.
 export function* intensitySteps(db, days, slice = 40) {
   const profile = getProfile(db);
   const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
@@ -111,7 +111,7 @@ export function* intensitySteps(db, days, slice = 40) {
     db.run('INSERT INTO daily (day, metric, value) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value', day, metric, value);
 
   if (!profile.max_hr && !profile.birth_year) {
-    if (!days) db.run(`DELETE FROM daily WHERE metric IN (${marks}) AND day >= ?`, ...INTENSITY_DAILY, frozenBefore(db) ?? '');
+    if (!days) db.run(`DELETE FROM daily WHERE metric IN (${marks}) AND NOT EXISTS (SELECT 1 FROM frozen_daily f WHERE f.day = daily.day AND f.metric = daily.metric)`, ...INTENSITY_DAILY);
     return;
   }
   const asStarted = JSON.stringify(profile);
@@ -121,9 +121,9 @@ export function* intensitySteps(db, days, slice = 40) {
     if (i > 0 && JSON.stringify(getProfile(db)) !== asStarted) return;
     const part = list.slice(i, i + slice);
     // Asked again for every slice: retention may have run since the last one.
-    const frozen = frozenBefore(db);
+    const frozen = frozenValues(db);
     for (const day of part) {
-      if (frozen != null && day < frozen) continue;
+      if (INTENSITY_DAILY.some((metric) => frozen(day, metric))) continue;
       const maxHr = maxHeartRate(profile, day);
       const rows = maxHr
         ? db.all(
