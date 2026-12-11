@@ -2,7 +2,7 @@
 // here: points in, payload out. The field names come from the table in google-health.js.
 
 // A night Google never marks as processed counts as final this long after it ended, so it
-// cannot stay half a night for ever (the same rule Open Wearables uses, sleep_finality.py).
+// cannot stay half a night for ever.
 const NIGHT_FINAL_AFTER = 24 * 3600;
 
 export const emptyPayload = () => ({ samples: [], workouts: [], events: [], daily: [], scores: [] });
