@@ -1,0 +1,69 @@
+import { statSync, statfsSync } from 'node:fs';
+import { listJobs } from './jobs.js';
+
+const DISK_FULL_AT = 0.85;
+const QUIET_AFTER = 48 * 3600;
+const EXPECTED_FOR = 30 * 86400;
+
+// How the server is doing, for its owner: what a dashboard would show, as one answer, with
+// the things that need attention spelled out. Counts and times only, never a health value.
+export function healthReport({ db, dataDir, file, version, now = Date.now() / 1000 }) {
+  const problems = [];
+
+  let disk = null;
+  try {
+    const s = statfsSync(dataDir);
+    const total = s.blocks * s.bsize;
+    const free = s.bavail * s.bsize;
+    disk = { total_bytes: total, free_bytes: free, used: total ? Number((1 - free / total).toFixed(3)) : null };
+    if (disk.used != null && disk.used >= DISK_FULL_AT) problems.push(`The disk is ${Math.round(disk.used * 100)}% full. Free up space or grow the volume before it stops accepting data.`);
+  } catch {}
+
+  let database = null;
+  try {
+    database = { bytes: file && file !== ':memory:' ? statSync(file).size : null, raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n, readings: db.get('SELECT COUNT(*) AS n FROM samples').n };
+  } catch {}
+
+  // A provider is expected when it delivered something itself in the last month and did not
+  // say goodbye. Imports and replays are the owner's doing and are not waited for.
+  const providers = db
+    .all(
+      `SELECT provider,
+              MAX(CASE WHEN status = 'ok' AND kind IN ('live', 'historical', 'fetch') THEN started END) AS last_ok,
+              MAX(CASE WHEN status = 'error' THEN started END) AS last_error,
+              MAX(CASE WHEN status = 'disconnected' THEN started END) AS disconnected
+       FROM sync_runs GROUP BY provider ORDER BY provider`,
+    )
+    .filter((p) => p.last_ok != null || p.last_error != null)
+    .map((p) => {
+      const gone = p.disconnected != null && p.disconnected >= (p.last_ok ?? 0);
+      const expected = !gone && p.last_ok != null && now - p.last_ok < EXPECTED_FOR;
+      const quiet = expected && now - p.last_ok > QUIET_AFTER;
+      const failing = !gone && p.last_error != null && p.last_error > (p.last_ok ?? 0);
+      if (quiet) problems.push(`Nothing has arrived from ${p.provider} for ${Math.round((now - p.last_ok) / 3600)} hours.`);
+      else if (failing) problems.push(`The last delivery from ${p.provider} failed. See: node hale runs ${p.provider}`);
+      return { provider: p.provider, last_ok: p.last_ok, quiet, failing, disconnected: gone };
+    });
+
+  const connections = db.all('SELECT provider, status, last_synced, last_error FROM connections ORDER BY provider');
+  for (const c of connections) {
+    if (c.status === 'reconnect') problems.push(`The connection to ${c.provider} needs a new sign-in.`);
+  }
+
+  const jobs = listJobs();
+  for (const j of jobs) if (j.status === 'failed') problems.push(`The job "${j.name}" failed: ${j.error}`);
+
+  return {
+    ok: problems.length === 0,
+    problems,
+    version,
+    schema_version: db.getSetting('schema_version', null),
+    uptime_seconds: Math.round(process.uptime()),
+    memory_mb: Math.round(process.memoryUsage().rss / 1048576),
+    disk,
+    database,
+    providers,
+    connections,
+    jobs,
+  };
+}

@@ -9,6 +9,7 @@ import { metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
+import { listJobs, startJob } from '../jobs.js';
 
 // The query string as arguments for the same functions the MCP tools call.
 function args(url) {
@@ -44,8 +45,14 @@ export async function handle(ctx) {
   if (path === '/api/profile' && (method === 'GET' || method === 'PUT')) {
     need(identify(req), 'owner');
     if (method === 'PUT') sameOrigin(req);
-    const profile = method === 'PUT' ? setProfile(db, await readJson(req)) : getProfile(db);
-    return send(res, 200, { ...profile, max_hr_used: maxHeartRate(profile, new Date().toISOString().slice(0, 10)) }), true;
+    // Counting years of heart rate again takes a while, so it runs after the answer.
+    let recount = null;
+    const profile = method === 'PUT' ? setProfile(db, await readJson(req), { later: (steps) => (recount = startJob('count active minutes again', steps)) }) : getProfile(db);
+    return send(res, 200, { ...profile, max_hr_used: maxHeartRate(profile, new Date().toISOString().slice(0, 10)), ...(recount ? { recounting: true } : {}) }), true;
+  }
+  if (method === 'GET' && path === '/api/jobs') {
+    need(identify(req), 'owner');
+    return send(res, 200, { jobs: listJobs() }), true;
   }
   return false;
 }
