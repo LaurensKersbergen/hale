@@ -5,19 +5,33 @@ import Foundation
 
 public final class FakeHealth: @unchecked Sendable {
     public static let shared = FakeHealth()
+    private enum Entry { case added(HKSample), removed(UUID) }
     private let lock = NSLock()
-    private var samples: [String: [HKSample]] = [:]
+    /// Per type, everything that happened in order: an anchor is a position in this list.
+    private var log: [String: [Entry]] = [:]
+    private var gone = Set<UUID>()
     private var observers: [(HKObserverQuery, @Sendable (HKObserverQuery, @escaping HKObserverQueryCompletionHandler, (any Error)?) -> Void)] = []
-    private var ranges: [ObjectIdentifier: (Date?, Date?)] = [:]
-    private var _served = 0, _authorizations = 0, _backgroundTypes = Set<String>()
+    private var ranges: [ObjectIdentifier: (Date?, Date?, HKQueryOptions)] = [:]
+    private var _served = 0, _historyServed = 0, _authorizations = 0, _backgroundTypes = Set<String>()
     public var locked = false
 
+    /// Samples handed out by anchored queries (changes since an anchor).
     public var served: Int { lock.withLock { _served } }
+    /// Samples handed out by sample queries (history, newest first).
+    public var historyServed: Int { lock.withLock { _historyServed } }
     public var authorizations: Int { lock.withLock { _authorizations } }
     public var backgroundDeliveryTypes: Set<String> { lock.withLock { _backgroundTypes } }
     public var observerCount: Int { lock.withLock { observers.count } }
 
-    public func add(_ sample: HKSample) { lock.withLock { samples[sample.sampleType.identifier, default: []].append(sample) } }
+    public func add(_ sample: HKSample) { lock.withLock { log[sample.sampleType.identifier, default: []].append(.added(sample)) } }
+
+    /// What happens when a person or an app removes a sample from Health.
+    public func delete(_ sample: HKSample) {
+        lock.withLock {
+            gone.insert(sample.uuid)
+            log[sample.sampleType.identifier, default: []].append(.removed(sample.uuid))
+        }
+    }
 
     /// What iOS does when Health receives new data: every observer is told, and the app must call back when done.
     public func deliverInBackground() async {
@@ -29,12 +43,21 @@ public final class FakeHealth: @unchecked Sendable {
         }
     }
 
-    func remember(_ predicate: NSPredicate, _ start: Date?, _ end: Date?) { lock.withLock { ranges[ObjectIdentifier(predicate)] = (start, end) } }
+    func remember(_ predicate: NSPredicate, _ start: Date?, _ end: Date?, _ options: HKQueryOptions) { lock.withLock { ranges[ObjectIdentifier(predicate)] = (start, end, options) } }
     func noteAuthorization() { lock.withLock { _authorizations += 1 } }
     func noteBackground(_ type: HKObjectType) { lock.withLock { _ = _backgroundTypes.insert(type.identifier) } }
     private func inRange(_ sample: HKSample, _ predicate: NSPredicate?) -> Bool {
-        guard let predicate, let (start, end) = ranges[ObjectIdentifier(predicate)] else { return true }
-        return (start.map { sample.endDate >= $0 } ?? true) && (end.map { sample.startDate <= $0 } ?? true)
+        guard let predicate, let (start, end, options) = ranges[ObjectIdentifier(predicate)] else { return true }
+        if let start, sample.endDate < start { return false }
+        if let end { return options.contains(.strictEndDate) ? sample.endDate <= end : sample.startDate < end }
+        return true
+    }
+    /// The samples of a type that are in Health now and match. Call with the lock held.
+    private func present(_ type: String, _ predicate: NSPredicate?) -> [HKSample] {
+        (log[type] ?? []).compactMap { entry -> HKSample? in
+            if case .added(let sample) = entry, !gone.contains(sample.uuid), inRange(sample, predicate) { return sample }
+            return nil
+        }
     }
 
     func run(_ query: HKQuery) {
@@ -42,6 +65,7 @@ public final class FakeHealth: @unchecked Sendable {
             if locked, !(query is HKObserverQuery) {
                 let error = HKError(code: .errorDatabaseInaccessible)
                 if let q = query as? HKAnchoredObjectQuery { q.handler(q, nil, nil, nil, error) }
+                if let q = query as? HKSampleQuery { q.handler(q, nil, error) }
                 if let q = query as? HKStatisticsCollectionQuery { q.initialResultsHandler?(q, nil, error) }
                 return
             }
@@ -50,22 +74,37 @@ public final class FakeHealth: @unchecked Sendable {
                 lock.withLock { observers.append((q, q.handler)) }
                 q.handler(q, {}, nil)
             case let q as HKAnchoredObjectQuery:
-                let (page, next): ([HKSample], Int) = lock.withLock {
-                    let all = samples[q.type.identifier] ?? []
+                // Like Health, a removed sample takes up room in the page: the limit is on both together.
+                let (page, removed, next): ([HKSample], [HKDeletedObject], Int) = lock.withLock {
+                    let all = log[q.type.identifier] ?? []
                     var index = q.anchor?.position ?? 0
                     var page: [HKSample] = []
-                    while index < all.count, page.count < q.limit {
-                        if inRange(all[index], q.predicate) { page.append(all[index]) }
+                    var removed: [HKDeletedObject] = []
+                    while index < all.count, page.count + removed.count < q.limit {
+                        switch all[index] {
+                        case .added(let sample):
+                            if !gone.contains(sample.uuid), inRange(sample, q.predicate) { page.append(sample) }
+                        case .removed(let uuid):
+                            removed.append(HKDeletedObject(uuid: uuid))
+                        }
                         index += 1
                     }
                     _served += page.count
-                    return (page, index)
+                    return (page, removed, index)
                 }
-                q.handler(q, page, [], HKQueryAnchor(position: next), nil)
+                q.handler(q, page, removed, HKQueryAnchor(position: next), nil)
+            case let q as HKSampleQuery:
+                // Always newest first by end date: the only order the app asks for.
+                let found: [HKSample] = lock.withLock {
+                    let page = Array(present(q.type.identifier, q.predicate).sorted { $0.endDate > $1.endDate }.prefix(q.limit))
+                    if q.limit > 1 { _historyServed += page.count }
+                    return page
+                }
+                q.handler(q, found, nil)
             case let q as HKStatisticsCollectionQuery:
                 let hours: [HKStatistics] = lock.withLock {
                     var buckets: [Int: Double] = [:]
-                    for case let s as HKQuantitySample in samples[q.quantityType.identifier] ?? [] where inRange(s, q.predicate) {
+                    for case let s as HKQuantitySample in present(q.quantityType.identifier, q.predicate) {
                         buckets[Int((s.startDate.timeIntervalSince(q.anchorDate) / 3600).rounded(.down)), default: 0] += s.quantity.value
                     }
                     return buckets.keys.sorted().map { HKStatistics(start: q.anchorDate.addingTimeInterval(Double($0) * 3600), sum: buckets[$0]!) }
@@ -96,11 +135,68 @@ public struct HKQuantityTypeIdentifier: RawRepresentable, Hashable, Sendable {
     public static let restingHeartRate = Self(rawValue: "HKQuantityTypeIdentifierRestingHeartRate"), heartRateVariabilitySDNN = Self(rawValue: "HKQuantityTypeIdentifierHeartRateVariabilitySDNN")
     public static let vo2Max = Self(rawValue: "HKQuantityTypeIdentifierVO2Max"), bodyMass = Self(rawValue: "HKQuantityTypeIdentifierBodyMass")
     public static let bodyFatPercentage = Self(rawValue: "HKQuantityTypeIdentifierBodyFatPercentage"), waistCircumference = Self(rawValue: "HKQuantityTypeIdentifierWaistCircumference")
+    public static let heartRate = Self(rawValue: "HKQuantityTypeIdentifierHeartRate"), walkingHeartRateAverage = Self(rawValue: "HKQuantityTypeIdentifierWalkingHeartRateAverage")
+    public static let heartRateRecoveryOneMinute = Self(rawValue: "HKQuantityTypeIdentifierHeartRateRecoveryOneMinute"), bloodPressureSystolic = Self(rawValue: "HKQuantityTypeIdentifierBloodPressureSystolic")
+    public static let bloodPressureDiastolic = Self(rawValue: "HKQuantityTypeIdentifierBloodPressureDiastolic"), atrialFibrillationBurden = Self(rawValue: "HKQuantityTypeIdentifierAtrialFibrillationBurden")
+    public static let peripheralPerfusionIndex = Self(rawValue: "HKQuantityTypeIdentifierPeripheralPerfusionIndex"), oxygenSaturation = Self(rawValue: "HKQuantityTypeIdentifierOxygenSaturation")
+    public static let respiratoryRate = Self(rawValue: "HKQuantityTypeIdentifierRespiratoryRate"), bloodGlucose = Self(rawValue: "HKQuantityTypeIdentifierBloodGlucose")
+    public static let bloodAlcoholContent = Self(rawValue: "HKQuantityTypeIdentifierBloodAlcoholContent"), forcedVitalCapacity = Self(rawValue: "HKQuantityTypeIdentifierForcedVitalCapacity")
+    public static let forcedExpiratoryVolume1 = Self(rawValue: "HKQuantityTypeIdentifierForcedExpiratoryVolume1"), peakExpiratoryFlowRate = Self(rawValue: "HKQuantityTypeIdentifierPeakExpiratoryFlowRate")
+    public static let electrodermalActivity = Self(rawValue: "HKQuantityTypeIdentifierElectrodermalActivity"), inhalerUsage = Self(rawValue: "HKQuantityTypeIdentifierInhalerUsage")
+    public static let insulinDelivery = Self(rawValue: "HKQuantityTypeIdentifierInsulinDelivery"), numberOfTimesFallen = Self(rawValue: "HKQuantityTypeIdentifierNumberOfTimesFallen")
+    public static let height = Self(rawValue: "HKQuantityTypeIdentifierHeight"), bodyMassIndex = Self(rawValue: "HKQuantityTypeIdentifierBodyMassIndex")
+    public static let leanBodyMass = Self(rawValue: "HKQuantityTypeIdentifierLeanBodyMass"), bodyTemperature = Self(rawValue: "HKQuantityTypeIdentifierBodyTemperature")
+    public static let basalBodyTemperature = Self(rawValue: "HKQuantityTypeIdentifierBasalBodyTemperature"), appleSleepingWristTemperature = Self(rawValue: "HKQuantityTypeIdentifierAppleSleepingWristTemperature")
+    public static let activeEnergyBurned = Self(rawValue: "HKQuantityTypeIdentifierActiveEnergyBurned"), basalEnergyBurned = Self(rawValue: "HKQuantityTypeIdentifierBasalEnergyBurned")
+    public static let appleStandTime = Self(rawValue: "HKQuantityTypeIdentifierAppleStandTime"), appleMoveTime = Self(rawValue: "HKQuantityTypeIdentifierAppleMoveTime")
+    public static let flightsClimbed = Self(rawValue: "HKQuantityTypeIdentifierFlightsClimbed"), distanceWalkingRunning = Self(rawValue: "HKQuantityTypeIdentifierDistanceWalkingRunning")
+    public static let distanceCycling = Self(rawValue: "HKQuantityTypeIdentifierDistanceCycling"), distanceSwimming = Self(rawValue: "HKQuantityTypeIdentifierDistanceSwimming")
+    public static let distanceWheelchair = Self(rawValue: "HKQuantityTypeIdentifierDistanceWheelchair"), distanceDownhillSnowSports = Self(rawValue: "HKQuantityTypeIdentifierDistanceDownhillSnowSports")
+    public static let swimmingStrokeCount = Self(rawValue: "HKQuantityTypeIdentifierSwimmingStrokeCount"), pushCount = Self(rawValue: "HKQuantityTypeIdentifierPushCount")
+    public static let timeInDaylight = Self(rawValue: "HKQuantityTypeIdentifierTimeInDaylight"), physicalEffort = Self(rawValue: "HKQuantityTypeIdentifierPhysicalEffort")
+    public static let nikeFuel = Self(rawValue: "HKQuantityTypeIdentifierNikeFuel"), underwaterDepth = Self(rawValue: "HKQuantityTypeIdentifierUnderwaterDepth")
+    public static let waterTemperature = Self(rawValue: "HKQuantityTypeIdentifierWaterTemperature"), walkingSpeed = Self(rawValue: "HKQuantityTypeIdentifierWalkingSpeed")
+    public static let walkingStepLength = Self(rawValue: "HKQuantityTypeIdentifierWalkingStepLength"), walkingAsymmetryPercentage = Self(rawValue: "HKQuantityTypeIdentifierWalkingAsymmetryPercentage")
+    public static let walkingDoubleSupportPercentage = Self(rawValue: "HKQuantityTypeIdentifierWalkingDoubleSupportPercentage"), appleWalkingSteadiness = Self(rawValue: "HKQuantityTypeIdentifierAppleWalkingSteadiness")
+    public static let stairAscentSpeed = Self(rawValue: "HKQuantityTypeIdentifierStairAscentSpeed"), stairDescentSpeed = Self(rawValue: "HKQuantityTypeIdentifierStairDescentSpeed")
+    public static let sixMinuteWalkTestDistance = Self(rawValue: "HKQuantityTypeIdentifierSixMinuteWalkTestDistance"), runningSpeed = Self(rawValue: "HKQuantityTypeIdentifierRunningSpeed")
+    public static let runningPower = Self(rawValue: "HKQuantityTypeIdentifierRunningPower"), runningStrideLength = Self(rawValue: "HKQuantityTypeIdentifierRunningStrideLength")
+    public static let runningVerticalOscillation = Self(rawValue: "HKQuantityTypeIdentifierRunningVerticalOscillation"), runningGroundContactTime = Self(rawValue: "HKQuantityTypeIdentifierRunningGroundContactTime")
+    public static let cyclingPower = Self(rawValue: "HKQuantityTypeIdentifierCyclingPower"), cyclingCadence = Self(rawValue: "HKQuantityTypeIdentifierCyclingCadence")
+    public static let cyclingSpeed = Self(rawValue: "HKQuantityTypeIdentifierCyclingSpeed"), cyclingFunctionalThresholdPower = Self(rawValue: "HKQuantityTypeIdentifierCyclingFunctionalThresholdPower")
+    public static let environmentalAudioExposure = Self(rawValue: "HKQuantityTypeIdentifierEnvironmentalAudioExposure"), headphoneAudioExposure = Self(rawValue: "HKQuantityTypeIdentifierHeadphoneAudioExposure")
+    public static let environmentalSoundReduction = Self(rawValue: "HKQuantityTypeIdentifierEnvironmentalSoundReduction"), uvExposure = Self(rawValue: "HKQuantityTypeIdentifierUVExposure")
+    public static let dietaryEnergyConsumed = Self(rawValue: "HKQuantityTypeIdentifierDietaryEnergyConsumed"), dietaryProtein = Self(rawValue: "HKQuantityTypeIdentifierDietaryProtein")
+    public static let dietaryCarbohydrates = Self(rawValue: "HKQuantityTypeIdentifierDietaryCarbohydrates"), dietaryFatTotal = Self(rawValue: "HKQuantityTypeIdentifierDietaryFatTotal")
+    public static let dietaryFiber = Self(rawValue: "HKQuantityTypeIdentifierDietaryFiber"), dietarySugar = Self(rawValue: "HKQuantityTypeIdentifierDietarySugar")
+    public static let dietarySodium = Self(rawValue: "HKQuantityTypeIdentifierDietarySodium"), dietaryCaffeine = Self(rawValue: "HKQuantityTypeIdentifierDietaryCaffeine")
+    public static let dietaryWater = Self(rawValue: "HKQuantityTypeIdentifierDietaryWater"), numberOfAlcoholicBeverages = Self(rawValue: "HKQuantityTypeIdentifierNumberOfAlcoholicBeverages")
+    public static let dietaryFatSaturated = Self(rawValue: "HKQuantityTypeIdentifierDietaryFatSaturated"), dietaryFatMonounsaturated = Self(rawValue: "HKQuantityTypeIdentifierDietaryFatMonounsaturated")
+    public static let dietaryFatPolyunsaturated = Self(rawValue: "HKQuantityTypeIdentifierDietaryFatPolyunsaturated"), dietaryCholesterol = Self(rawValue: "HKQuantityTypeIdentifierDietaryCholesterol")
+    public static let dietaryPotassium = Self(rawValue: "HKQuantityTypeIdentifierDietaryPotassium"), dietaryChloride = Self(rawValue: "HKQuantityTypeIdentifierDietaryChloride")
+    public static let dietaryCalcium = Self(rawValue: "HKQuantityTypeIdentifierDietaryCalcium"), dietaryIron = Self(rawValue: "HKQuantityTypeIdentifierDietaryIron")
+    public static let dietaryMagnesium = Self(rawValue: "HKQuantityTypeIdentifierDietaryMagnesium"), dietaryPhosphorus = Self(rawValue: "HKQuantityTypeIdentifierDietaryPhosphorus")
+    public static let dietaryZinc = Self(rawValue: "HKQuantityTypeIdentifierDietaryZinc"), dietaryCopper = Self(rawValue: "HKQuantityTypeIdentifierDietaryCopper")
+    public static let dietaryManganese = Self(rawValue: "HKQuantityTypeIdentifierDietaryManganese"), dietaryVitaminC = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminC")
+    public static let dietaryVitaminE = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminE"), dietaryVitaminB6 = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminB6")
+    public static let dietaryThiamin = Self(rawValue: "HKQuantityTypeIdentifierDietaryThiamin"), dietaryRiboflavin = Self(rawValue: "HKQuantityTypeIdentifierDietaryRiboflavin")
+    public static let dietaryNiacin = Self(rawValue: "HKQuantityTypeIdentifierDietaryNiacin"), dietaryPantothenicAcid = Self(rawValue: "HKQuantityTypeIdentifierDietaryPantothenicAcid")
+    public static let dietaryVitaminA = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminA"), dietaryVitaminB12 = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminB12")
+    public static let dietaryVitaminD = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminD"), dietaryVitaminK = Self(rawValue: "HKQuantityTypeIdentifierDietaryVitaminK")
+    public static let dietaryFolate = Self(rawValue: "HKQuantityTypeIdentifierDietaryFolate"), dietaryBiotin = Self(rawValue: "HKQuantityTypeIdentifierDietaryBiotin")
+    public static let dietarySelenium = Self(rawValue: "HKQuantityTypeIdentifierDietarySelenium"), dietaryChromium = Self(rawValue: "HKQuantityTypeIdentifierDietaryChromium")
+    public static let dietaryMolybdenum = Self(rawValue: "HKQuantityTypeIdentifierDietaryMolybdenum"), dietaryIodine = Self(rawValue: "HKQuantityTypeIdentifierDietaryIodine")
+    public static let distanceCrossCountrySkiing = Self(rawValue: "HKQuantityTypeIdentifierDistanceCrossCountrySkiing"), distancePaddleSports = Self(rawValue: "HKQuantityTypeIdentifierDistancePaddleSports")
+    public static let distanceRowing = Self(rawValue: "HKQuantityTypeIdentifierDistanceRowing"), distanceSkatingSports = Self(rawValue: "HKQuantityTypeIdentifierDistanceSkatingSports")
+    public static let crossCountrySkiingSpeed = Self(rawValue: "HKQuantityTypeIdentifierCrossCountrySkiingSpeed"), paddleSportsSpeed = Self(rawValue: "HKQuantityTypeIdentifierPaddleSportsSpeed")
+    public static let rowingSpeed = Self(rawValue: "HKQuantityTypeIdentifierRowingSpeed"), workoutEffortScore = Self(rawValue: "HKQuantityTypeIdentifierWorkoutEffortScore")
+    public static let estimatedWorkoutEffortScore = Self(rawValue: "HKQuantityTypeIdentifierEstimatedWorkoutEffortScore"), appleSleepingBreathingDisturbances = Self(rawValue: "HKQuantityTypeIdentifierAppleSleepingBreathingDisturbances")
+    public static let heartRateVariabilityRMSSD = Self(rawValue: "HKQuantityTypeIdentifierHeartRateVariabilityRMSSD")
 }
 public struct HKCategoryTypeIdentifier: RawRepresentable, Hashable, Sendable {
     public var rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
-    public static let sleepAnalysis = Self(rawValue: "HKCategoryTypeIdentifierSleepAnalysis")
+    public static let sleepAnalysis = Self(rawValue: "HKCategoryTypeIdentifierSleepAnalysis"), mindfulSession = Self(rawValue: "HKCategoryTypeIdentifierMindfulSession")
 }
 public enum HKMetricPrefix: Int, Sendable { case none, femto, pico, nano, micro, milli, centi, deci, deca, hecto, kilo, mega, giga, tera }
 /// Units are not converted here: a fake quantity returns the number it was created with,
@@ -113,6 +209,20 @@ public class HKUnit: NSObject, @unchecked Sendable {
     public class func literUnit(with prefix: HKMetricPrefix) -> Self { self.init() }
     public class func gramUnit(with prefix: HKMetricPrefix) -> Self { self.init() }
     public class func meterUnit(with prefix: HKMetricPrefix) -> Self { self.init() }
+    public class func siemenUnit(with prefix: HKMetricPrefix) -> Self { self.init() }
+    public class func moleUnit(with prefix: HKMetricPrefix, molarMass gramsPerMole: Double) -> Self { self.init() }
+    public class func second() -> Self { self.init() }
+    public class func hour() -> Self { self.init() }
+    public class func meter() -> Self { self.init() }
+    public class func gram() -> Self { self.init() }
+    public class func liter() -> Self { self.init() }
+    public class func kilocalorie() -> Self { self.init() }
+    public class func degreeCelsius() -> Self { self.init() }
+    public class func millimeterOfMercury() -> Self { self.init() }
+    public class func watt() -> Self { self.init() }
+    public class func decibelAWeightedSoundPressureLevel() -> Self { self.init() }
+    public class func internationalUnit() -> Self { self.init() }
+    public class func appleEffortScore() -> Self { self.init() }
     public func unitDivided(by unit: HKUnit) -> HKUnit { self }
     public func unitMultiplied(by unit: HKUnit) -> HKUnit { self }
     public required override init() {}
@@ -121,53 +231,73 @@ public class HKQuantity: NSObject, @unchecked Sendable {
     let value: Double
     public init(unit: HKUnit, doubleValue: Double) { value = doubleValue }
     public func doubleValue(for unit: HKUnit) -> Double { value }
+    public func `is`(compatibleWith unit: HKUnit) -> Bool { true }
 }
+public let HKUnitMolarMassBloodGlucose: Double = 180.15588000005408
 public class HKSource: NSObject, @unchecked Sendable {
     public let name: String
-    init(name: String) { self.name = name }
+    public let bundleIdentifier: String
+    init(name: String, bundleIdentifier: String) { self.name = name; self.bundleIdentifier = bundleIdentifier }
 }
 public class HKSourceRevision: NSObject, @unchecked Sendable {
     public let source: HKSource
     public let productType: String?
-    public init(source name: String, productType: String?) { source = HKSource(name: name); self.productType = productType }
+    public let operatingSystemVersion: OperatingSystemVersion
+    /// Apple's own sources have a bundle identifier that starts with com.apple.health.
+    public init(source name: String, productType: String?, bundle: String = "com.apple.health.3A1B", system: OperatingSystemVersion = OperatingSystemVersion(majorVersion: 27, minorVersion: 1, patchVersion: 0)) {
+        source = HKSource(name: name, bundleIdentifier: bundle); self.productType = productType; operatingSystemVersion = system
+    }
+}
+public class HKDevice: NSObject, @unchecked Sendable {
+    public let name: String?, manufacturer: String?, model: String?, hardwareVersion: String?, firmwareVersion: String?, softwareVersion: String?, localIdentifier: String?, udiDeviceIdentifier: String?
+    public init(name: String?, manufacturer: String?, model: String?, hardwareVersion: String?, firmwareVersion: String?, softwareVersion: String?, localIdentifier: String?, udiDeviceIdentifier: String?) {
+        self.name = name; self.manufacturer = manufacturer; self.model = model; self.hardwareVersion = hardwareVersion
+        self.firmwareVersion = firmwareVersion; self.softwareVersion = softwareVersion; self.localIdentifier = localIdentifier; self.udiDeviceIdentifier = udiDeviceIdentifier
+    }
 }
 open class HKObject: NSObject, @unchecked Sendable {
+    public let uuid = UUID()
     public let metadata: [String: Any]?
     public let sourceRevision: HKSourceRevision
-    init(metadata: [String: Any]?, source: HKSourceRevision) { self.metadata = metadata; sourceRevision = source }
+    public let device: HKDevice?
+    init(metadata: [String: Any]?, source: HKSourceRevision, device: HKDevice?) { self.metadata = metadata; sourceRevision = source; self.device = device }
 }
 open class HKSample: HKObject {
     public let sampleType: HKSampleType
     public let startDate: Date
     public let endDate: Date
-    init(type: HKSampleType, start: Date, end: Date, metadata: [String: Any]?, source: HKSourceRevision) {
+    init(type: HKSampleType, start: Date, end: Date, metadata: [String: Any]?, source: HKSourceRevision, device: HKDevice?) {
         sampleType = type; startDate = start; endDate = end
-        super.init(metadata: metadata, source: source)
+        super.init(metadata: metadata, source: source, device: device)
     }
 }
 public let iPhoneSource = HKSourceRevision(source: "Sam’s iPhone", productType: "iPhone16,1")
 public let watchSource = HKSourceRevision(source: "Sam’s Apple Watch", productType: "Watch7,1")
 public class HKQuantitySample: HKSample {
     public let quantity: HKQuantity
-    public init(type: HKQuantityType, quantity: HKQuantity, start: Date, end: Date, metadata: [String: Any]? = nil, source: HKSourceRevision = watchSource) {
+    public init(type: HKQuantityType, quantity: HKQuantity, start: Date, end: Date, metadata: [String: Any]? = nil, source: HKSourceRevision = watchSource, device: HKDevice? = nil) {
         self.quantity = quantity
-        super.init(type: type, start: start, end: end, metadata: metadata, source: source)
+        super.init(type: type, start: start, end: end, metadata: metadata, source: source, device: device)
     }
 }
 public class HKCategorySample: HKSample {
     public let value: Int
-    public init(type: HKCategoryType, value: Int, start: Date, end: Date, metadata: [String: Any]? = nil, source: HKSourceRevision = watchSource) {
+    public init(type: HKCategoryType, value: Int, start: Date, end: Date, metadata: [String: Any]? = nil, source: HKSourceRevision = watchSource, device: HKDevice? = nil) {
         self.value = value
-        super.init(type: type, start: start, end: end, metadata: metadata, source: source)
+        super.init(type: type, start: start, end: end, metadata: metadata, source: source, device: device)
     }
 }
 public class HKWorkout: HKSample {
     public let workoutActivityType: HKWorkoutActivityType
     public var duration: TimeInterval { endDate.timeIntervalSince(startDate) }
-    public init(activityType: HKWorkoutActivityType, start: Date, end: Date, metadata: [String: Any]? = nil, source: HKSourceRevision = watchSource) {
+    private let totals: [String: HKStatistics]
+    public init(activityType: HKWorkoutActivityType, start: Date, end: Date, metadata: [String: Any]? = nil, source: HKSourceRevision = watchSource, device: HKDevice? = nil, statistics: [HKQuantityTypeIdentifier: HKStatistics] = [:]) {
         workoutActivityType = activityType
-        super.init(type: HKObjectType.workoutType(), start: start, end: end, metadata: metadata, source: source)
+        totals = Dictionary(uniqueKeysWithValues: statistics.map { ($0.key.rawValue, $0.value) })
+        super.init(type: HKObjectType.workoutType(), start: start, end: end, metadata: metadata, source: source, device: device)
     }
+    /// What Health worked out for the workout from the samples recorded during it.
+    public func statistics(for quantityType: HKQuantityType) -> HKStatistics? { totals[quantityType.identifier] }
 }
 public enum HKWorkoutActivityType: UInt, Sendable {
     case americanFootball = 1, archery, australianFootball, badminton, baseball, basketball, bowling, boxing, climbing, cricket, crossTraining, curling, cycling, dance, danceInspiredTraining, elliptical, equestrianSports, fencing, fishing, functionalStrengthTraining, golf, gymnastics, handball, hiking, hockey, hunting, lacrosse, martialArts, mindAndBody, mixedMetabolicCardioTraining, paddleSports, play, preparationAndRecovery, racquetball, rowing, rugby, running, sailing, skatingSports, snowSports, soccer, softball, squash, stairClimbing, surfingSports, swimming, tableTennis, tennis, trackAndField, traditionalStrengthTraining, volleyball, walking, waterFitness, waterPolo, waterSports, wrestling, yoga, barre, coreTraining, crossCountrySkiing, downhillSkiing, flexibility, highIntensityIntervalTraining, jumpRope, kickboxing, pilates, snowboarding, stairs, stepTraining, wheelchairWalkPace, wheelchairRunPace, taiChi, mixedCardio, handCycling, discSports, fitnessGaming, cardioDance, socialDance, pickleball, cooldown
@@ -182,7 +312,10 @@ public class HKQueryAnchor: NSObject, NSSecureCoding, @unchecked Sendable {
     public func encode(with coder: NSCoder) { coder.encode(position, forKey: "position") }
     public required init?(coder: NSCoder) { position = coder.decodeInteger(forKey: "position") }
 }
-public class HKDeletedObject: NSObject, @unchecked Sendable {}
+public class HKDeletedObject: NSObject, @unchecked Sendable {
+    public let uuid: UUID
+    init(uuid: UUID) { self.uuid = uuid }
+}
 public struct HKQueryOptions: OptionSet, Sendable {
     public var rawValue: UInt
     public init(rawValue: UInt) { self.rawValue = rawValue }
@@ -191,7 +324,7 @@ public struct HKQueryOptions: OptionSet, Sendable {
 open class HKQuery: NSObject, @unchecked Sendable {
     public class func predicateForSamples(withStart startDate: Date?, end endDate: Date?, options: HKQueryOptions = []) -> NSPredicate {
         let predicate = NSPredicate(value: true)
-        FakeHealth.shared.remember(predicate, startDate, endDate)
+        FakeHealth.shared.remember(predicate, startDate, endDate, options)
         return predicate
     }
 }
@@ -210,9 +343,21 @@ public class HKAnchoredObjectQuery: HKQuery {
 public class HKStatistics: NSObject, @unchecked Sendable {
     public let startDate: Date
     public var endDate: Date { startDate.addingTimeInterval(3600) }
-    let sum: Double
-    init(start: Date, sum: Double) { startDate = start; self.sum = sum }
-    public func sumQuantity() -> HKQuantity? { HKQuantity(unit: .count(), doubleValue: sum) }
+    let sum: Double?, average: Double?, maximum: Double?
+    init(start: Date, sum: Double) { startDate = start; self.sum = sum; average = nil; maximum = nil }
+    /// The statistics of a workout, for the checks.
+    public init(sum: Double? = nil, average: Double? = nil, maximum: Double? = nil) { startDate = Date(timeIntervalSince1970: 0); self.sum = sum; self.average = average; self.maximum = maximum }
+    public func sumQuantity() -> HKQuantity? { sum.map { HKQuantity(unit: .count(), doubleValue: $0) } }
+    public func averageQuantity() -> HKQuantity? { average.map { HKQuantity(unit: .count(), doubleValue: $0) } }
+    public func maximumQuantity() -> HKQuantity? { maximum.map { HKQuantity(unit: .count(), doubleValue: $0) } }
+}
+public class HKSampleQuery: HKQuery {
+    let type: HKSampleType, predicate: NSPredicate?, limit: Int
+    let handler: @Sendable (HKSampleQuery, [HKSample]?, (any Error)?) -> Void
+    /// The sort descriptors are not looked at: see FakeHealth.run.
+    public init(sampleType: HKSampleType, predicate: NSPredicate?, limit: Int, sortDescriptors: [NSSortDescriptor]?, resultsHandler: @escaping @Sendable (HKSampleQuery, [HKSample]?, (any Error)?) -> Void) {
+        type = sampleType; self.predicate = predicate; self.limit = limit; handler = resultsHandler
+    }
 }
 public class HKStatisticsCollection: NSObject, @unchecked Sendable {
     let all: [HKStatistics]
