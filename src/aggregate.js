@@ -1,6 +1,18 @@
 import { METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
-import { dayStartLocal } from './time.js';
+import { addDays, dayStartLocal, localDay } from './time.js';
 import { appliesTo, preference } from './priorities.js';
+
+// The one rule for days whose detail retention has removed: a day before this date is frozen.
+// Its readings are gone, so its day values can no longer be worked out. They are never
+// computed again, overwritten or deleted, and nothing new is stored for such a day.
+// Everything that writes day values or stores records asks here. null: no day is frozen.
+// The date only moves forward, also when the owner later keeps readings longer.
+export function frozenBefore(db) {
+  const marked = db.getSetting('frozen_before', null);
+  const last = db.getSetting('retention_last', null)?.before_day ?? null;
+  if (marked == null || last == null) return marked ?? last;
+  return marked > last ? marked : last;
+}
 
 // Sum of an additive metric where several devices may have recorded the same
 // activity (iPhone and Apple Watch both count steps). At every instant only one
@@ -85,9 +97,11 @@ function oneSource(samples) {
   return ranked[0].asleep > 0 ? ranked[0].own : samples;
 }
 
-// One night of sleep from raw stage samples. Overlapping samples are merged by taking the
-// union of time, never the sum.
-export function summarizeNight(day, all) {
+// The blocks of sleep in the samples that count towards one day: the main block, and which of
+// the others are naps. A nap is a block other than the main one that starts and ends between
+// 09:00 and 20:00 local time on one day and is shorter than three hours. A night cut in two
+// by an hour awake is not a nap: its second half starts before 09:00.
+function sleepBlocks(all) {
   const samples = oneSource(all);
   const by = (stages) => samples.filter((s) => stages.includes(s.value)).map((s) => [s.start, s.end]);
   let asleep = by(ASLEEP);
@@ -101,13 +115,34 @@ export function summarizeNight(day, all) {
   const main = blocks.reduce((best, b) => (asleepIn(b) > asleepIn(best) ? b : best), blocks[0]);
 
   const tz = samples[0].tz;
-  const midnight = dayStartLocal(day);
-  // A nap is a block of sleep other than the main one that starts and ends between 09:00 and
-  // 20:00 local time on one day and is shorter than three hours. A night cut in two by an hour
-  // awake is not a nap: its second half starts before 09:00.
   const clock = (t) => (((t + tz * 60) % 86400) + 86400) % 86400;
   const isNap = (b) => b !== main && b[1] - b[0] < NAP_SHORTER_THAN && clock(b[0]) >= NAP_FROM && clock(b[1]) <= NAP_UNTIL && clock(b[1]) > clock(b[0]);
-  const napSeconds = blocks.filter(isNap).reduce((n, b) => n + asleepIn(b), 0);
+  // Seconds of nap per calendar day. Sleep that starts after 18:00 counts towards the next
+  // day, so a nap between 18:00 and 20:00 sits among the samples of the day after its own.
+  const naps = new Map();
+  for (const b of blocks.filter(isNap)) {
+    const own = localDay(b[0], tz);
+    naps.set(own, (naps.get(own) || 0) + asleepIn(b));
+  }
+  return { by, asleep, main, tz, naps };
+}
+
+// Minutes of nap per calendar day in the sleep samples that count towards one day.
+export function napsByDay(all) {
+  const found = all.length ? sleepBlocks(all) : null;
+  return new Map([...(found?.naps ?? [])].map(([day, seconds]) => [day, seconds / 60]));
+}
+
+// One night of sleep from raw stage samples. Overlapping samples are merged by taking the
+// union of time, never the sum. The nap value holds the naps taken on this calendar day; an
+// evening nap of the day before is in sleep_min here, as it always was, but is a nap of its
+// own day (napsByDay).
+export function summarizeNight(day, all) {
+  const found = sleepBlocks(all);
+  if (!found) return null;
+  const { by, asleep, main, tz, naps } = found;
+  const midnight = dayStartLocal(day);
+  const napSeconds = naps.get(day) || 0;
   const awake = by([SLEEP_STAGE.awake]).map(([a, b]) => [Math.max(a, main[0]), Math.min(b, main[1])]).filter(([a, b]) => b > a);
 
   return {
@@ -144,9 +179,12 @@ function preferred(rows) {
   return rows.filter((r) => Math.floor(r.pref / 10) === top);
 }
 
-// Rebuilds the per-day values for every (metric, day) touched by an ingest.
+// Rebuilds the per-day values for every (metric, day) touched by an ingest. Frozen days are
+// left as they are (frozenBefore).
 export function recompute(db, touched) {
   const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
+  const frozen = frozenBefore(db);
+  const open = (day) => frozen == null || day >= frozen;
   const upsert = (day, metric, value) =>
     db.run(
       'INSERT INTO daily (day, metric, value) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value',
@@ -158,18 +196,35 @@ export function recompute(db, touched) {
 
   for (const [metric, days] of touched) {
     const def = METRICS[metric];
-    for (const day of days) {
-      let rows = dayRows(db, metric, day, prefs);
-      if (def.kind === 'sleep') {
-        const night = rows.length ? summarizeNight(day, rows) : null;
+    if (def.kind === 'sleep') {
+      const rowsOf = new Map();
+      const rows = (day) => {
+        if (!rowsOf.has(day)) rowsOf.set(day, dayRows(db, metric, day, prefs));
+        return rowsOf.get(day);
+      };
+      // The naps of a calendar day are among the samples of that day and, for a nap after
+      // 18:00, of the next. So the day before a touched day gets its nap value again too.
+      const napDays = new Set();
+      for (const day of days) {
+        napDays.add(day).add(addDays(day, -1));
+        if (!open(day)) continue;
+        const night = rows(day).length ? summarizeNight(day, rows(day)) : null;
         for (const key of SLEEP_DAILY) {
           if (night) upsert(day, key, night[key]);
           else remove(day, key);
         }
-        if (night?.[NAP_DAILY] > 0) upsert(day, NAP_DAILY, night[NAP_DAILY]);
-        else remove(day, NAP_DAILY);
-        continue;
       }
+      for (const day of napDays) {
+        if (!open(day)) continue;
+        const minutes = (napsByDay(rows(day)).get(day) || 0) + (napsByDay(rows(addDays(day, 1))).get(day) || 0);
+        if (minutes > 0) upsert(day, NAP_DAILY, minutes);
+        else remove(day, NAP_DAILY);
+      }
+      continue;
+    }
+    for (const day of days) {
+      if (!open(day)) continue;
+      let rows = dayRows(db, metric, day, prefs);
       if (def.kind !== 'sum') rows = preferred(rows);
       if (rows.length === 0) {
         remove(day, metric);
@@ -209,14 +264,17 @@ export function recomputeFor(db, metrics) {
 }
 
 // Naps exist as a day value since version 2.3. For the nights that were already stored they
-// are worked out once, in slices; the other sleep values come out as they were.
+// are worked out once, in slices; the other sleep values come out as they were. Level 2 is
+// the nap on its own calendar day. Days that retention has frozen in the meantime are skipped
+// by recompute, so this can share the server with a retention run.
+export const NAPS_LEVEL = 2;
 export function* napBackfillSteps(db, slice = 40) {
-  if (db.getSetting('derived_naps', 0) >= 1) return;
+  if (db.getSetting('derived_naps', 0) >= NAPS_LEVEL) return;
   const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'sleep'").map((r) => r.day);
   for (let i = 0; i < days.length; i += slice) {
     const part = days.slice(i, i + slice);
     db.tx(() => recompute(db, new Map([['sleep', new Set(part)]])));
     yield part.length;
   }
-  db.setSetting('derived_naps', 1);
+  db.setSetting('derived_naps', NAPS_LEVEL);
 }

@@ -3,13 +3,46 @@
 //
 // Retention removes the detail and keeps the summary. The day values in "daily" stay: they
 // are small, and they are what a trend over years is read from. Nothing is removed while
-// retention_days is not set.
-import { recompute } from './aggregate.js';
+// retention_days is not set and confirmed.
+//
+// Once a run has started, the days before its date are frozen (frozenBefore in aggregate.js):
+// their day values are final, and nothing is stored for them again.
+import { frozenBefore, recompute } from './aggregate.js';
 import { recomputeIntensity } from './intensity.js';
 import { METRICS } from './metrics.js';
 import { localDay } from './time.js';
 
 const LAST_RUN = 'retention_last';
+const CONFIRMED = 'retention_confirmed';
+
+// Removing is not undone, so a number of days only counts once the owner has confirmed it.
+// The confirmation holds the number it was given for. A number saved by an earlier version,
+// which removed nothing, has none and is not acted on.
+export function retentionConfirmed(db) {
+  const days = db.getSetting('retention_days', null);
+  return days != null && db.getSetting(CONFIRMED, null) === days;
+}
+
+// The number of days that is acted on: null while nothing is set, or not confirmed.
+export const retentionDays = (db) => (retentionConfirmed(db) ? db.getSetting('retention_days', null) : null);
+
+// Sets how long readings are kept. A number of days needs confirm; null keeps everything.
+export function setRetention(db, days, { confirm = false } = {}) {
+  if (days != null && !(Number.isInteger(days) && days >= 30 && days <= 36500)) throw new RangeError('days must be a whole number from 30 to 36500, or null to keep everything.');
+  if (days != null && confirm !== true) {
+    throw new RangeError(`Keeping readings for ${days} days removes readings, workouts, events, provider values, stored payloads and delivery log rows older than that, for good; only the day values stay. Send "confirm": true with the days to go ahead.`);
+  }
+  db.setSetting('retention_days', days ?? null);
+  db.setSetting(CONFIRMED, days ?? null);
+  return days ?? null;
+}
+
+// What to tell the owner about a number of days that is set but not confirmed, or null.
+export function unconfirmedNote(db) {
+  const days = db.getSetting('retention_days', null);
+  if (days == null || retentionConfirmed(db)) return null;
+  return `Retention is set to ${days} days but not confirmed; nothing is removed until you confirm. To confirm: node hale retention ${days} --yes. To keep everything: node hale retention forever`;
+}
 
 // A slice of rows that are too old, per table. Readings go by whole local days, so a day is
 // never left half removed; the delivery log and the payloads go by when they arrived.
@@ -38,10 +71,14 @@ function slices(db, beforeDay, before) {
 // number of rows removed after every slice, so it can run as a job between requests. When it
 // is done it records when it ran and what it removed (retentionStatus).
 export function* retentionSteps(db, { now = Date.now() / 1000, slice = 5000 } = {}) {
-  const days = db.getSetting('retention_days', null);
+  const days = retentionDays(db);
   if (days == null) return;
   const before = Math.floor(now - days * 86400);
   const beforeDay = localDay(before, db.getSetting('last_tz', 0));
+  // Frozen from the first slice on, not from the last: between slices a day can already have
+  // lost its readings, and nothing may then work its day values out again.
+  const frozen = frozenBefore(db);
+  if (frozen == null || beforeDay > frozen) db.setSetting('frozen_before', beforeDay);
   const removed = {};
   for (const [table, steps] of slices(db, beforeDay, before)) {
     removed[table] = 0;
@@ -59,7 +96,7 @@ export function* retentionSteps(db, { now = Date.now() / 1000, slice = 5000 } = 
 
 // The same, in one go. Returns what was recorded, or null when nothing is to be removed.
 export function applyRetention(db, opts = {}) {
-  if (db.getSetting('retention_days', null) == null) return null;
+  if (retentionDays(db) == null) return null;
   for (const _ of retentionSteps(db, opts)) void _;
   return db.getSetting(LAST_RUN, null);
 }
@@ -82,6 +119,9 @@ export function retentionStatus(db) {
 // they stay when only one device is forgotten. The day values the readings fed are worked out
 // again from what the other sources measured.
 //
+// Frozen days are the exception: their readings are gone, so nobody can tell what this source
+// added to them. Their day values stay, and the result says how many days that is at most.
+//
 // The connection and the send link are left alone: forgetting what a source sent is not the
 // same as disconnecting it. A source that keeps sending fills the archive again.
 export function forgetSource(db, { provider, source_id: sourceId = null } = {}) {
@@ -103,6 +143,7 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
   const theirs = whole ? `(provider = ? OR source_id IN (${list}))` : `source_id IN (${list})`;
   const arg = whole ? [name] : [];
   const removed = {};
+  const frozen = frozenBefore(db);
   let days = 0;
   db.tx(() => {
     const touched = new Map();
@@ -123,14 +164,20 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     drop('sources', `id IN (${list})`);
     recompute(db, touched);
     if (heartRateDays.size) recomputeIntensity(db, heartRateDays);
-    days = new Set([...heartRateDays, ...[...touched.values()].flatMap((set) => [...set])]).size;
+    days = [...new Set([...heartRateDays, ...[...touched.values()].flatMap((set) => [...set])])].filter((day) => frozen == null || day >= frozen).length;
   });
+  const frozenDays = frozen == null ? 0 : db.get('SELECT COUNT(DISTINCT day) AS n FROM daily WHERE day < ?', frozen).n;
   return {
     ok: true,
     provider: name,
     source_id: sourceId,
     removed,
     recomputed_days: days,
+    // Every frozen day with a day value could hold something of this source: an upper limit.
+    frozen_days: frozenDays,
+    ...(frozenDays
+      ? { frozen: `The day values of at most ${frozenDays} ${frozenDays === 1 ? 'day' : 'days'} before ${frozen} may still include what this source measured. They stay as they are: retention removed the readings of those days, so they cannot be worked out again.` }
+      : {}),
     kept: whole
       ? 'The connection and the send link of this provider are left alone: it can still deliver, and what it sends from now on is stored again.'
       : 'The stored payloads and the delivery log are kept per provider, so they stay; so do the connection and the send link.',

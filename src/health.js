@@ -1,6 +1,6 @@
 import { statSync, statfsSync } from 'node:fs';
 import { listJobs } from './jobs.js';
-import { retentionStatus } from './retention.js';
+import { retentionConfirmed, retentionStatus, unconfirmedNote } from './retention.js';
 
 const DISK_FULL_AT = 0.85;
 const QUIET_AFTER = 48 * 3600;
@@ -57,8 +57,11 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
   for (const j of jobs) if (j.status === 'failed') problems.push(`The job "${j.name}" failed: ${j.error}`);
 
   // How long readings are kept, and when that was last acted on.
-  const retention = retentionStatus(db);
-  if (retention.days != null && retention.last_run != null && now - retention.last_run > RETENTION_LATE_AFTER) {
+  const retention = { ...retentionStatus(db), confirmed: retentionConfirmed(db) };
+  // A number of days from before removing existed was never meant to delete anything.
+  const unconfirmed = unconfirmedNote(db);
+  if (unconfirmed) problems.push(unconfirmed);
+  if (retention.confirmed && retention.last_run != null && now - retention.last_run > RETENTION_LATE_AFTER) {
     problems.push(`Readings are kept for ${retention.days} days, but nothing has been removed for ${Math.round((now - retention.last_run) / 86400)} days. To do it now: node hale retention --apply`);
   }
 
