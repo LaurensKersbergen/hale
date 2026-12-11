@@ -1,15 +1,31 @@
 import Foundation
 import HealthKit
 
-// The JSON the server's /ingest endpoint accepts.
+// The JSON the server's /ingest endpoint accepts (docs/data-model.md, "What a source can send").
+// Optional fields that are nil are left out of the JSON.
+
+/// What measured a reading, as far as Apple Health knows.
+struct Device: Encodable, Sendable {
+    var type: String?
+    var model: String?
+    var manufacturer: String?
+    var software: String?
+}
 
 struct Reading: Encodable, Sendable {
-    let metric: String
+    /// A code of the server's own (sleep, mindful_min) ...
+    var metric: String?
+    /// ... or the HealthKit identifier, which the server maps to its code.
+    var type: String?
     let start: String
     let end: String
     let value: Double
-    let unit: String?
+    var unit: String?
+    /// The sample's UUID in Apple Health. Absent on hourly totals, which are not one sample.
+    var id: String?
     let source: String
+    var app: String?
+    var device: Device?
 }
 
 struct Session: Encodable, Sendable {
@@ -18,41 +34,304 @@ struct Session: Encodable, Sendable {
     let end: String
     let minutes: Double
     let source: String
+    var id: String?
+    var energy_kcal: Double?
+    var distance_m: Double?
+    var avg_hr: Double?
+    var max_hr: Double?
+    var app: String?
+    var device: Device?
 }
 
 struct Batch: Encodable, Sendable {
     var samples: [Reading] = []
     var workouts: [Session] = []
+    /// UUIDs of samples that were removed from Apple Health.
+    var deleted: [String] = []
+
+    var count: Int { samples.count + workouts.count + deleted.count }
+
+    /// Takes at most `limit` records off the front, so that one request stays small.
+    mutating func take(_ limit: Int) -> Batch {
+        var part = Batch()
+        part.samples = Array(samples.prefix(limit))
+        samples.removeFirst(part.samples.count)
+        part.workouts = Array(workouts.prefix(limit - part.count))
+        workouts.removeFirst(part.workouts.count)
+        part.deleted = Array(deleted.prefix(limit - part.count))
+        deleted.removeFirst(part.deleted.count)
+        return part
+    }
 }
 
-/// One Apple Health quantity the server cares about. Everything else in Health is never read.
+/// One Apple Health quantity: what to read, in which unit, and what to call that unit.
+/// The units are the ones in the server's src/registry.js; percentages go out on a 0-100 scale.
 struct Metric: Sendable {
-    let name: String
-    let title: String
     let identifier: HKQuantityTypeIdentifier
     let unit: HKUnit
     let unitLabel: String
     var scale: Double = 1
-    /// Additive over time (steps, minutes). Sent as hourly totals so that Apple Health
+    /// Additive over time (steps, energy, distance). Sent as hourly totals so that Apple Health
     /// removes the double counting between iPhone and Apple Watch.
     var summed = false
 
     var type: HKQuantityType { HKQuantityType(identifier) }
 
-    static let all: [Metric] = [
-        Metric(name: "steps", title: "steps", identifier: .stepCount, unit: .count(), unitLabel: "count", summed: true),
-        Metric(name: "exercise_min", title: "exercise minutes", identifier: .appleExerciseTime, unit: .minute(), unitLabel: "min", summed: true),
-        Metric(name: "resting_hr", title: "resting heart rate", identifier: .restingHeartRate, unit: HKUnit.count().unitDivided(by: .minute()), unitLabel: "bpm"),
-        Metric(name: "hrv", title: "heart rate variability", identifier: .heartRateVariabilitySDNN, unit: .secondUnit(with: .milli), unitLabel: "ms"),
-        Metric(
-            name: "vo2max", title: "VO2 max", identifier: .vo2Max,
-            unit: HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: .minute())),
-            unitLabel: "ml/kg/min"
-        ),
-        Metric(name: "weight", title: "weight", identifier: .bodyMass, unit: .gramUnit(with: .kilo), unitLabel: "kg"),
-        Metric(name: "body_fat", title: "body fat", identifier: .bodyFatPercentage, unit: .percent(), unitLabel: "%", scale: 100),
-        Metric(name: "waist", title: "waist", identifier: .waistCircumference, unit: .meterUnit(with: .centi), unitLabel: "cm"),
+    /// For the screen: "HKQuantityTypeIdentifierStepCount" becomes "step count".
+    var title: String {
+        var words = ""
+        var previous: Character = " "
+        for letter in identifier.rawValue.dropFirst("HKQuantityTypeIdentifier".count) {
+            if letter.isUppercase, previous.isLowercase { words.append(" ") }
+            words.append(letter)
+            previous = letter
+        }
+        return words.lowercased()
+    }
+
+    private static func raw(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, _ label: String, scale: Double = 1) -> Metric {
+        Metric(identifier: identifier, unit: unit, unitLabel: label, scale: scale)
+    }
+
+    private static func sum(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, _ label: String) -> Metric {
+        Metric(identifier: identifier, unit: unit, unitLabel: label, summed: true)
+    }
+
+    private static func percent(_ identifier: HKQuantityTypeIdentifier) -> Metric {
+        // Apple Health keeps a percentage as a fraction between 0 and 1.
+        Metric(identifier: identifier, unit: HKUnit.percent(), unitLabel: "%", scale: 100)
+    }
+
+    static let count: HKUnit = HKUnit.count()
+    static let perMinute: HKUnit = HKUnit.count().unitDivided(by: HKUnit.minute())
+    static let minutes: HKUnit = HKUnit.minute()
+    static let milliseconds: HKUnit = HKUnit.secondUnit(with: .milli)
+    static let kcal: HKUnit = HKUnit.kilocalorie()
+    static let meters: HKUnit = HKUnit.meter()
+    static let centimeters: HKUnit = HKUnit.meterUnit(with: .centi)
+    static let metersPerSecond: HKUnit = HKUnit.meter().unitDivided(by: HKUnit.second())
+    static let kilograms: HKUnit = HKUnit.gramUnit(with: .kilo)
+    static let grams: HKUnit = HKUnit.gram()
+    static let milligrams: HKUnit = HKUnit.gramUnit(with: .milli)
+    static let micrograms: HKUnit = HKUnit.gramUnit(with: .micro)
+    static let liters: HKUnit = HKUnit.liter()
+    static let milliliters: HKUnit = HKUnit.literUnit(with: .milli)
+    static let celsius: HKUnit = HKUnit.degreeCelsius()
+    static let mmHg: HKUnit = HKUnit.millimeterOfMercury()
+    static let watts: HKUnit = HKUnit.watt()
+    static let decibels: HKUnit = HKUnit.decibelAWeightedSoundPressureLevel()
+
+    /// The eight quantities the briefing is built on. They are sent first.
+    static let pillars: [Metric] = [
+        sum(.stepCount, count, "count"),
+        sum(.appleExerciseTime, minutes, "min"),
+        raw(.restingHeartRate, perMinute, "bpm"),
+        raw(.heartRateVariabilitySDNN, milliseconds, "ms"),
+        raw(.vo2Max, HKUnit.literUnit(with: .milli).unitDivided(by: HKUnit.gramUnit(with: .kilo).unitMultiplied(by: HKUnit.minute())), "ml/kg/min"),
+        raw(.bodyMass, kilograms, "kg"),
+        percent(.bodyFatPercentage),
+        raw(.waistCircumference, centimeters, "cm"),
     ]
+
+    private static let heartAndBlood: [Metric] = [
+        raw(.heartRate, perMinute, "bpm"),
+        raw(.walkingHeartRateAverage, perMinute, "bpm"),
+        raw(.heartRateRecoveryOneMinute, perMinute, "bpm"),
+        raw(.bloodPressureSystolic, mmHg, "mmHg"),
+        raw(.bloodPressureDiastolic, mmHg, "mmHg"),
+        percent(.atrialFibrillationBurden),
+        percent(.peripheralPerfusionIndex),
+        percent(.oxygenSaturation),
+        raw(.respiratoryRate, perMinute, "/min"),
+        raw(.bloodGlucose, HKUnit.moleUnit(with: .milli, molarMass: HKUnitMolarMassBloodGlucose).unitDivided(by: HKUnit.liter()), "mmol/L"),
+        percent(.bloodAlcoholContent),
+        raw(.forcedVitalCapacity, liters, "l"),
+        raw(.forcedExpiratoryVolume1, liters, "l"),
+        raw(.peakExpiratoryFlowRate, HKUnit.liter().unitDivided(by: HKUnit.minute()), "l/min"),
+        raw(.electrodermalActivity, HKUnit.siemenUnit(with: .micro), "uS"),
+        // Entered by hand or by one app, so there is nothing to merge: each entry is sent as it is,
+        // and removing one in Health removes it on the server.
+        raw(.inhalerUsage, count, "count"),
+        raw(.insulinDelivery, HKUnit.internationalUnit(), "IU"),
+        raw(.numberOfTimesFallen, count, "count"),
+    ]
+
+    private static let body: [Metric] = [
+        raw(.height, centimeters, "cm"),
+        raw(.bodyMassIndex, count, "kg/m2"),
+        raw(.leanBodyMass, kilograms, "kg"),
+        raw(.bodyTemperature, celsius, "degC"),
+        raw(.basalBodyTemperature, celsius, "degC"),
+        raw(.appleSleepingWristTemperature, celsius, "degC"),
+    ]
+
+    private static let activity: [Metric] = [
+        sum(.activeEnergyBurned, kcal, "kcal"),
+        sum(.basalEnergyBurned, kcal, "kcal"),
+        sum(.appleStandTime, minutes, "min"),
+        sum(.appleMoveTime, minutes, "min"),
+        sum(.flightsClimbed, count, "count"),
+        sum(.distanceWalkingRunning, meters, "m"),
+        sum(.distanceCycling, meters, "m"),
+        sum(.distanceSwimming, meters, "m"),
+        sum(.distanceWheelchair, meters, "m"),
+        sum(.distanceDownhillSnowSports, meters, "m"),
+        sum(.swimmingStrokeCount, count, "count"),
+        sum(.pushCount, count, "count"),
+        sum(.timeInDaylight, minutes, "min"),
+        raw(.physicalEffort, HKUnit.kilocalorie().unitDivided(by: HKUnit.hour().unitMultiplied(by: HKUnit.gramUnit(with: .kilo))), "kcal/hr/kg"),
+        raw(.nikeFuel, count, "count"),
+        raw(.underwaterDepth, meters, "m"),
+        raw(.waterTemperature, celsius, "degC"),
+    ]
+
+    private static let movement: [Metric] = [
+        raw(.walkingSpeed, metersPerSecond, "m/s"),
+        raw(.walkingStepLength, centimeters, "cm"),
+        percent(.walkingAsymmetryPercentage),
+        percent(.walkingDoubleSupportPercentage),
+        percent(.appleWalkingSteadiness),
+        raw(.stairAscentSpeed, metersPerSecond, "m/s"),
+        raw(.stairDescentSpeed, metersPerSecond, "m/s"),
+        raw(.sixMinuteWalkTestDistance, meters, "m"),
+        raw(.runningSpeed, metersPerSecond, "m/s"),
+        raw(.runningPower, watts, "W"),
+        raw(.runningStrideLength, meters, "m"),
+        raw(.runningVerticalOscillation, centimeters, "cm"),
+        raw(.runningGroundContactTime, milliseconds, "ms"),
+        raw(.cyclingPower, watts, "W"),
+        raw(.cyclingCadence, perMinute, "rpm"),
+        raw(.cyclingSpeed, metersPerSecond, "m/s"),
+        raw(.cyclingFunctionalThresholdPower, watts, "W"),
+        raw(.environmentalAudioExposure, decibels, "dB"),
+        raw(.headphoneAudioExposure, decibels, "dB"),
+        raw(.environmentalSoundReduction, decibels, "dB"),
+        raw(.uvExposure, count, "index"),
+    ]
+
+    // Food and drink are logged by hand or by one app: sent entry by entry, like the other
+    // hand-entered kinds above.
+    private static let nutrition: [Metric] = [
+        raw(.dietaryEnergyConsumed, kcal, "kcal"),
+        raw(.dietaryProtein, grams, "g"),
+        raw(.dietaryCarbohydrates, grams, "g"),
+        raw(.dietaryFatTotal, grams, "g"),
+        raw(.dietaryFiber, grams, "g"),
+        raw(.dietarySugar, grams, "g"),
+        raw(.dietarySodium, milligrams, "mg"),
+        raw(.dietaryCaffeine, milligrams, "mg"),
+        raw(.dietaryWater, milliliters, "ml"),
+        raw(.numberOfAlcoholicBeverages, count, "count"),
+        raw(.dietaryFatSaturated, grams, "g"),
+        raw(.dietaryFatMonounsaturated, grams, "g"),
+        raw(.dietaryFatPolyunsaturated, grams, "g"),
+        raw(.dietaryCholesterol, milligrams, "mg"),
+        raw(.dietaryPotassium, milligrams, "mg"),
+        raw(.dietaryChloride, milligrams, "mg"),
+        raw(.dietaryCalcium, milligrams, "mg"),
+        raw(.dietaryIron, milligrams, "mg"),
+        raw(.dietaryMagnesium, milligrams, "mg"),
+        raw(.dietaryPhosphorus, milligrams, "mg"),
+        raw(.dietaryZinc, milligrams, "mg"),
+        raw(.dietaryCopper, milligrams, "mg"),
+        raw(.dietaryManganese, milligrams, "mg"),
+    ]
+
+    private static let vitamins: [Metric] = [
+        raw(.dietaryVitaminC, milligrams, "mg"),
+        raw(.dietaryVitaminE, milligrams, "mg"),
+        raw(.dietaryVitaminB6, milligrams, "mg"),
+        raw(.dietaryThiamin, milligrams, "mg"),
+        raw(.dietaryRiboflavin, milligrams, "mg"),
+        raw(.dietaryNiacin, milligrams, "mg"),
+        raw(.dietaryPantothenicAcid, milligrams, "mg"),
+        raw(.dietaryVitaminA, micrograms, "mcg"),
+        raw(.dietaryVitaminB12, micrograms, "mcg"),
+        raw(.dietaryVitaminD, micrograms, "mcg"),
+        raw(.dietaryVitaminK, micrograms, "mcg"),
+        raw(.dietaryFolate, micrograms, "mcg"),
+        raw(.dietaryBiotin, micrograms, "mcg"),
+        raw(.dietarySelenium, micrograms, "mcg"),
+        raw(.dietaryChromium, micrograms, "mcg"),
+        raw(.dietaryMolybdenum, micrograms, "mcg"),
+        raw(.dietaryIodine, micrograms, "mcg"),
+    ]
+
+    /// Kinds that only newer versions of iOS know. The app runs on iOS 17, and is also built
+    /// with Xcode 16.4, whose SDK ends at iOS 18.
+    private static var newer: [Metric] {
+        var list: [Metric] = []
+        if #available(iOS 18.0, *) {
+            list += [
+                sum(.distanceCrossCountrySkiing, meters, "m"),
+                sum(.distancePaddleSports, meters, "m"),
+                sum(.distanceRowing, meters, "m"),
+                sum(.distanceSkatingSports, meters, "m"),
+                raw(.crossCountrySkiingSpeed, metersPerSecond, "m/s"),
+                raw(.paddleSportsSpeed, metersPerSecond, "m/s"),
+                raw(.rowingSpeed, metersPerSecond, "m/s"),
+                raw(.workoutEffortScore, HKUnit.appleEffortScore(), "score"),
+                raw(.estimatedWorkoutEffortScore, HKUnit.appleEffortScore(), "score"),
+                raw(.appleSleepingBreathingDisturbances, count, "count"),
+            ]
+        }
+        // RMSSD exists from the iOS 27 SDK on, so an older Xcode must not see the name at all.
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            list.append(raw(.heartRateVariabilityRMSSD, milliseconds, "ms"))
+        }
+        #endif
+        return list
+    }
+
+    static let all: [Metric] = [pillars, heartAndBlood, body, activity, movement, nutrition, vitamins, newer].flatMap { $0 }
+}
+
+/// One stream of data from Apple Health, with its own progress on this phone.
+enum Feed: Sendable {
+    /// An additive quantity, sent as hourly totals merged by Apple Health.
+    case totals(Metric)
+    /// Any other quantity, sent sample by sample.
+    case samples(Metric)
+    case sleep
+    case mindful
+    case workouts
+
+    /// The pillars come first so that a new server can show a briefing as soon as possible.
+    static let all: [Feed] = {
+        var feeds: [Feed] = Metric.all.map { $0.summed ? Feed.totals($0) : Feed.samples($0) }
+        feeds.insert(contentsOf: [Feed.sleep, Feed.workouts], at: Metric.pillars.count)
+        feeds.append(Feed.mindful)
+        return feeds
+    }()
+
+    /// Under this name the progress of the feed is remembered.
+    var name: String {
+        switch self {
+        case .totals(let metric), .samples(let metric): return metric.identifier.rawValue
+        case .sleep: return "sleep"
+        case .mindful: return "mindful"
+        case .workouts: return "workouts"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .totals(let metric), .samples(let metric): return metric.title
+        case .sleep: return "sleep"
+        case .mindful: return "mindful minutes"
+        case .workouts: return "workouts"
+        }
+    }
+
+    var sampleType: HKSampleType {
+        switch self {
+        case .totals(let metric), .samples(let metric): return metric.type
+        case .sleep: return HKCategoryType(.sleepAnalysis)
+        case .mindful: return HKCategoryType(.mindfulSession)
+        case .workouts: return HKObjectType.workoutType()
+        }
+    }
 }
 
 /// Formats dates with the UTC offset that applied where the sample was recorded, so the
@@ -74,31 +353,24 @@ final class Stamp {
 
 /// Reads from Apple Health. This type never writes to Health and never talks to the network.
 actor HealthReader {
-    static let pageSize = 5000
-
     private let store = HKHealthStore()
     private let stamp = Stamp()
     private var observing = false
 
-    private let sleepType = HKCategoryType(.sleepAnalysis)
-    private let workoutType = HKObjectType.workoutType()
-
     nonisolated var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
-
-    private var sampleTypes: [HKSampleType] {
-        Metric.all.map { $0.type as HKSampleType } + [sleepType, workoutType]
-    }
 
     func authorize() async throws {
         guard isAvailable else { throw HaleError.message("Apple Health is not available on this device.") }
-        try await store.requestAuthorization(toShare: [], read: Set(sampleTypes.map { $0 as HKObjectType }))
+        try await store.requestAuthorization(toShare: [], read: Set(Feed.all.map { $0.sampleType as HKObjectType }))
     }
 
-    /// Asks iOS to wake the app when new data is saved to Health, at most about once an hour.
+    /// Asks iOS to wake the app when new data is saved to Health. iOS decides how often: at
+    /// once for most kinds, about hourly for the ones that change all day, like steps.
     func observe(_ changed: @escaping @Sendable () async -> Void) {
         guard isAvailable, !observing else { return }
         observing = true
-        for type in sampleTypes {
+        for feed in Feed.all {
+            let type = feed.sampleType
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, done, error in
                 guard error == nil else {
                     done()
@@ -110,19 +382,23 @@ actor HealthReader {
                 }
             }
             store.execute(query)
-            store.enableBackgroundDelivery(for: type, frequency: .hourly) { _, _ in }
+            store.enableBackgroundDelivery(for: type, frequency: .immediate) { _, _ in }
         }
     }
 
     // MARK: Hourly totals
 
-    /// Hourly totals between two moments, with overlapping sources already merged by Health.
-    func hourlyTotals(_ metric: Metric, from: Date, to: Date) async throws -> [Reading] {
+    /// Midnight UTC on or before a moment. Hourly totals are cut on UTC hours so that the same
+    /// hour always produces the same record on the server, whatever time zone the phone is in.
+    nonisolated static func utcDay(_ date: Date) -> Date {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
-        // Buckets are aligned to UTC hours so that the same hour always produces the same
-        // record on the server, whatever time zone the phone is in when it syncs.
-        let first = utc.startOfDay(for: from)
+        return utc.startOfDay(for: date)
+    }
+
+    /// Hourly totals between two moments, with overlapping sources already merged by Health.
+    func hourlyTotals(_ metric: Metric, from: Date, to: Date) async throws -> [Reading] {
+        let first = HealthReader.utcDay(from)
         let unit = metric.unit
         let rows: [(Date, Date, Double)] = try await withCheckedThrowingContinuation { continuation in
             let query = HKStatisticsCollectionQuery(
@@ -138,100 +414,152 @@ actor HealthReader {
                     return
                 }
                 let found = (collection?.statistics() ?? []).compactMap { hour -> (Date, Date, Double)? in
-                    guard let total = hour.sumQuantity()?.doubleValue(for: unit), total > 0 else { return nil }
-                    return (hour.startDate, hour.endDate, total)
+                    // A sample that straddles the edge of the period also gives the hour outside
+                    // it a share. That hour is incomplete here, and belongs to another request.
+                    guard hour.startDate >= first, hour.startDate < to else { return nil }
+                    guard let sum = hour.sumQuantity(), sum.is(compatibleWith: unit) else { return nil }
+                    let total = sum.doubleValue(for: unit)
+                    return total > 0 ? (hour.startDate, hour.endDate, total) : nil
                 }
                 continuation.resume(returning: found)
             }
             store.execute(query)
         }
         return rows.map { start, end, total in
-            Reading(metric: metric.name, start: stamp.string(start), end: stamp.string(end), value: total, unit: metric.unitLabel, source: "Apple Health")
+            Reading(type: metric.identifier.rawValue, start: stamp.string(start), end: stamp.string(end), value: total, unit: metric.unitLabel, source: "Apple Health")
         }
+    }
+
+    /// Whether Health holds anything of this kind from before a moment.
+    func hasSamples(of metric: Metric, before date: Date) async throws -> Bool {
+        let found = try await samples(of: metric.type, predicate: HKQuery.predicateForSamples(withStart: nil, end: date, options: []), limit: 1, sort: nil)
+        return !found.isEmpty
     }
 
     // MARK: Individual samples
 
     struct Page: Sendable {
         var batch = Batch()
+        /// Where the next request for changes starts.
         var anchor: HKQueryAnchor?
-        /// False once Health has nothing newer than the anchor.
+        /// Where the next request for older history starts.
+        var oldest: Date?
+        /// False once Health has nothing more in this direction.
         var hasMore = false
     }
 
-    func readings(_ metric: Metric, after anchor: HKQueryAnchor?, since: Date) async throws -> Page {
-        let (samples, next, more) = try await changes(of: metric.type, after: anchor, since: since)
-        var page = Page(anchor: next, hasMore: more)
-        for case let sample as HKQuantitySample in samples {
-            let zone = HealthReader.zone(of: sample)
-            page.batch.samples.append(Reading(
-                metric: metric.name,
-                start: stamp.string(sample.startDate, in: zone),
-                end: stamp.string(sample.endDate, in: zone),
-                value: sample.quantity.doubleValue(for: metric.unit) * metric.scale,
-                unit: metric.unitLabel,
-                source: HealthReader.source(of: sample)
-            ))
-        }
-        return page
-    }
-
-    func sleep(after anchor: HKQueryAnchor?, since: Date) async throws -> Page {
-        let (samples, next, more) = try await changes(of: sleepType, after: anchor, since: since)
-        var page = Page(anchor: next, hasMore: more)
-        for case let sample as HKCategorySample in samples {
-            let zone = HealthReader.zone(of: sample)
-            // The raw value is the sleep stage: 0 in bed, 1 asleep, 2 awake, 3 core, 4 deep, 5 REM.
-            page.batch.samples.append(Reading(
-                metric: "sleep",
-                start: stamp.string(sample.startDate, in: zone),
-                end: stamp.string(sample.endDate, in: zone),
-                value: Double(sample.value),
-                unit: nil,
-                source: HealthReader.source(of: sample)
-            ))
-        }
-        return page
-    }
-
-    func workouts(after anchor: HKQueryAnchor?, since: Date) async throws -> Page {
-        let (samples, next, more) = try await changes(of: workoutType, after: anchor, since: since)
-        var page = Page(anchor: next, hasMore: more)
-        for case let workout as HKWorkout in samples {
-            let zone = HealthReader.zone(of: workout)
-            page.batch.workouts.append(Session(
-                type: HealthReader.name(of: workout.workoutActivityType),
-                start: stamp.string(workout.startDate, in: zone),
-                end: stamp.string(workout.endDate, in: zone),
-                minutes: workout.duration / 60,
-                source: HealthReader.source(of: workout)
-            ))
-        }
-        return page
-    }
-
-    /// Everything added to Health since the anchor, one page at a time.
-    private func changes(of type: HKSampleType, after anchor: HKQueryAnchor?, since: Date) async throws -> ([HKSample], HKQueryAnchor?, Bool) {
-        try await withCheckedThrowingContinuation { continuation in
-            let query = HKAnchoredObjectQuery(
-                type: type,
-                predicate: HKQuery.predicateForSamples(withStart: since, end: nil, options: []),
-                anchor: anchor,
-                limit: HealthReader.pageSize
-            ) { _, samples, deleted, next, error in
+    /// What was added to and removed from Health since the anchor, one page at a time.
+    /// With `keep` off the page is only counted: that is how a new feed finds the anchor of
+    /// this moment, before its history is sent from the newest sample back.
+    func changes(_ feed: Feed, after anchor: HKQueryAnchor?, limit: Int, keep: Bool = true) async throws -> Page {
+        let type = feed.sampleType
+        let (added, removed, next): ([HKSample], [UUID], HKQueryAnchor?) = try await withCheckedThrowingContinuation { continuation in
+            let query = HKAnchoredObjectQuery(type: type, predicate: nil, anchor: anchor, limit: limit) { _, samples, deleted, newAnchor, error in
                 if let error {
                     continuation.resume(throwing: error)
                     return
                 }
-                let added = samples ?? []
-                let more = next != nil && (!added.isEmpty || !(deleted ?? []).isEmpty)
-                continuation.resume(returning: (added, next, more))
+                continuation.resume(returning: (samples ?? [], (deleted ?? []).map { $0.uuid }, newAnchor))
+            }
+            store.execute(query)
+        }
+        // Removed samples take up room in a page as well. Counting only the added ones would
+        // make a full page look like the last one, and everything after it would be skipped.
+        var page = Page(anchor: next, hasMore: next != nil && added.count + removed.count >= limit)
+        guard keep else { return page }
+        for sample in added { add(sample, of: feed, to: &page.batch) }
+        page.batch.deleted = removed.map { $0.uuidString }
+        return page
+    }
+
+    /// The newest samples that ended at or before the cursor, or the newest of all without one.
+    func history(_ feed: Feed, endingBy cursor: Date?, limit: Int) async throws -> Page {
+        // The millisecond keeps samples that end exactly on the cursor in the next page. They
+        // are sent twice, which the server ignores; leaving them out would lose them.
+        let predicate = cursor.map { HKQuery.predicateForSamples(withStart: nil, end: $0.addingTimeInterval(0.001), options: .strictEndDate) }
+        let found = try await samples(of: feed.sampleType, predicate: predicate, limit: limit, sort: HealthReader.newestFirst)
+        var page = Page(hasMore: found.count >= limit)
+        for sample in found { add(sample, of: feed, to: &page.batch) }
+        if let last = found.last {
+            // A whole page that ends at one instant would never move the cursor: step past it.
+            page.oldest = cursor.map { last.endDate < $0 ? last.endDate : $0.addingTimeInterval(-0.001) } ?? last.endDate
+        }
+        return page
+    }
+
+    #if canImport(Darwin)
+    private static let newestFirst: [NSSortDescriptor]? = [NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)]
+    #else
+    // Foundation on Linux has no sort descriptors with a key. The stand-in for Health that the
+    // checks use always answers newest first.
+    private static let newestFirst: [NSSortDescriptor]? = nil
+    #endif
+
+    private func samples(of type: HKSampleType, predicate: NSPredicate?, limit: Int, sort: [NSSortDescriptor]?) async throws -> [HKSample] {
+        try await withCheckedThrowingContinuation { continuation in
+            let query = HKSampleQuery(sampleType: type, predicate: predicate, limit: limit, sortDescriptors: sort) { _, samples, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                continuation.resume(returning: samples ?? [])
             }
             store.execute(query)
         }
     }
 
     // MARK: Details of a sample
+
+    private func add(_ sample: HKSample, of feed: Feed, to batch: inout Batch) {
+        let zone = HealthReader.zone(of: sample)
+        let start = stamp.string(sample.startDate, in: zone)
+        let end = stamp.string(sample.endDate, in: zone)
+        let id = sample.uuid.uuidString
+        let source = HealthReader.source(of: sample)
+        let app = sample.sourceRevision.source.bundleIdentifier
+        let device = HealthReader.device(of: sample)
+
+        switch (feed, sample) {
+        case (.samples(let metric), let reading as HKQuantitySample):
+            // Asking a quantity for a unit it cannot be expressed in ends the app.
+            guard reading.quantity.is(compatibleWith: metric.unit) else { return }
+            batch.samples.append(Reading(
+                type: metric.identifier.rawValue, start: start, end: end,
+                value: reading.quantity.doubleValue(for: metric.unit) * metric.scale,
+                unit: metric.unitLabel, id: id, source: source, app: app, device: device
+            ))
+        case (.sleep, let stage as HKCategorySample):
+            // The raw value is the sleep stage: 0 in bed, 1 asleep, 2 awake, 3 core, 4 deep, 5 REM.
+            batch.samples.append(Reading(metric: "sleep", start: start, end: end, value: Double(stage.value), id: id, source: source, app: app, device: device))
+        case (.mindful, let session as HKCategorySample):
+            batch.samples.append(Reading(
+                metric: "mindful_min", start: start, end: end,
+                value: session.endDate.timeIntervalSince(session.startDate) / 60,
+                unit: "min", id: id, source: source, app: app, device: device
+            ))
+        case (.workouts, let workout as HKWorkout):
+            // Only what Health has already worked out for the workout. Routes are never read.
+            func statistics(_ identifier: HKQuantityTypeIdentifier) -> HKStatistics? {
+                workout.statistics(for: HKQuantityType(identifier))
+            }
+            let distances: [HKQuantityTypeIdentifier] = [.distanceWalkingRunning, .distanceCycling, .distanceSwimming, .distanceWheelchair, .distanceDownhillSnowSports]
+            let covered = distances.compactMap { statistics($0)?.sumQuantity()?.doubleValue(for: Metric.meters) }
+            let heart = statistics(.heartRate)
+            batch.workouts.append(Session(
+                type: HealthReader.name(of: workout.workoutActivityType),
+                start: start, end: end,
+                minutes: workout.duration / 60,
+                source: source, id: id,
+                energy_kcal: statistics(.activeEnergyBurned)?.sumQuantity()?.doubleValue(for: Metric.kcal),
+                distance_m: covered.isEmpty ? nil : covered.reduce(0, +),
+                avg_hr: heart?.averageQuantity()?.doubleValue(for: Metric.perMinute),
+                max_hr: heart?.maximumQuantity()?.doubleValue(for: Metric.perMinute),
+                app: app, device: device
+            ))
+        default:
+            break
+        }
+    }
 
     private static func zone(of sample: HKSample) -> TimeZone {
         if let identifier = sample.metadata?[HKMetadataKeyTimeZone] as? String, let zone = TimeZone(identifier: identifier) {
@@ -245,6 +573,41 @@ actor HealthReader {
         let name = sample.sourceRevision.source.name
         let fromWatch = sample.sourceRevision.productType?.hasPrefix("Watch") ?? false
         return fromWatch && !name.localizedCaseInsensitiveContains("watch") ? "\(name) (Watch)" : name
+    }
+
+    /// What measured the sample. The writer says so itself by attaching a device. Without one,
+    /// only Apple's own sources are known to run on the hardware in `productType`: for any
+    /// other app that is the iPhone the sample passed through, which measured nothing.
+    private static func device(of sample: HKSample) -> Device? {
+        let revision = sample.sourceRevision
+        let fromApple = revision.source.bundleIdentifier.hasPrefix("com.apple.")
+        if let attached = sample.device {
+            // Apple puts the exact model ("Watch7,5") in productType, and "Watch" in the device.
+            let model = fromApple ? (revision.productType ?? attached.model) : attached.model
+            return Device(
+                type: kind(model ?? attached.name),
+                model: model,
+                manufacturer: attached.manufacturer,
+                software: attached.softwareVersion
+            )
+        }
+        guard fromApple, let product = revision.productType else { return nil }
+        let system = revision.operatingSystemVersion
+        return Device(
+            type: kind(product),
+            model: product,
+            manufacturer: "Apple Inc.",
+            software: "\(system.majorVersion).\(system.minorVersion)" + (system.patchVersion > 0 ? ".\(system.patchVersion)" : "")
+        )
+    }
+
+    /// The kinds of device this app can tell from a model name. The server works out the rest.
+    private static func kind(_ model: String?) -> String? {
+        guard let model = model?.lowercased() else { return nil }
+        if model.contains("watch") { return "watch" }
+        if model.contains("iphone") { return "phone" }
+        if model.contains("airpods") { return "headphones" }
+        return nil
     }
 
     private static func name(of activity: HKWorkoutActivityType) -> String {
