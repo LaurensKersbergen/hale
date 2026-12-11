@@ -78,8 +78,15 @@ test('the session cookie is HttpOnly and SameSite=Strict, and login is throttled
     const cookie = s.login.headers.get('set-cookie');
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /SameSite=Strict/);
-    for (let i = 0; i < 8; i++) await s.call('/api/login', { method: 'POST', body: { key: 'nope' } });
-    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 429);
+    for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
+    // Wrong keys are refused for a while now. The right key still signs in: a stranger's
+    // guessing must not lock the owner out.
+    const refused = await s.call('/api/login', { method: 'POST', body: { key: 'nope' } });
+    assert.equal(refused.status, 429);
+    assert.ok(Number(refused.headers.get('retry-after')) > 0);
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 200);
+    // Signing in with the right key wipes the count for that address, as it always did.
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
     const foreign = await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read' }, headers: { origin: 'https://evil.example' } });
     assert.equal(foreign.status, 403);
   } finally {
@@ -88,7 +95,7 @@ test('the session cookie is HttpOnly and SameSite=Strict, and login is throttled
 });
 
 test('sign-in attempts are limited even when every attempt claims a different address', async () => {
-  // Behind a proxy, where the header is believed: the total is what holds.
+  // The header only counts behind a proxy, so the app is told there is one.
   const s = await boot({ trustProxy: true });
   try {
     const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
@@ -96,7 +103,9 @@ test('sign-in attempts are limited even when every attempt claims a different ad
     for (let i = 0; i < 120; i++) statuses.push((await attempt('nope', `203.0.113.${i}`)).status);
     assert.equal(statuses.filter((status) => status === 401).length, 100);
     assert.equal(statuses.filter((status) => status === 429).length, 20);
-    assert.equal((await attempt(OWNER_KEY, '198.51.100.7')).status, 429);
+    // The cap on wrong keys in total refuses wrong keys only. The right key signs in.
+    assert.equal((await attempt('nope', '198.51.100.7')).status, 429);
+    assert.equal((await attempt(OWNER_KEY, '198.51.100.7')).status, 200);
   } finally {
     s.close();
   }
@@ -104,8 +113,37 @@ test('sign-in attempts are limited even when every attempt claims a different ad
   const auth = createAuth(openDb(':memory:'), OWNER_KEY);
   const start = Date.now();
   for (let i = 0; i < 100; i++) auth.login('nope', `client-${i}`, start);
-  assert.equal(auth.login(OWNER_KEY, 'owner', start + 14 * 60_000).error, 'throttled');
-  assert.ok(auth.login(OWNER_KEY, 'owner', start + 15 * 60_000).session);
+  assert.equal(auth.login('nope', 'someone new', start + 14 * 60_000).error, 'throttled');
+  assert.ok(auth.login(OWNER_KEY, 'owner', start + 14 * 60_000).session);
+  assert.equal(auth.login('nope', 'someone new', start + 15 * 60_000).error, 'invalid');
+});
+
+test('without a proxy a made-up X-Forwarded-For does not give a fresh count', async () => {
+  // createApp believes the header only when it is told a proxy is there.
+  const s = await boot();
+  try {
+    const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
+    const statuses = [];
+    for (let i = 0; i < 12; i++) statuses.push((await attempt('nope', `203.0.113.${i}`)).status);
+    assert.deepEqual(statuses, [...Array(8).fill(401), ...Array(4).fill(429)]);
+  } finally {
+    s.close();
+  }
+});
+
+test('signing out ends the session on the server', async () => {
+  const s = await boot();
+  try {
+    assert.equal((await s.owner('/api/status')).status, 200);
+    assert.equal((await s.owner('/api/logout', { method: 'POST', body: {} })).status, 200);
+    // The same cookie, kept by someone, is worth nothing now.
+    assert.equal((await s.owner('/api/status')).status, 401);
+    // A new sign-in works.
+    const again = await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } });
+    assert.equal((await s.call('/api/status', { headers: { cookie: again.headers.get('set-cookie').split(';')[0] } })).status, 200);
+  } finally {
+    s.close();
+  }
 });
 
 test('sign-in and pairing refuse a large request, and the server keeps working', async () => {
@@ -270,7 +308,9 @@ test('without being told about a proxy, the address in a header is not believed'
     const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
     for (let i = 0; i < 8; i++) assert.equal((await attempt('nope', `203.0.113.${i}`)).status, 401);
     // Eight wrong keys came from one connection, whatever each of them claimed.
-    assert.equal((await attempt(OWNER_KEY, '198.51.100.7')).status, 429);
+    assert.equal((await attempt('nope', '198.51.100.7')).status, 429);
+    // The right key is looked at first, so it always works.
+    assert.equal((await attempt(OWNER_KEY, '198.51.100.8')).status, 200);
   } finally {
     s.close();
   }
@@ -584,9 +624,16 @@ test('the phone app pairs with a single-use code and receives a write-only token
     const second = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
     assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: first } })).status, 401);
 
-    // Guessing is cut off, and that also kills the code that was being guessed.
-    for (let i = 0; i < 9; i++) await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } });
-    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: second } })).status, 429);
+    // Guessing is cut off. The code that was being guessed stays: anyone can send wrong
+    // codes, and that must not stop the owner's phone from pairing.
+    // Three wrong codes came before; seven more make ten.
+    for (let i = 0; i < 7; i++) assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 401);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 429);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: second } })).status, 200);
+    // A name that is not text is no name, not a crash.
+    const third = (await s.owner('/api/pairing', { method: 'POST', body: {} })).json.code;
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: third, name: { toString: 1 } } })).status, 200);
+    assert.equal((await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read', name: { toString: 1 } } })).status, 201);
   } finally {
     s.close();
   }
