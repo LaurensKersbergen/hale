@@ -142,12 +142,18 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
   await t.test('keeping and leaving, and the server', async () => {
     await go('settings');
     await page.waitForSelector('select[name=retention]');
-    assert.match(await page.locator('main').innerText(), /Nothing is removed automatically yet/);
+    assert.match(await page.locator('main').innerText(), /Older readings are removed once a day/);
     await page.selectOption('select[name=retention]', 'days');
     await page.fill('input[name=retention_days]', '400');
+    // Saving a number of days asks first, and says what will be removed.
+    let asked = '';
+    page.once('dialog', (d) => { asked = d.message(); d.accept(); });
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByText('Saved', { exact: true }).first().waitFor();
-    assert.equal((await (await page.request.get(app.base + '/api/status')).json()).retention_days, 400);
+    assert.match(asked, /400 days.*removed for good/s);
+    const kept = await (await page.request.get(app.base + '/api/status')).json();
+    assert.equal(kept.retention_days, 400);
+    assert.equal(kept.retention_confirmed, true);
     assert.equal(await page.locator('a[href="/api/export"]').count(), 1);
     assert.equal(await page.locator('a[href="/api/backup"]').count(), 1);
     await page.getByRole('button', { name: 'Turn off' }).click();
