@@ -7,6 +7,9 @@ public struct UIBackgroundTaskIdentifier: Hashable, Sendable {
 }
 @MainActor open class UIApplication: NSObject {
     public static let shared = UIApplication()
+    public enum State: Int, Sendable { case active, inactive, background }
+    /// The checks set this to put the app in the background.
+    public var applicationState = State.active
     private var handlers: [Int: @MainActor @Sendable () -> Void] = [:]
     private var issued = 0
     /// Background tasks that were begun and not ended yet.

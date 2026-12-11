@@ -1,6 +1,7 @@
 #!/bin/bash
 # Compiles the app's pairing and sync code on Linux and runs it against a Hale server.
 # Apple Health, the Keychain and UIKit are replaced by the in-memory stand-ins in Fakes/.
+# Hale/Wakeups.swift (background tasks, unlock, network) is iOS only and is not part of this check.
 #
 #   ios/Checks/run.sh <server url> <owner key>
 #
