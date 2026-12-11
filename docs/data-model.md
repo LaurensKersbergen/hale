@@ -13,7 +13,7 @@ One SQLite file per user. The first user's file is `data/hale.db`; any other use
 | `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
 | `events` | Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle. `category`, `type`, `start`, `end`, `day`, `final` (0 while the provider may still add to it), `details` (JSON) |
-| `daily` | Day values **Hale computed** from `samples`, for the nine pillar metrics only |
+| `daily` | Day values **Hale computed** from `samples`: the pillar metrics, the two kinds of HRV, and active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`) |
 | `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
 | `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type` (`*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
