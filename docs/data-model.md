@@ -8,7 +8,7 @@ One SQLite file per user. The first user's file is `data/hale.db`; any other use
 
 | Table | What it holds |
 | --- | --- |
-| `samples` | Every reading: `metric`, `start`, `end` (epoch seconds), `tz` (UTC offset in minutes when it was taken), `day` (the local day it counts towards), `value`, `source` (name), `source_id`, `external_id` (the id the source gave it), `unit` (only when it differs from the unit of its kind), `prio` |
+| `samples` | Every reading: `metric`, `start`, `end` (epoch seconds), `tz` (UTC offset in minutes when it was taken), `day` (the local day it counts towards), `value`, `source` (name), `source_id`, `external_id` (the id the source gave it), `provider` (who delivered it; part of the key, so one provider cannot overwrite another's reading), `unit` (only when it differs from the unit of its kind), `prio` |
 | `metric_types` | Every kind of reading: `code`, `unit`, `agg` (`sum`, `avg`, `max`, `min`, `last`), `category`, `known` (1 = built in, 0 = first seen in a payload) |
 | `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |

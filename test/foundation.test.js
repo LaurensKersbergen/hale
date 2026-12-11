@@ -80,6 +80,12 @@ test('a record the source deleted is removed, and the day is worked out again', 
   const steps = () => db.get("SELECT value FROM daily WHERE metric = 'steps'")?.value;
   assert.equal(steps(), 1300);
 
+  // Another provider cannot overwrite what it did not send: its reading of the same hour sits next to it.
+  send({ samples: [{ metric: 'steps', start: at(8), end: at(9), value: 5, id: 'A' }] }, 'Fitbit');
+  assert.deepEqual(db.all("SELECT provider, value FROM samples WHERE start = (SELECT MIN(start) FROM samples) ORDER BY provider").map((r) => [r.provider, r.value]), [['Fitbit', 5], ['iPhone', 900]]);
+  assert.equal(steps(), 1300);
+  db.run("DELETE FROM samples WHERE provider = 'Fitbit'");
+
   // Another provider cannot remove what it did not send.
   assert.equal(send({ deleted: ['B', 'W'] }, 'Fitbit').deleted, undefined);
   assert.equal(steps(), 1300);
@@ -133,6 +139,11 @@ test('every payload is kept as it arrived, once, and every delivery is logged', 
 
   assert.equal(db.get('SELECT COUNT(*) AS n FROM raw').n, 1);
   assert.deepEqual(readRaw(db, 1).body, body);
+  // A payload that only removes records is kept as well, or a replay would bring them back.
+  ingest(db, { deleted: ['gone'] }, { now: NOW + 90, provider: 'iPhone' });
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM raw').n, 2);
+  db.run('DELETE FROM raw WHERE id = 2');
+  db.run('DELETE FROM sync_runs WHERE id = 5');
 
   const runs = db.all('SELECT kind, cause, session, status, received, raw_id, error FROM sync_runs ORDER BY id').map((r) => ({ ...r }));
   assert.deepEqual(runs.map((r) => [r.kind, r.status, r.received]), [
@@ -174,11 +185,13 @@ test('a database from before the archive is carried over without losing anything
 
     const db = openDb(file);
     assert.equal(db.getSetting('schema_version'), SCHEMA_VERSION);
-    assert.deepEqual({ ...db.get('SELECT value, unit, source_id, external_id FROM samples') }, { value: 900, unit: null, source_id: 0, external_id: null });
+    assert.deepEqual({ ...db.get('SELECT value, unit, source_id, external_id, provider FROM samples') }, { value: 900, unit: null, source_id: 0, external_id: null, provider: '' });
     assert.equal(db.get('SELECT details FROM workouts').details, '{}');
     // And it keeps working: the same hour sent again replaces the old row.
     ingest(db, { samples: [{ metric: 'steps', start: '2026-12-04T08:00:00+01:00', end: '2026-12-04T09:00:00+01:00', value: 950, source: 'Apple Watch' }] }, { now: NOW });
     assert.equal(db.get("SELECT value FROM daily WHERE metric = 'steps'").value, 950);
+    // Whoever sent the old reading again has adopted it: there is no second copy.
+    assert.deepEqual(db.all('SELECT provider, value FROM samples').map((r) => [r.provider, r.value]), [['direct', 950]]);
     db.close();
     // Opening it a second time changes nothing.
     openDb(file).close();

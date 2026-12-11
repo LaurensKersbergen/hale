@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS samples (
   unit   TEXT,                      -- only set when it differs from the unit of the metric type
   source_id   INTEGER NOT NULL DEFAULT 0,
   external_id TEXT,                 -- the id the source itself gave this reading
-  PRIMARY KEY (metric, start, end, source)
+  provider    TEXT NOT NULL DEFAULT '', -- who delivered it; part of the key, so one provider cannot overwrite another's reading
+  PRIMARY KEY (metric, start, end, source, provider)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
 
@@ -198,7 +199,29 @@ function migrate(db) {
   add('workouts', 'source_id', 'INTEGER NOT NULL DEFAULT 0');
   add('workouts', 'external_id', 'TEXT');
   add('workouts', 'details', "TEXT NOT NULL DEFAULT '{}'");
+  // The provider became part of the key of a reading. SQLite cannot change a key in place,
+  // so the table is rebuilt once; readings from before keep an empty provider and are
+  // adopted by the provider that sends them again.
+  if (!has('samples', 'provider')) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE samples_rebuilt (
+        metric TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, tz INTEGER NOT NULL, day TEXT NOT NULL,
+        value REAL NOT NULL, source TEXT NOT NULL DEFAULT '', prio INTEGER NOT NULL DEFAULT 0, unit TEXT,
+        source_id INTEGER NOT NULL DEFAULT 0, external_id TEXT, provider TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (metric, start, end, source, provider)
+      ) WITHOUT ROWID;
+      INSERT INTO samples_rebuilt (metric, start, end, tz, day, value, source, prio, unit, source_id, external_id, provider)
+        SELECT metric, start, end, tz, day, value, source, prio, unit, source_id, external_id,
+               COALESCE((SELECT provider FROM sources WHERE sources.id = samples.source_id), '')
+        FROM samples;
+      DROP TABLE samples;
+      ALTER TABLE samples_rebuilt RENAME TO samples;
+      COMMIT;
+    `);
+  }
   db.exec(`
+    CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
     CREATE INDEX IF NOT EXISTS samples_external ON samples (external_id) WHERE external_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS samples_time ON samples (metric, start);
     CREATE INDEX IF NOT EXISTS workouts_external ON workouts (external_id) WHERE external_id IS NOT NULL;
