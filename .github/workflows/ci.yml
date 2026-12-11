@@ -25,6 +25,13 @@ jobs:
       - run: pip install mcp==2.3.0
       - run: python scripts/mcp-check.py "$SERVER" "$OWNER_KEY"
 
+  docker:
+    name: Docker image, started the way a host starts it
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/docker-check.sh
+
   app-sync:
     name: iPhone app, pairing and sync against a server
     runs-on: ubuntu-24.04

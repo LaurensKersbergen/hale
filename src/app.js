@@ -6,6 +6,8 @@ import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, snapshot, syncStatus } from './archive.js';
+import { healthReport } from './health.js';
+import * as logger from './log.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { handleMcp } from './mcp.js';
@@ -23,6 +25,9 @@ const MAX_BODY = 32 * 1024 * 1024;
 // Sign-in and pairing are open to anyone, so they read only a few bytes.
 const MAX_BODY_SIGNED_OUT = 4096;
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+// A request that takes longer than this is worth a line in the log.
+const SLOW_MS = 2000;
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -91,7 +96,7 @@ export function lanAddress(interfaces = networkInterfaces()) {
   return found.find((a) => a.startsWith('192.168.')) || found.find((a) => a.startsWith('10.')) || found[0] || null;
 }
 
-export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUrl = null, dev = false }) {
+export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false }) {
   const baseUrl = (req) => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '');
     const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http';
@@ -158,7 +163,8 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       const [file, type] = STATIC[path];
       return send(res, 200, readFileSync(PUBLIC_DIR + file, 'utf8'), { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     }
-    if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true });
+    // For the host's health check: says the server is up and which version it is, nothing more.
+    if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true, version: VERSION });
     if (method === 'GET' && path === '/openapi.json') return send(res, 200, openapi(baseUrl(req)));
 
     // --- agents: MCP -------------------------------------------------------
@@ -299,6 +305,10 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
           },
         });
       }
+      // How the server itself is doing, with what needs attention spelled out.
+      if (method === 'GET' && path === '/api/health') {
+        return send(res, 200, healthReport({ db, dataDir: dataDir || tmpdir(), file: db.path, version: VERSION }));
+      }
       if (method === 'GET' && path === '/api/sync-runs') {
         const limit = Math.min(Math.max(Math.floor(Number(url.searchParams.get('limit')) || 50), 1), 500);
         const provider = url.searchParams.get('provider');
@@ -312,7 +322,7 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
         res.writeHead(200, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', 'Content-Type': 'application/gzip', 'Content-Disposition': 'attachment; filename="hale-export.ndjson.gz"' });
         // pipeline, not pipe: a row that cannot be read ends the download instead of the server.
         pipeline(Readable.from(exportLines(db, { raw: url.searchParams.get('raw') === '1' })), createGzip(), res, (err) => {
-          if (err) console.error('[error] export stopped:', err.message);
+          if (err) logger.error('export stopped', { reason: err.message });
         });
         return;
       }
@@ -373,7 +383,18 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
     throw new HttpError(404, 'Not found.');
   }
 
+  // The path of a request as it may appear in a log: never the part that can hold a key.
+  const safePath = (req) => new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[rw]_[\w-]+/, 'hale_***');
+  const accessLog = process.env.ACCESS_LOG || 'slow';
+
   return async function handler(req, res) {
+    const began = Date.now();
+    res.on('finish', () => {
+      const ms = Date.now() - began;
+      if (accessLog === 'all' || (accessLog !== 'off' && ms >= SLOW_MS)) {
+        logger.log(ms >= SLOW_MS ? 'warn' : 'info', ms >= SLOW_MS ? 'slow request' : 'request', { method: req.method, path: safePath(req), status: res.statusCode, ms });
+      }
+    });
     try {
       await route(req, res);
     } catch (err) {
@@ -381,7 +402,8 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message }, err.headers);
       if (err instanceof IngestError || err instanceof RangeError) return send(res, 400, { ok: false, error: err.message });
       // Never log the URL: MCP paths can contain a token.
-      console.error(`[error] ${req.method} ${new URL(req.url, 'http://local').pathname.split('/').slice(0, 3).join('/').replace(/(?:hale|vt)_[rw]_[\w-]+/, 'hale_***')}:`, dev ? err : err.message);
+      logger.error('request failed', { method: req.method, path: safePath(req), reason: err.message });
+      if (dev) console.error(err);
       send(res, 500, { ok: false, error: 'Internal error.' });
     }
   };

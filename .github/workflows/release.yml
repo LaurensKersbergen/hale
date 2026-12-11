@@ -1,0 +1,34 @@
+name: Release
+# A version goes live by tagging it. The tag is tested once more, and only then does the
+# "release" branch move to it. Hosts deploy from "release", never from main, so a merge is
+# not a deploy.
+#
+#   npm version minor      (or patch, or major: sets package.json and makes the tag)
+#   git push --follow-tags
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Test the tag and move the release branch to it
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The tag is the version in package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: npm test
+      - run: scripts/docker-check.sh
+      # Not forced: a release only ever moves forward. To go back, tag a new version.
+      - name: Move the release branch
+        run: git push origin "$GITHUB_SHA:refs/heads/release"
