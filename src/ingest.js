@@ -1,6 +1,6 @@
 import { METRICS, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, toCanonical } from './metrics.js';
 import { parseDate, localDay } from './time.js';
-import { frozenBefore, recompute } from './aggregate.js';
+import { dayValuesOf, frozenValues, recompute } from './aggregate.js';
 import { recordRun, sourceResolver, storeRaw } from './archive.js';
 import { recomputeIntensity } from './intensity.js';
 import { registerType, resolveType } from './registry.js';
@@ -290,17 +290,18 @@ export function ingest(db, body, opts = {}) {
     throw err;
   }
   const { deleted, warnings } = parsed;
-  // Nothing is stored for a frozen day: retention removed its detail and would remove this
-  // again at its next run, and a lone late reading must not replace the kept day value.
-  const frozen = frozenBefore(db);
-  let skipped = 0;
-  const open = (list) => {
-    if (frozen == null) return list;
-    const kept = list.filter((item) => item.day >= frozen);
-    skipped += list.length - kept.length;
-    return kept;
-  };
-  const [samples, workouts, events, daily, scores] = [parsed.samples, parsed.workouts, parsed.events, parsed.daily, parsed.scores].map(open);
+  // A reading for a frozen day value is not stored: retention removed the other readings of
+  // that day and metric, and a lone late one must not sit next to the kept day value. Only
+  // such readings are left out. Everything else for an old day is stored like any other.
+  const frozen = frozenValues(db);
+  const left = [];
+  const samples = parsed.samples.filter((s) => {
+    if (!dayValuesOf(s.metric).some((metric) => frozen(s.day, metric))) return true;
+    left.push(s.day);
+    return false;
+  });
+  const skipped = left.length;
+  const { workouts, events, daily, scores } = parsed;
 
   const touched = new Map();
   const received = {};
@@ -427,22 +428,25 @@ export function ingest(db, body, opts = {}) {
       window_start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
       window_end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
       raw_id: rawId,
+      skipped,
     });
   });
 
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
-  const left = skipped ? `${skipped} ${skipped === 1 ? 'record is' : 'records are'} for days before ${frozen}, whose detail retention has removed. Not stored: the day values of those days stay as they are.` : '';
+  left.sort();
+  const span = left[0] === left.at(-1) ? `on ${left[0]}` : `from ${left[0]} to ${left.at(-1)}`;
+  const reason = skipped ? `${skipped} ${skipped === 1 ? 'record is' : 'records are'} for day values ${span} whose detail retention has removed. Not stored: those day values stay as they are.` : '';
 
   return {
     ok: true,
     received,
     ...(removed ? { deleted: removed } : {}),
-    ...(skipped ? { skipped: { count: skipped, before: frozen, reason: left } } : {}),
+    ...(skipped ? { skipped: { count: skipped, from: left[0], to: left.at(-1), reason } } : {}),
     warnings,
     message: parts.length
-      ? `Synced ${parts.join(', ')}${removed ? `; removed ${removed}` : ''}.${left ? ` ${left}` : ''}`
+      ? `Synced ${parts.join(', ')}${removed ? `; removed ${removed}` : ''}.${reason ? ` ${reason}` : ''}`
       : removed
-        ? `Removed ${removed} ${removed === 1 ? 'record' : 'records'}.${left ? ` ${left}` : ''}`
-        : left || 'Nothing to sync: the request contained no health samples.',
+        ? `Removed ${removed} ${removed === 1 ? 'record' : 'records'}.${reason ? ` ${reason}` : ''}`
+        : reason || 'Nothing to sync: the request contained no health samples.',
   };
 }

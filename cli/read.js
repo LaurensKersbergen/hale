@@ -59,6 +59,7 @@ export default function commands(h) {
         console.log(`Removed from ${done.provider}: ${parts.join(', ') || 'nothing'}. ${h.plural(done.recomputed_days, 'day')} worked out again.`);
         console.log(done.kept);
         if (done.frozen) console.log(done.frozen);
+        if (done.workouts) console.log(done.workouts);
       },
 
       async profile() {

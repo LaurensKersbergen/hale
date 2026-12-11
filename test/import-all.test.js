@@ -7,7 +7,8 @@ import { createApp } from '../src/app.js';
 import { ingest } from '../src/ingest.js';
 import { storeRaw } from '../src/archive.js';
 import { replay } from '../src/replay.js';
-import { importFile, parseDevice, convertUnit } from '../public/import.js';
+import { importFile, importSummary, parseDevice, convertUnit } from '../public/import.js';
+import { applyRetention, setRetention } from '../src/retention.js';
 
 const WATCH = '&lt;&lt;HKDevice: 0x1&gt;, name:Apple Watch, manufacturer:Apple Inc., model:Watch, hardware:Watch7,5, software:10.1&gt;';
 const when = (t) => `2026-11-20 ${t} +0100`;
@@ -203,4 +204,18 @@ test('the replay route is for the owner: an agent token is refused, the owner is
   } finally {
     server.close();
   }
+});
+
+test('the import result says what the server did not store', async () => {
+  const db = openDb(':memory:');
+  const first = await importInto(db);
+  assert.equal(importSummary(first), 'Imported 13 measurements and 3 workouts.');
+  // Retention removes the detail of November 2026. The same export, chosen again a year later.
+  setRetention(db, 30, { confirm: true });
+  applyRetention(db, { now: Date.UTC(2027, 10, 20) / 1000 });
+  const again = await importInto(db);
+  assert.equal(again.notStored > 0, true);
+  assert.equal(again.notStored, db.get('SELECT SUM(skipped) AS n FROM sync_runs').n);
+  assert.equal(importSummary(again), `Read 13 measurements and 3 workouts. ${again.notStored} measurements between 2026-11-20 and 2026-11-20 were not stored: retention removed the detail of those days, and their day values stay as they are. The rest is imported.`);
+  assert.equal(importSummary({ samples: 0, workouts: 0 }), 'No relevant measurements found. Is this the export from the Health app?');
 });
