@@ -135,6 +135,8 @@ function renderLogin(message) {
   });
   const join = h('button', { cls: 'link', type: 'button', id: 'show-join' }, 'Join with an invitation code');
   join.addEventListener('click', () => renderJoin(''));
+  const lost = h('button', { cls: 'link', type: 'button', id: 'show-reset' }, 'I lost my key');
+  lost.addEventListener('click', () => renderReset());
   root.replaceChildren(
     h('main', { cls: 'login' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
@@ -144,9 +146,42 @@ function renderLogin(message) {
       form,
       h('p', { cls: 'hint' }, 'If you run this server: the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '.'),
       h('p', { cls: 'hint' }, 'Invited by someone who runs it? ', join),
+      h('p', { cls: 'hint' }, lost),
     ),
   );
   input.focus();
+}
+
+// ------------------------------------------------------------- a lost key
+
+// A member who lost their key asks the admin for a reset code and trades it here for a new
+// key. The server makes the key and shows it once, on the next screen.
+function renderReset() {
+  const codeInput = h('input', { id: 'reset-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Reset code', 'aria-label': 'Reset code' });
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const form = h('form', { cls: 'login-form' }, codeInput, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Get a new key'), error);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    try {
+      const made = await api('/api/reset', { method: 'POST', body: { code: codeInput.value.trim() } });
+      renderNewKey({ ...made, title: `A new key for ${made.name}` });
+    } catch (err) {
+      error.textContent = err.status === 401 ? 'That code is not right, was used already or has expired. Ask for a new one.' : err.status === 429 ? 'Too many attempts. Try again later.' : err.message;
+    }
+  });
+  const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
+  back.addEventListener('click', () => renderLogin(''));
+  root.replaceChildren(
+    h('main', { cls: 'login' },
+      h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
+      h('h1', {}, 'I lost my key'),
+      h('p', { cls: 'muted' }, 'Ask the person who runs this server for a reset code. It works once, for 24 hours. Enter it here and you get a new key. Your old key stops working and you are signed out everywhere. Your data and connections stay.'),
+      form,
+      h('p', { cls: 'hint' }, 'Found your key? ', back),
+    ),
+  );
+  codeInput.focus();
 }
 
 // ------------------------------------------------------------------- join
@@ -182,7 +217,7 @@ function renderJoin(code) {
   (code ? nameInput : codeInput).focus();
 }
 
-function renderNewKey({ name, key }) {
+function renderNewKey({ name, key, title = `Welcome, ${name}` }) {
   const saved = h('input', { type: 'checkbox', id: 'key-saved' });
   const go = h('button', { cls: 'btn btn-primary btn-large', type: 'button', id: 'key-continue', disabled: true }, 'Continue');
   const error = h('p', { cls: 'error', role: 'alert' });
@@ -198,7 +233,7 @@ function renderNewKey({ name, key }) {
   root.replaceChildren(
     h('main', { cls: 'login login-wide' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
-      h('h1', {}, `Welcome, ${name}`),
+      h('h1', {}, title),
       h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.'),
       copyField('Your key', key),
       h('label', { cls: 'check', for: 'key-saved' }, saved, ' I saved my key somewhere safe'),
@@ -407,7 +442,13 @@ const LINKS = {
     placeholder: 'Name, for example Garmin script',
     name: 'Source',
     button: 'Create send link',
-    after: (b, t) => [
+    after: (b, t) => state.status.key_in_link === 'off' ? [
+      h('p', {}, 'Links with a key in them are turned off, so this key works in an Authorization header only.'),
+      copyField('Address', `${b}/ingest`),
+      copyField('Authorization header', `Bearer ${t}`, { secret: true }),
+      h('p', {}, 'POST measurements to the address as JSON, with that header. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
+      h('p', { cls: 'hint' }, 'This key cannot read anything back. It is shown once, so copy it now. You can revoke it under Connections.'),
+    ] : [
       copyField('Send link', `${b}/ingest/${t}`, { secret: true }),
       h('p', {}, 'POST measurements to it as JSON. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
       h('p', { cls: 'hint' }, 'This link cannot read anything back. It is shown once, so copy it now. You can revoke it under Connections.'),
@@ -726,7 +767,7 @@ function renderConnections() {
         h('li', { cls: 'setting' },
           h('div', { cls: 'setting-main' },
             h('label', { cls: 'setting-name', for: 'key-in-link' }, 'Allow links with a key in them'),
-            h('div', { cls: 'setting-sub' }, KEY_LINK_WHY, ' Turned off, a key works in an Authorization header only, and links you gave out before stop working.'),
+            h('div', { cls: 'setting-sub' }, KEY_LINK_WHY, ' This goes for agent links and send links alike. Turned off, a key works in an Authorization header only, and links you gave out before stop working. The iPhone app is not affected.'),
           ),
           keyLinksNote,
           keyLinks,
@@ -838,6 +879,41 @@ function renderSettings() {
     openDialog('Remove your account', form);
     key.focus();
   });
+  // A member replaces their own key; it asks for the one they have. The new key is shown once.
+  const changeKey = h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key' }, 'Change');
+  changeKey.addEventListener('click', () => {
+    const key = h('input', { type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your current key', 'aria-label': 'Your current key' });
+    const error = h('p', { cls: 'error', role: 'alert' });
+    const form = h('form', { cls: 'stack' },
+      h('p', {}, 'You get a new key, shown once. Your current key stops working and you are signed out on your other devices. Your data and connections stay.'),
+      key,
+      h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Make a new key'),
+      error,
+    );
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const made = await api('/api/account/key', { method: 'POST', body: { key: key.value.trim() } });
+        form.replaceChildren(
+          h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in from now on, and it is shown this one time.'),
+          copyField('Your new key', made.key, { secret: true }),
+        );
+        state.me = await api('/api/me').catch(() => state.me);
+      } catch (err) {
+        error.textContent = err.status === 401 ? 'That is not your key. Nothing was changed.' : err.message;
+      }
+    });
+    openDialog('Change your key', form);
+    key.focus();
+  });
+  // Every time the key was replaced is shown, so a replacement the member did not make
+  // themselves does not go unseen.
+  const when = (at) => new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  const changes = state.me?.key_changes || [];
+  const how = (c) => `${when(c.at)} (${c.how === 'self' ? 'by you, while signed in' : 'with a reset code from the admin'})`;
+  const keyNotice = changes.length
+    ? `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you: change your key now.`
+    : 'Replace the key you sign in with.';
   const signOut = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   signOut.addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST', body: {} });
@@ -864,6 +940,7 @@ function renderSettings() {
       h('h2', { cls: 'section-title' }, 'Session'),
       h('ul', { cls: 'list' },
         h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), h('div', { cls: 'setting-sub' }, 'Stays signed in on this device for 30 days.')), signOut),
+        isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Change my key'), h('div', { cls: 'setting-sub', id: 'key-replaced' }, keyNotice)), changeKey),
         isMember && h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Remove my account'), h('div', { cls: 'setting-sub' }, 'Deletes your account and everything stored for you on this server.')), leave),
       ),
     ),

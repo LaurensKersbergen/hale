@@ -39,7 +39,9 @@ const SLOW_MS = 2000;
 const REQUESTS_PER_MINUTE = 6000;
 // Requests per minute from one address to the sign-in addresses for agents, which anyone can
 // call. Registering a client writes to the database, so it gets less.
-const OAUTH_PER_MINUTE = { discovery: 120, authorize: 60, token: 60, register: 10 };
+// "document" counts the times one address makes this server fetch a client metadata document.
+const OAUTH_PER_MINUTE = { discovery: 120, authorize: 60, token: 60, register: 10, document: 10 };
+const KEY_LINKS_OFF = 'Links with a key in them are turned off here.';
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
@@ -94,6 +96,22 @@ async function readJson(req, limit = MAX_BODY) {
 }
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
+// What a Host header may hold: a name, an IPv4 address or an IPv6 address in brackets, with
+// or without a port. Anything else is not used to build an address from.
+const HOST_RE = /^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*\.?|\[[0-9a-f:.]{2,45}\])(?::\d{1,5})?$/i;
+export const validHost = (host) => typeof host === 'string' && host.length <= 255 && HOST_RE.test(host);
+// True for a host that is this computer or on the local network: the places where a server
+// without a public address is used.
+export function localHost(host) {
+  if (!validHost(host)) return false;
+  const name = host.replace(/:\d+$/, '').toLowerCase();
+  if (name.startsWith('[')) return name === '[::1]' || /^\[f[cd][0-9a-f]{2}:/.test(name) || /^\[fe[89ab][0-9a-f]:/.test(name);
+  // An address is judged as an address, whole: "10.evil.example" is a name, not 10.0.0.0/8.
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.?$/.exec(name);
+  if (v4) return v4.slice(1).every((part) => Number(part) <= 255) && (isLoopback(name) || isPrivate(name));
+  if (/^[\d.]+$/.test(name)) return false;
+  return name === 'localhost' || !name.includes('.') || /\.(local|lan|home|internal|localhost)$/.test(name);
+}
 const isPrivate = (host) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host) || /\.(local|lan|home|internal)$/.test(host) || !host.includes('.');
 
 // "this-device": only this computer; "network": devices on the same network; "public": anywhere.
@@ -136,8 +154,14 @@ function installOfOne(db, auth) {
 //   rateLimit   requests per minute for one key or one signed-in person
 //   oauthRateLimit  requests per minute from one address to the sign-in addresses for agents:
 //               { discovery, authorize, token, register }
+//               { discovery, authorize, token, register, document }
+//   oauthMaxCodes  how many sign-in codes may wait to be traded in at once
 //   clientDocuments  looks up an OAuth client by the address of its metadata document
-export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, clientDocuments = createDocumentClients() }) {
+//
+// Without publicUrl the server only knows its address from the Host header, which the caller
+// writes. That is fine on this computer and on the local network. For any other host, agents
+// cannot sign in until publicUrl is set (server.js: PUBLIC_URL).
+export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, oauthMaxCodes = undefined, clientDocuments = createDocumentClients() }) {
   const people = accounts || installOfOne(db, auth);
   const limiter = createRateLimiter({ max: rateLimit });
   const oauthLimits = { ...OAUTH_PER_MINUTE, ...oauthRateLimit };
@@ -149,11 +173,16 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   // the last entry is the one the nearest proxy wrote.
   const clientAddress = (req) => (trustProxy && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress || 'unknown';
 
+  // The header that says the caller used HTTPS is written by a proxy, or by anyone when
+  // there is none. Like the caller's address, it is believed only behind a proxy.
   const baseUrl = (req) => {
     if (publicUrl) return publicUrl.replace(/\/+$/, '');
-    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim() === 'https' ? 'https' : 'http';
+    if (!validHost(req.headers.host)) throw new HttpError(400, 'The Host header of this request is not a host name.');
+    const proto = trustProxy && String(req.headers['x-forwarded-proto'] || '').split(',').pop().trim() === 'https' ? 'https' : 'http';
     return `${proto}://${req.headers.host}`;
   };
+  // Whether agents can sign in on the address this request came in on.
+  const oauthServed = (req) => Boolean(publicUrl) || localHost(req.headers.host);
 
   // The address the phone should use. A browser on the server itself says "localhost", which a phone
   // cannot reach, so pairing falls back to this machine's address on the local network.
@@ -202,9 +231,11 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   const oauth = createOAuth({
     people,
     baseUrl,
+    served: oauthServed,
     send,
     readBody,
     HttpError,
+    maxCodes: oauthMaxCodes,
     documents: clientDocuments,
     page,
     take(kind, req) {
@@ -267,7 +298,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         }
         // A person can turn off keys in the link: such a link ends up in the logs of the host.
         if (mcp[1] && who.db.getSetting('key_in_link', 'on') === 'off') {
-          throw new HttpError(403, 'Links with a key in them are turned off here. Use the MCP address without the key and sign in, or send the key in an Authorization header.');
+          throw new HttpError(403, `${KEY_LINKS_OFF} Use the MCP address without the key and sign in, or send the key in an Authorization header.`);
         }
         return who;
       };
@@ -290,6 +321,10 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     if (method === 'POST' && source) {
       const { db } = need(identify(req, source[1]), 'write');
       if (!who.token) sameOrigin(req);
+      // The switch is for every link with a key in it, a send link as much as an agent link.
+      if (source[1] && db.getSetting('key_in_link', 'on') === 'off') {
+        throw new HttpError(403, `${KEY_LINKS_OFF} Send to the address without the key, with the key in an Authorization header: "Bearer <send key>".`);
+      }
       // The send link names the provider; the sender may say what kind of delivery this is.
       const header = (name) => String(req.headers[name] || '').slice(0, 64);
       const kind = header('x-hale-sync-type');
@@ -385,6 +420,21 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(res, 201, { ok: true, name: result.user.name, key: result.key });
     }
 
+    // --- a lost key: trade a reset code from the admin for a new key -------------------
+    // Answers with the new key, once, to whoever holds the code. The key is made here; the
+    // admin never sees it. Every session of the member ends, and the member's page says
+    // from then on that the key was replaced.
+    if (method === 'POST' && path === '/api/reset') {
+      if (!people.multi) throw new HttpError(404, 'This server has one person, who signs in with the owner key. It is saved on the server in data/owner-key.');
+      sameOrigin(req);
+      const { code } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      const result = people.redeemReset(code, clientAddress(req));
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
+      if (result.error) throw new HttpError(401, 'This reset code is wrong, used or has expired.');
+      logger.info('a reset code was redeemed');
+      return send(res, 200, { ok: true, name: result.user.name, key: result.key });
+    }
+
     // --- agents signing in through OAuth ----------------------------------------
     if (await oauth.handle({ req, res, url, path, method, identify, need, readJson, sameOrigin })) return;
 
@@ -418,7 +468,35 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       const { db, auth, grants, user } = need(identify(req), 'owner');
       if (method !== 'GET') sameOrigin(req);
 
-      if (method === 'GET' && path === '/api/me') return send(res, 200, user ? { name: user.name, role: user.role } : { name: 'Owner', role: 'admin' });
+      // key_changes: every time this member's key was replaced, newest first, and how:
+      // "reset" with a reset code from the admin, "self" by the member. key_replaced is the
+      // time of the latest one. Whoever got in with a reset code cannot take this away.
+      if (method === 'GET' && path === '/api/me') {
+        if (!user) return send(res, 200, { name: 'Owner', role: 'admin' });
+        if (user.role !== 'member') return send(res, 200, { name: user.name, role: user.role });
+        const changes = people.keyChanges(user.id);
+        // Only there when there is something to look at.
+        return send(res, 200, changes.length ? { name: user.name, role: user.role, key_replaced: changes[0].at, key_changes: changes } : { name: user.name, role: user.role });
+      }
+
+      // A member replaces their own key. It asks for the key they have, so an open browser
+      // tab is not enough. The new key is made here and shown once. Every session ends with
+      // the old key; this browser gets a new one.
+      if (method === 'POST' && path === '/api/account/key') {
+        if (!user || user.role === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
+        const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        if (!people.ownKey(user, key)) {
+          const client = clientAddress(req);
+          const wait = accountGate.wait(client);
+          if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
+          accountGate.fail(client);
+          throw new HttpError(401, 'That is not your key. Nothing was changed.');
+        }
+        const made = people.changeKey(user);
+        const session = people.login(made.key, clientAddress(req));
+        const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
+        return send(res, 200, { ok: true, key: made.key }, { 'Set-Cookie': `hale_session=${session.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${session.maxAge}${secure}` });
+      }
 
       // A person removes their own account and everything stored for them. It asks for
       // their key again, so an open browser tab is not enough.
@@ -450,16 +528,23 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           if (!done) throw new HttpError(404, 'There is no such person.');
           return send(res, 200, { ok: true });
         }
-        // A member lost their key: a new one, shown once. The old key and every session
-        // made with it stop working. Nothing of the member's data is read or returned.
-        if (method === 'POST' && path === '/api/admin/users/key') {
+        // A member lost their key: a reset code, shown once, that works once within 24 hours.
+        // The admin never gets a key. Whoever redeems the code on the sign-in screen gets
+        // the new key from the server. An admin who redeems it themselves does get in; the
+        // member is then locked out and sees on their page that the key was replaced.
+        if (method === 'POST' && path === '/api/admin/users/reset') {
           const { id } = await readJson(req);
           if (!Number.isInteger(id)) throw new HttpError(400, 'id must be the number of a person from the list.');
-          const made = people.newKey(id);
+          const made = people.createReset(id);
           if (made === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
           if (!made) throw new HttpError(404, 'There is no such person.');
-          logger.info('a new key was issued for a member');
-          return send(res, 201, { ok: true, id: made.id, name: made.name, key: made.key });
+          logger.info('a reset code was made for a member');
+          return send(res, 201, { ok: true, id: made.id, name: made.name, code: made.code, expires: made.expires });
+        }
+        if (method === 'DELETE' && path === '/api/admin/users/reset') {
+          const { id } = await readJson(req);
+          if (!Number.isInteger(id) || !people.withdrawReset(id)) throw new HttpError(404, 'There is no reset code to withdraw.');
+          return send(res, 200, { ok: true });
         }
         if (method === 'GET' && path === '/api/admin/invitations') return send(res, 200, { invitations: people.listInvitations() });
         if (method === 'POST' && path === '/api/admin/invitations') {

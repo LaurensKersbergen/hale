@@ -12,27 +12,55 @@
 // Only the authorization code flow with PKCE (S256), only clients without a secret, only
 // read access. Codes live in memory for a minute; tokens live in the database of the person
 // who approved (oauth.js).
+//
+// The browser is sent to a client's address in three cases only: a signed-in person approved,
+// a signed-in person refused, or the request is wrong and comes from a client that this
+// signed-in person has connected. Every other problem is shown on a page of Hale itself, so
+// nobody can use this server to send a stranger's browser somewhere.
 import { createHmac, randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
-import { CODE_TTL, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
+import * as logger from '../log.js';
+import { ACCESS_TTL, CODE_TTL, REFRESH_RE, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
 
 const SMALL_BODY = 16 * 1024;
 const TICKET_TTL_MS = 10 * 60_000;
 const MAX_CODES = 2000;
+// Codes that were traded in, and approval tickets that were used, are remembered for a while.
+const MAX_REMEMBERED = 10_000;
+const NO_ADDRESS = 'Agents cannot sign in here yet: this server does not know its own address. Whoever runs it has to set PUBLIC_URL to the address it is reached at, for example https://hale.example.com.';
+const BAD_DOCUMENT = 'The client metadata document of this app could not be fetched, or it is not valid.';
 const ONCE = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'resource', 'scope'];
 
-// deps: { people, baseUrl, send, readBody, HttpError, take, documents, page }
+// deps: { people, baseUrl, served, send, readBody, HttpError, take, documents, page, maxCodes }
+//   served(req)      false when this server cannot say what its own address is: no public
+//                    address was set, and the request did not come in on this computer or
+//                    the local network
 //   take(kind, req)  counts a request against the limit for that kind; throws 429 beyond it
 //   documents        looks up a client by the address of its metadata document
 //   page(res)        answers with the web page
-export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, documents, page }) {
+//   maxCodes         how many codes may wait to be traded in at once
+export function createOAuth({ people, baseUrl, served = () => true, send, readBody, HttpError, take, documents, page, maxCodes = MAX_CODES }) {
   // Signs the ticket that ties an approval to the request the person was shown. Made anew at
   // every start: a consent screen left open across a restart has to be loaded again.
   const secret = randomBytes(32);
   // sha256(code) -> what the code stands for. A code is never kept as it was sent.
   const codes = new Map();
+  // sha256(code) -> { user, grant, forget } for a code that was traded in. Kept for as long as
+  // the access token it gave works, so that the same code turning up again ends that grant.
+  const spent = new Map();
+  // Tickets that were used: the mac -> when the ticket runs out. A ticket decides once.
+  const usedTickets = new Map();
+  // Keeps a list of remembered things short: what ran out goes, then the oldest.
+  const trim = (map, gone) => {
+    for (const [key, value] of map) if (gone(value)) map.delete(key);
+    for (const key of map.keys()) {
+      if (map.size < MAX_REMEMBERED) break;
+      map.delete(key);
+    }
+  };
 
-  const resourceOf = (req) => canonicalResource(`${baseUrl(req)}/mcp`) || `${baseUrl(req)}/mcp`;
+  // Null where the server does not know its own address: no token is for such a place.
+  const resourceOf = (req) => (served(req) ? canonicalResource(`${baseUrl(req)}/mcp`) || `${baseUrl(req)}/mcp` : null);
   const metadataUrl = (req) => `${baseUrl(req)}/.well-known/oauth-protected-resource/mcp`;
   const oauthError = (res, status, error, description, headers) => send(res, status, { error, error_description: description }, headers);
 
@@ -58,9 +86,15 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
     let client = null;
     if (clientId.startsWith('https://')) {
       try {
-        client = await documents.resolve(clientId);
+        // Fetching is work a stranger can ask for, so it is counted per address.
+        client = await documents.resolve(clientId, Date.now(), { beforeFetch: () => take('document', req) });
       } catch (err) {
-        return { fatal: err.message };
+        if (err instanceof HttpError) throw err;
+        if (err.local) return { fatal: err.message };
+        // What the other server answered stays here: the caller may be anyone, and would
+        // otherwise learn what is at an address only this server can reach.
+        logger.warn('a client metadata document was refused', { reason: err.message });
+        return { fatal: BAD_DOCUMENT };
       }
     } else client = people.clients.get(clientId);
     if (!client) return { fatal: 'This app is not known to this server. It has to register first.' };
@@ -78,6 +112,21 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
     return { ...found, challenge: p.get('code_challenge'), resource: own };
   }
 
+  // True when this signed-in person has connected this client. Only then is a wrong request
+  // answered at the client's address.
+  const connectedBefore = (who, request) => Boolean(who.owner && who.grants?.hasClient(request.client.id));
+
+  // True for a refresh token that is in someone's file here.
+  function knownRefresh(token) {
+    if (typeof token !== 'string' || !REFRESH_RE.test(token)) return false;
+    const handle = people.acquireByToken(token);
+    try {
+      return Boolean(handle?.grants.knowsRefresh(token));
+    } finally {
+      handle?.release();
+    }
+  }
+
   const ticketFor = (userId, request, expires) =>
     createHmac('sha256', secret).update(JSON.stringify([userId ?? 0, request.client.id, request.redirectUri, request.state, request.challenge, request.resource, expires])).digest('base64url');
 
@@ -90,11 +139,13 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
     // --- discovery ---------------------------------------------------------------------------
     if (method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
       take('discovery', req);
+      if (!served(req)) return oauthError(res, 503, 'temporarily_unavailable', NO_ADDRESS), true;
       send(res, 200, { resource: resourceOf(req), authorization_servers: [baseUrl(req)], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'Hale' });
       return true;
     }
     if (method === 'GET' && path === '/.well-known/oauth-authorization-server') {
       take('discovery', req);
+      if (!served(req)) return oauthError(res, 503, 'temporarily_unavailable', NO_ADDRESS), true;
       const base = baseUrl(req);
       send(res, 200, {
         issuer: base,
@@ -121,6 +172,7 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
       const read = readClientMetadata(await readJson(req, SMALL_BODY));
       if (read.error) return oauthError(res, 400, read.error, read.description), true;
       const client = people.clients.register(read);
+      if (!client) throw new HttpError(429, 'Too many apps registered here in the last minutes. Try again later.', { 'Retry-After': '600' });
       send(res, 201, {
         client_id: client.id,
         client_id_issued_at: client.created,
@@ -136,10 +188,18 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
     // --- the browser arrives with a request --------------------------------------------------
     if (method === 'GET' && path === '/oauth/authorize') {
       take('authorize', req);
+      const plain = (status, why) => send(res, status, `Hale cannot handle this sign-in request.\n\n${why}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
+      if (!served(req)) return plain(503, NO_ADDRESS), true;
       const request = await check(req, url.search);
       // Without a client and a redirect address that fit together, nothing is sent anywhere.
-      if (request.fatal) return send(res, 400, `Hale cannot handle this sign-in request.\n\n${request.fatal}\n`, { 'Content-Type': 'text/plain; charset=utf-8' }), true;
-      if (request.error) return send(res, 302, null, { Location: back(req, request.redirectUri, request.state, request.error) }), true;
+      if (request.fatal) return plain(400, request.fatal), true;
+      // A request that is wrong is answered here, on this page. Registering is open to
+      // anyone, so the address in it may be anyone's. It is answered at the client only for
+      // a signed-in person who connected that client.
+      if (request.error) {
+        if (connectedBefore(identify(req), request)) return send(res, 302, null, { Location: back(req, request.redirectUri, request.state, request.error) }), true;
+        return plain(400, request.error.error_description), true;
+      }
       page(res);
       return true;
     }
@@ -152,12 +212,18 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
       const site = req.headers['sec-fetch-site'];
       if (site && site !== 'same-origin') throw new HttpError(403, 'Cross-origin request refused.');
       const body = await readJson(req, SMALL_BODY);
+      if (!served(req)) throw new HttpError(503, NO_ADDRESS);
       const request = await check(req, body.query);
       if (request.fatal) throw new HttpError(400, request.fatal);
-      if (request.error) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, request.error) }), true;
+      if (request.error) {
+        if (connectedBefore(who, request)) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, request.error) }), true;
+        throw new HttpError(400, request.error.error_description);
+      }
       const userId = who.user?.id ?? null;
 
       if (path === '/api/oauth/consent') {
+        // Someone is looking at this client right now: newer registrations do not push it out.
+        if (!request.client.document) people.clients.seen(request.client.id);
         const expires = Date.now() + TICKET_TTL_MS;
         send(res, 200, {
           client: { name: request.client.name, id: request.client.id },
@@ -179,11 +245,15 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
       if (!/^\d+$/.test(expires || '') || !mac || !safeEqual(mac, ticketFor(userId, request, Number(expires))) || Number(expires) <= Date.now()) {
         throw new HttpError(400, 'This approval screen is too old. Start connecting again from the app.');
       }
-      if (body.approve !== true) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, { error: 'access_denied', error_description: 'The request was refused.' }) }), true;
-
       const now = Date.now();
       for (const [hash, entry] of codes) if (entry.expires <= now) codes.delete(hash);
-      if (codes.size >= MAX_CODES) throw new HttpError(429, 'Too many sign-ins at once. Try again in a minute.', { 'Retry-After': String(CODE_TTL) });
+      if (body.approve === true && codes.size >= maxCodes) throw new HttpError(429, 'Too many sign-ins at once. Try again in a minute.', { 'Retry-After': String(CODE_TTL) });
+      // A ticket decides once. Whoever gets hold of one that was used cannot approve with it again.
+      trim(usedTickets, (until) => until <= now);
+      if (usedTickets.has(mac)) throw new HttpError(400, 'This approval screen was used already. Start connecting again from the app.');
+      usedTickets.set(mac, Number(expires));
+      if (body.approve !== true) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, { error: 'access_denied', error_description: 'The request was refused.' }) }), true;
+
       const code = randomBytes(32).toString('base64url');
       codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, expires: now + CODE_TTL * 1000, used: null });
       if (!request.client.document) people.clients.approved(request.client.id);
@@ -193,9 +263,17 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
 
     // --- codes and refresh tokens for tokens ---------------------------------------------------
     if (method === 'POST' && path === '/oauth/token') {
-      take('token', req);
-      if (!/^application\/x-www-form-urlencoded/i.test(req.headers['content-type'] || '')) return oauthError(res, 400, 'invalid_request', 'Send the request as application/x-www-form-urlencoded.'), true;
+      if (!/^application\/x-www-form-urlencoded/i.test(req.headers['content-type'] || '')) {
+        take('token', req);
+        return oauthError(res, 400, 'invalid_request', 'Send the request as application/x-www-form-urlencoded.'), true;
+      }
       const p = form(await readBody(req, SMALL_BODY));
+      // The code or the refresh token is looked at first, like a key at sign-in: a request
+      // that carries one this server knows is never refused because of what others sent.
+      // Behind a proxy all callers can look like one address, so the limit is for the rest.
+      const codeHash = sha256(String(p('code') ?? ''));
+      const known = p('grant_type') === 'authorization_code' ? codes.has(codeHash) || spent.has(codeHash) : p('grant_type') === 'refresh_token' ? knownRefresh(p('refresh_token')) : false;
+      if (!known) take('token', req);
       const pragma = { Pragma: 'no-cache' };
       const invalid = (description) => oauthError(res, 400, 'invalid_grant', description, pragma);
       const clientId = p('client_id');
@@ -204,24 +282,31 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
 
       if (p('grant_type') === 'authorization_code') {
         const now = Date.now();
-        const hash = sha256(String(p('code') ?? ''));
+        const hash = codeHash;
+        // A code works once. Seen again while the access token it gave still works, whatever
+        // it was traded for is ended as well.
+        const was = spent.get(hash);
+        if (was && was.forget > now) {
+          const handle = people.acquireById(was.user);
+          try {
+            handle?.grants.end(was.grant);
+          } finally {
+            handle?.release();
+          }
+          return invalid('This code was used before.'), true;
+        }
+        spent.delete(hash);
         const entry = codes.get(hash);
         if (!entry || entry.expires <= now) {
           codes.delete(hash);
           return invalid('This code is unknown or has expired.'), true;
         }
-        // A code works once. Seen again, whatever it was traded for is ended as well.
+        // An attempt that failed used the code up as well.
         if (entry.used) {
-          const handle = people.acquireById(entry.used.user);
-          try {
-            handle?.grants.end(entry.used.grant);
-          } finally {
-            handle?.release();
-          }
           codes.delete(hash);
           return invalid('This code was used before.'), true;
         }
-        entry.used = { user: entry.user, grant: null };
+        entry.used = true;
         if (!safeEqual(entry.clientId, clientId)) return invalid('This code was given to another client.'), true;
         if (p('redirect_uri') != null && !safeEqual(entry.redirectUri, p('redirect_uri'))) return invalid('redirect_uri is not the one the code was given for.'), true;
         if (!pkceMatches(p('code_verifier'), entry.challenge)) return invalid('code_verifier does not fit the code_challenge.'), true;
@@ -231,7 +316,9 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
         if (!handle) return invalid('This code is unknown or has expired.'), true;
         try {
           const { grant, ...tokens } = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource });
-          entry.used.grant = grant;
+          codes.delete(hash);
+          trim(spent, (kept) => kept.forget <= now);
+          spent.set(hash, { user: entry.user, grant, forget: now + ACCESS_TTL * 1000 });
           send(res, 200, tokens, pragma);
         } finally {
           handle.release();
@@ -288,6 +375,10 @@ export function createOAuth({ people, baseUrl, send, readBody, HttpError, take, 
     handle,
     resourceOf,
     // What a 401 on the MCP address says: where a client finds out how to sign in.
-    challenge: (req, invalid = false) => `Bearer realm="hale", resource_metadata="${metadataUrl(req)}", scope="${SCOPE}"${invalid ? ', error="invalid_token", error_description="The access token is not valid here or has expired."' : ''}`,
+    // Where the server does not know its own address there is nowhere to point at.
+    challenge(req, invalid = false) {
+      const error = invalid ? ', error="invalid_token", error_description="The access token is not valid here or has expired."' : '';
+      return served(req) ? `Bearer realm="hale", resource_metadata="${metadataUrl(req)}", scope="${SCOPE}"${error}` : `Bearer realm="hale"${error}`;
+    },
   };
 }
