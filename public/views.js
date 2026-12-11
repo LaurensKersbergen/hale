@@ -23,7 +23,8 @@ export function createViews({ h, api, num, plural, ago, metricName, copyField, o
   function flash(el, text, bad = false) {
     el.textContent = text;
     el.className = `saved is-on${bad ? ' is-bad' : ''}`;
-    setTimeout(() => el.classList.remove('is-on'), 2200);
+    // A confirmation fades; an error stays until the next try.
+    if (!bad) setTimeout(() => el.classList.contains('is-bad') || el.classList.remove('is-on'), 2200);
   }
 
   // A part of a page that loads on its own, with a loading state and a way to try again.
