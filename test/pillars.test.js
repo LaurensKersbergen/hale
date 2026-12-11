@@ -6,7 +6,8 @@ import { createAuth } from '../src/auth.js';
 import { createApp } from '../src/app.js';
 import { ingest } from '../src/ingest.js';
 import { buildBriefing } from '../src/briefing.js';
-import { activeMinutes, getProfile, maxHeartRate, setProfile } from '../src/intensity.js';
+import { activeMinutes, backfillDerived, getProfile, maxHeartRate, setProfile } from '../src/intensity.js';
+import { metricsTable } from '../src/query.js';
 import { replacePriorities } from '../src/priorities.js';
 
 const NOW = Date.UTC(2026, 11, 4, 20, 0, 0) / 1000;
@@ -65,6 +66,9 @@ test('a wearable without exercise minutes or SDNN still fills cardio and recover
   assert.equal(recovery.status, 'off_track');
   assert.equal(recovery.facts.hrv_kind, 'rmssd');
 
+  // A table of day values stays Hale's own: the provider's resting heart rate is not slipped into it.
+  assert.equal(metricsTable(db, { metrics: ['resting_hr'], days: 7, end: dayOf(NOW) }).rows.length, 0);
+
   // A higher maximum moves the zones, and every day is counted again: 150 bpm is vigorous against 180, only moderate against 230.
   setProfile(db, { max_hr: 230 });
   assert.equal(pillar(db, 'cardio').facts.exercise_min_7d, 280);
@@ -89,6 +93,12 @@ test('with a device that counts exercise minutes nothing changes unless the user
   setProfile(db, { exercise_minutes_from: 'device' });
   assert.match(pillar(db, 'cardio').summary, /^245 exercise min/);
   assert.throws(() => setProfile(db, { exercise_minutes_from: 'guess' }), /one of auto, heart_rate, device/);
+
+  // A device that has reported no minutes for a week is taken to be in a drawer: heart rate takes over by itself.
+  setProfile(db, { exercise_minutes_from: 'auto' });
+  db.run("DELETE FROM daily WHERE metric = 'exercise_min' AND day > ?", dayOf(noon(8)));
+  db.run("INSERT INTO daily (day, metric, value) VALUES (?, 'exercise_min', 35)", dayOf(noon(8)));
+  assert.match(pillar(db, 'cardio').summary, /^140 active min \(from heart rate\)/);
   assert.throws(() => setProfile(db, { max_hr: 20 }), /between 100 and 230/);
 });
 
@@ -107,6 +117,16 @@ test('the heart rate of a day comes from one source, and follows deletions', () 
   assert.equal(minutes(), 6);
 });
 
+test('readings stored before this version get their day values once', () => {
+  const db = openDb(':memory:');
+  setProfile(db, { max_hr: 180 });
+  ingest(db, { samples: [...heartRate(0, 12, 150), { metric: 'hrv_rmssd', start: iso(noon(0)), value: 41 }] }, { now: NOW });
+  db.run("DELETE FROM daily WHERE metric IN ('hrv_rmssd', 'intensity_min', 'intensity_vigorous_min')");
+  assert.equal(backfillDerived(db), true);
+  assert.deepEqual(db.all("SELECT metric, value FROM daily WHERE metric IN ('hrv_rmssd', 'intensity_min') ORDER BY metric").map((r) => [r.metric, r.value]), [['hrv_rmssd', 41], ['intensity_min', 12]]);
+  assert.equal(backfillDerived(db), false);
+});
+
 test('after a change of device the HRV baseline starts again instead of comparing two kinds', () => {
   const db = openDb(':memory:');
   const samples = [];
@@ -114,7 +134,7 @@ test('after a change of device the HRV baseline starts again instead of comparin
   for (let d = 4; d >= 0; d--) samples.push({ metric: 'hrv_rmssd', start: iso(noon(d)), value: 35, source: 'Charge 6' });
   ingest(db, { samples }, { now: NOW });
   const recovery = pillar(db, 'recovery');
-  assert.match(recovery.summary, /^HRV \(RMSSD\) 7-day average 35 ms; HRV is measured differently since the change of device, so its baseline starts again \(0 of 14 days\)/);
+  assert.match(recovery.summary, /^HRV \(RMSSD\) 7-day average 35 ms; HRV now arrives as RMSSD, which cannot be compared with the earlier SDNN, so its baseline starts again \(0 of 14 days\)/);
   // 35 against 60 would have read as a collapse. It is not judged at all.
   assert.equal(recovery.status, 'info');
   assert.equal(recovery.facts.hrv_change_pct, null);
