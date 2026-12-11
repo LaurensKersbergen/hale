@@ -1,0 +1,399 @@
+import { DAILY_METRICS, SLEEP_DAILY } from './metrics.js';
+import { addDays, dayDiff, hhmm, weekdayIndex } from './time.js';
+import { clampDays, display, requestedDay } from './query.js';
+import { listTypes } from './registry.js';
+import { syncStatus } from './archive.js';
+import { dedupedPieces } from './aggregate.js';
+import { listPriorities, preference } from './priorities.js';
+
+// What the agents read, shared by the MCP tools and the REST endpoints: the kinds that have
+// data, any kind over any range in any bucket, nights of sleep, and who delivered what.
+
+export const MAX_ROWS = 2000;
+// A range with more readings than this for one metric is refused, so one request cannot
+// pull the whole archive into memory.
+const MAX_READINGS = 400000;
+const MAX_METRICS = 12;
+const BUCKETS = ['raw', '5min', '15min', 'hour', 'day', 'week', 'month'];
+const STEP = { raw: 1, '5min': 300, '15min': 900, hour: 3600 };
+const SOURCES_HELP = 'source must be best, all or the name of a provider';
+
+const iso = (t) => (t == null ? null : new Date(t * 1000).toISOString().slice(0, 16) + 'Z');
+const local = (t, tz, length = 16) => new Date((t + tz * 60) * 1000).toISOString().slice(0, length).replace('T', ' ');
+const round = (v) => Number(v.toFixed(2));
+
+function csvCell(v) {
+  const s = v == null ? '' : String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+export const csv = (columns, rows) => [columns.join(','), ...rows.map((r) => columns.map((c) => csvCell(r[c])).join(','))].join('\n');
+
+// --- the kinds that have data -------------------------------------------------------------
+
+export function metricTypes(db) {
+  const providers = new Map();
+  for (const r of db.all('SELECT s.metric, so.provider FROM samples AS s LEFT JOIN sources so ON so.id = s.source_id GROUP BY s.metric, s.source_id')) {
+    if (!providers.has(r.metric)) providers.set(r.metric, new Set());
+    providers.get(r.metric).add(r.provider || 'unknown');
+  }
+  return listTypes(db).map((t) => ({
+    code: t.code,
+    unit: t.unit,
+    agg: t.agg,
+    category: t.category,
+    first_day: t.first,
+    last_day: t.last,
+    readings: t.readings,
+    providers: [...(providers.get(t.code) || [])].sort(),
+  }));
+}
+
+export function metricTypesText(db) {
+  const list = metricTypes(db);
+  if (list.length === 0) return 'No readings yet.';
+  const rows = list.map((t) => ({ ...t, providers: t.providers.join('+') }));
+  return `${csv(['code', 'unit', 'agg', 'category', 'first_day', 'last_day', 'readings', 'providers'], rows)}\n(agg is how readings add up to a day: sum, avg, max, min or last)`;
+}
+
+// --- ranges ---------------------------------------------------------------------------------
+
+function range(db, a, fallbackDays) {
+  if ((a.from ?? '') !== '' || (a.to ?? '') !== '') {
+    const to = requestedDay(db, a.to, 'to');
+    const from = (a.from ?? '') === '' ? addDays(to, -(fallbackDays - 1)) : requestedDay(db, a.from, 'from');
+    if (from > to) throw new RangeError('from must not be after to');
+    if (dayDiff(to, from) > 3660) throw new RangeError('The range is limited to 10 years.');
+    return { from, to };
+  }
+  const to = requestedDay(db, a.end, 'end');
+  return { from: addDays(to, -(clampDays(a.days, fallbackDays) - 1)), to };
+}
+
+// --- readings -------------------------------------------------------------------------------
+
+const unitOfPillar = (code) => (code === 'sleep_onset' || code === 'sleep_wake' ? 'HH:MM' : code.startsWith('sleep_') ? 'min' : null);
+
+// The bucket a reading falls in, as a sortable label.
+function bucketKey(bucket, s) {
+  if (bucket === 'day') return s.day;
+  if (bucket === 'week') return addDays(s.day, -weekdayIndex(s.day));
+  if (bucket === 'month') return s.day.slice(0, 7);
+  const t = s.start + s.tz * 60;
+  const step = STEP[bucket];
+  return new Date(Math.floor(t / step) * step * 1000).toISOString().slice(0, bucket === 'raw' ? 19 : 16).replace('T', ' ');
+}
+
+// Readings of one bucket become one value, the way the kind says.
+function cell() {
+  return { sum: 0, n: 0, max: -Infinity, min: Infinity, last: 0, at: -Infinity };
+}
+function take(c, value, at) {
+  c.sum += value;
+  c.n++;
+  c.max = Math.max(c.max, value);
+  c.min = Math.min(c.min, value);
+  if (at >= c.at) [c.last, c.at] = [value, at];
+}
+const settle = (c, agg) => (agg === 'avg' ? c.sum / c.n : c[agg]);
+
+// Names the sources in a result so each gets a column of its own: the provider, or the
+// provider and device when one provider has several.
+function labeller(sources) {
+  const perProvider = new Map();
+  for (const s of sources.values()) perProvider.set(s.provider || 'unknown', (perProvider.get(s.provider || 'unknown') || 0) + 1);
+  const taken = new Set();
+  const labels = new Map();
+  for (const [id, s] of sources) {
+    const provider = s.provider || 'unknown';
+    let label = perProvider.get(provider) > 1 ? `${provider}:${s.name || s.device_type || id}` : provider;
+    if (taken.has(label)) label += `#${id}`;
+    taken.add(label);
+    labels.set(id, label);
+  }
+  return labels;
+}
+
+// Chooses one source for each day: the preferred one, then the one the ingest ranked higher,
+// then the one with more readings.
+function bestPerDay(rows, metric, prefs) {
+  const byDay = new Map();
+  for (const r of rows) {
+    if (!byDay.has(r.day)) byDay.set(r.day, new Map());
+    const own = byDay.get(r.day);
+    if (!own.has(r.source_id)) own.set(r.source_id, { id: r.source_id, rank: preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' }), prio: 0, n: 0 });
+    const o = own.get(r.source_id);
+    o.prio = Math.max(o.prio, r.prio || 0);
+    o.n++;
+  }
+  const chosen = new Map();
+  for (const [day, own] of byDay) {
+    chosen.set(day, [...own.values()].sort((a, b) => a.rank - b.rank || b.prio - a.prio || b.n - a.n || a.id - b.id)[0].id);
+  }
+  return rows.filter((r) => chosen.get(r.day) === r.source_id);
+}
+
+// Readings of an additive kind as the pieces of the merge: one reading per stretch of time,
+// valued for that stretch only.
+function mergedPieces(rows, metric, prefs) {
+  const byDay = new Map();
+  for (const r of rows) {
+    const pref = (1e6 - preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' })) * 10 + Math.min(r.prio || 0, 9);
+    if (!byDay.has(r.day)) byDay.set(r.day, []);
+    byDay.get(r.day).push({ ...r, pref });
+  }
+  const out = [];
+  for (const [day, own] of byDay) {
+    for (const p of dedupedPieces(own)) out.push({ start: p.from, end: p.to, tz: p.tz, day, value: p.amount, source_id: 0 });
+  }
+  return out;
+}
+
+function checkArgs(db, a) {
+  const bucket = a.bucket ?? a.group ?? 'day';
+  if (!BUCKETS.includes(bucket)) throw new RangeError(`bucket must be one of ${BUCKETS.join(', ')}`);
+  const source = a.source ?? 'best';
+  if (typeof source !== 'string' || source === '') throw new RangeError(SOURCES_HELP);
+  const computedBy = a.computed_by ?? 'hale';
+  if (!['hale', 'provider'].includes(computedBy)) throw new RangeError('computed_by must be hale or provider');
+  if (computedBy === 'provider' && bucket !== 'day') throw new RangeError('computed_by provider has day values only: use bucket day');
+  if (!['best', 'all'].includes(source) && !db.get('SELECT 1 AS ok FROM sources WHERE LOWER(provider) = LOWER(?)', source)) {
+    const known = db.all('SELECT DISTINCT provider FROM sources ORDER BY provider').map((r) => r.provider);
+    throw new RangeError(`${SOURCES_HELP}. Providers here: ${known.join(', ') || 'none yet'}`);
+  }
+  const asked = a.metrics != null && a.metrics.length > 0;
+  if (asked && (!Array.isArray(a.metrics) || a.metrics.some((m) => typeof m !== 'string'))) throw new RangeError('metrics must be a list of metric codes');
+  if (asked && a.metrics.length > MAX_METRICS) throw new RangeError(`At most ${MAX_METRICS} metrics per request.`);
+  return { bucket, source, computedBy, metrics: asked ? [...new Set(a.metrics)] : bucket in STEP ? DAILY_METRICS.filter((m) => !m.startsWith('sleep_')) : DAILY_METRICS };
+}
+
+// One table of readings, any kinds, any bucket. Returns { from, to, bucket, source, computed_by,
+// units, columns, rows, total_rows, capped, left_out }.
+export function readings(db, a = {}) {
+  const { bucket, source, computedBy, metrics } = checkArgs(db, a);
+  const { from, to } = range(db, a, bucket in STEP ? (bucket === 'hour' ? 3 : 1) : 14);
+  const prefs = listPriorities(db);
+  const types = new Map(db.all('SELECT code, unit, agg FROM metric_types').map((t) => [t.code, t]));
+  const out = new Map();
+  const columns = [];
+  const units = {};
+  let leftOut = 0;
+  const put = (key, column, value) => {
+    if (!out.has(key)) out.set(key, {});
+    out.get(key)[column] = value;
+  };
+  const addColumn = (c) => columns.includes(c) || columns.push(c);
+
+  for (const metric of metrics) {
+    if (computedBy === 'provider') {
+      units[metric] = '';
+      providerDay(db, metric, from, to, source, prefs, units, addColumn, put);
+      continue;
+    }
+    const pillar = DAILY_METRICS.includes(metric);
+    const type = types.get(metric) || (pillar ? { code: metric, unit: unitOfPillar(metric), agg: 'avg' } : null);
+    if (!type) throw new RangeError(`Unknown metric "${metric}". list_metrics shows the kinds that have data.`);
+    units[metric] = type.unit;
+    // The day values Hale computed for the pillars (steps, sleep_min, ...) are what the briefing
+    // reads, so a day or longer bucket of the best source comes from them.
+    if (pillar && source === 'best' && !(bucket in STEP)) {
+      addColumn(metric);
+      const acc = new Map();
+      for (const r of db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to)) {
+        const key = bucketKey(bucket, { day: r.day });
+        if (!acc.has(key)) acc.set(key, cell());
+        take(acc.get(key), r.value, Date.parse(r.day + 'T00:00:00Z'));
+      }
+      for (const [key, c] of acc) put(key, metric, display(metric, settle(c, type.agg)));
+      continue;
+    }
+    if (metric.startsWith('sleep_')) throw new RangeError(`${metric} is a day value Hale computes: ask for it with source best and a bucket of a day or longer. get_sleep shows nights.`);
+    if (metric === 'sleep' && !(bucket in STEP)) throw new RangeError('sleep holds the stages of each period. Use get_sleep for nights, or a bucket of raw to hour.');
+
+    const rows = db.all(
+      `SELECT s.start, s.end, s.tz, s.day, s.value, s.prio, s.unit, s.source_id, so.provider, so.name, so.device_type
+       FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
+       WHERE s.metric = ? AND s.day >= ? AND s.day <= ? ORDER BY s.start LIMIT ?`,
+      metric, from, to, MAX_READINGS + 1,
+    );
+    if (rows.length > MAX_READINGS) throw new RangeError(`More than ${MAX_READINGS} readings of ${metric} in this range. Use a shorter range.`);
+    // A reading in another unit than its kind cannot be added to the others.
+    const sameUnit = rows.filter((r) => r.unit == null);
+    leftOut += rows.length - sameUnit.length;
+    let use = sameUnit;
+    // Additive kinds below a day are cut from the same merge as the day value: each instant
+    // counts once, from the preferred source recording it, so the hours add up to the day.
+    const merged = source === 'best' && type.agg === 'sum' && bucket in STEP;
+    if (merged) use = mergedPieces(use, metric, prefs);
+    else if (source === 'best') use = bestPerDay(use, metric, prefs);
+    else if (source !== 'all') use = use.filter((r) => (r.provider ?? '').toLowerCase() === source.toLowerCase());
+
+    const labels = labeller(new Map(use.map((r) => [r.source_id, r])));
+    const acc = new Map();
+    for (const r of use) {
+      const column = source === 'all' ? `${metric}@${labels.get(r.source_id)}` : metric;
+      const key = bucketKey(bucket, r);
+      if (!acc.has(column)) acc.set(column, new Map());
+      if (!acc.get(column).has(key)) acc.get(column).set(key, cell());
+      take(acc.get(column).get(key), r.value, r.start);
+    }
+    if (acc.size === 0 && source !== 'all') addColumn(metric);
+    for (const column of [...acc.keys()].sort()) {
+      addColumn(column);
+      for (const [key, c] of acc.get(column)) put(key, column, round(settle(c, type.agg)));
+    }
+  }
+
+  const keys = [...out.keys()].sort();
+  const label = bucket in STEP ? 'time' : bucket;
+  const all = keys.map((k) => ({ [label]: k, ...out.get(k) }));
+  const rows = all.slice(0, MAX_ROWS);
+  return { from, to, bucket, source, computed_by: computedBy, units, columns: [label, ...columns], rows, total_rows: all.length, capped: all.length > rows.length, left_out: leftOut };
+}
+
+// What a provider computed for a day (provider_daily). Never mixed with Hale's own values.
+function providerDay(db, metric, from, to, source, prefs, units, addColumn, put) {
+  const rows = db.all(
+    `SELECT d.day, d.value, d.unit, d.source_id, so.provider, so.name, so.device_type
+     FROM provider_daily d LEFT JOIN sources so ON so.id = d.source_id WHERE d.metric = ? AND d.day >= ? AND d.day <= ?`,
+    metric, from, to,
+  );
+  for (const r of rows) if (r.unit && !units[metric]) units[metric] = r.unit;
+  let use = rows;
+  if (source === 'best') {
+    use = [];
+    const days = new Map();
+    for (const r of rows) {
+      const rank = preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' });
+      const have = days.get(r.day);
+      if (!have || rank < have.rank || (rank === have.rank && r.source_id < have.row.source_id)) days.set(r.day, { rank, row: r });
+    }
+    use = [...days.values()].map((d) => d.row);
+  } else if (source !== 'all') use = rows.filter((r) => (r.provider ?? '').toLowerCase() === source.toLowerCase());
+  const labels = labeller(new Map(use.map((r) => [r.source_id, r])));
+  if (use.length === 0) addColumn(metric);
+  for (const r of use.sort((a, b) => a.source_id - b.source_id)) {
+    const column = source === 'all' ? `${metric}@${labels.get(r.source_id)}` : metric;
+    addColumn(column);
+    put(r.day, column, round(r.value));
+  }
+}
+
+export function readingsText(db, a = {}) {
+  const t = readings(db, a);
+  if (t.rows.length === 0) return `No data between ${t.from} and ${t.to}.`;
+  const unitList = Object.entries(t.units).filter(([, u]) => u).map(([m, u]) => `${m} in ${u}`).join(', ');
+  const how = t.computed_by === 'provider' ? 'as computed by the provider' : t.source === 'best' ? 'from the best source for each day' : t.source === 'all' ? 'one column per source' : `from ${t.source} only`;
+  const lines = [`${t.from} to ${t.to}, bucket ${t.bucket}, ${how}${unitList ? `. Units: ${unitList}` : ''}`, csv(t.columns, t.rows)];
+  if (t.capped) lines.push(`Showing the first ${t.rows.length} of ${t.total_rows} rows, up to ${t.rows.at(-1)[t.columns[0]]}. To see more, ask for a shorter range (days, or from and to), a bigger bucket (hour, day, week, month) or fewer metrics.`);
+  if (t.left_out) lines.push(`${t.left_out} readings in another unit than their kind were left out.`);
+  return lines.join('\n');
+}
+
+// --- sleep ----------------------------------------------------------------------------------
+
+// Nights from Hale's own day values, each with what a provider reported for it. A report is
+// not final while the provider may still add to it.
+export function sleepNights(db, a = {}) {
+  const { from, to } = range(db, a, 7);
+  const nights = new Map();
+  const night = (day) => {
+    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, deep_min: null, rem_min: null, awake_min: null, onset: null, wake: null, provider_reports: [] });
+    return nights.get(day);
+  };
+  const names = { sleep_min: 'sleep_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', sleep_awake_min: 'awake_min' };
+  for (const r of db.all(`SELECT day, metric, value FROM daily WHERE metric IN (${SLEEP_DAILY.map(() => '?').join(',')}) AND day >= ? AND day <= ?`, ...SLEEP_DAILY, from, to)) {
+    const n = night(r.day);
+    if (names[r.metric]) n[names[r.metric]] = Math.round(r.value);
+    else n[r.metric === 'sleep_onset' ? 'onset' : 'wake'] = hhmm(r.value);
+  }
+  for (const e of db.all(
+    `SELECT e.day, e.type, e.start, e.end, e.tz, e.final, e.details, e.updated, so.provider, so.name
+     FROM events e LEFT JOIN sources so ON so.id = e.source_id WHERE e.category = 'sleep' AND e.day >= ? AND e.day <= ? ORDER BY e.start`,
+    from, to,
+  )) {
+    night(e.day).provider_reports.push({
+      provider: e.provider ?? 'unknown',
+      source: e.name ?? '',
+      type: e.type,
+      start: local(e.start, e.tz),
+      end: local(e.end, e.tz),
+      final: e.final === 1,
+      updated: iso(e.updated),
+      details: JSON.parse(e.details || '{}'),
+    });
+  }
+  return { from, to, nights: [...nights.values()].sort((x, y) => x.day.localeCompare(y.day)) };
+}
+
+export function sleepText(db, a = {}) {
+  const { from, to, nights } = sleepNights(db, a);
+  if (nights.length === 0) return `No sleep between ${from} and ${to}.`;
+  const rows = [];
+  for (const n of nights) {
+    const base = { day: n.day, sleep_min: n.sleep_min, deep_min: n.deep_min, rem_min: n.rem_min, awake_min: n.awake_min, onset: n.onset, wake: n.wake };
+    if (n.provider_reports.length === 0) rows.push(base);
+    for (const p of n.provider_reports) {
+      rows.push({ ...base, provider: p.provider, type: p.type, start: p.start, end: p.end, final: p.final ? 'yes' : 'no', details: Object.keys(p.details).length ? JSON.stringify(p.details) : '' });
+    }
+  }
+  const lines = [`Nights from ${from} to ${to}. The first columns are Hale's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times). The columns from provider are what a provider reported for that night.`, csv(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows)];
+  if (nights.some((n) => n.provider_reports.some((p) => !p.final))) lines.push('final = no: the provider may still change that night.');
+  return lines.join('\n');
+}
+
+// --- workouts -------------------------------------------------------------------------------
+
+const DETAIL_COLUMNS = ['energy_kcal', 'distance_m', 'avg_hr', 'max_hr', 'elevation_m'];
+
+export function workoutsText(list, from, to, details) {
+  if (list.length === 0) return `No workouts between ${from} and ${to}.`;
+  if (!details) return ['date,start,type,minutes,strength', ...list.map((w) => `${w.day},${w.start_time},${w.type},${w.minutes},${w.strength ? 'yes' : 'no'}`)].join('\n');
+  const rows = list.map((w) => {
+    const more = Object.fromEntries(Object.entries(w.details).filter(([k]) => !DETAIL_COLUMNS.includes(k)));
+    return { date: w.day, start: w.start_time, type: w.type, minutes: w.minutes, strength: w.strength ? 'yes' : 'no', source: w.source, ...Object.fromEntries(DETAIL_COLUMNS.map((k) => [k, w.details[k]])), more: Object.keys(more).length ? JSON.stringify(more) : '' };
+  });
+  return csv(['date', 'start', 'type', 'minutes', 'strength', 'source', ...DETAIL_COLUMNS, 'more'], rows);
+}
+
+// --- sources --------------------------------------------------------------------------------
+
+// Who delivered what: each provider with its devices, when it last delivered and whether it
+// has gone quiet, and the scores providers reported for the last days.
+export function sourcesReport(db, a = {}, now = Date.now() / 1000) {
+  const { from, to } = range(db, a, 7);
+  const status = new Map(syncStatus(db, now).map((s) => [s.provider, s]));
+  const devices = db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, last_seen FROM sources ORDER BY provider, name');
+  const names = [...new Set([...status.keys(), ...devices.map((d) => d.provider)])].sort();
+  const providers = names.map((provider) => {
+    const s = status.get(provider);
+    const own = devices.filter((d) => d.provider === provider);
+    return {
+      provider,
+      last_delivery: iso(s?.last_run),
+      last_ok: iso(s?.last_ok),
+      deliveries: s?.runs ?? 0,
+      errors: s?.errors ?? 0,
+      quiet: s ? s.quiet : true,
+      devices: own.map((d) => ({ name: d.name, device_type: d.device_type, model: d.device_model, manufacturer: d.manufacturer, software: d.software, last_seen: iso(d.last_seen) })),
+    };
+  });
+  const scores = db
+    .all(
+      `SELECT p.day, p.category, p.value, p.qualifier, p.components, so.provider
+       FROM provider_scores p LEFT JOIN sources so ON so.id = p.source_id WHERE p.day >= ? AND p.day <= ? ORDER BY p.day, p.category`,
+      from, to,
+    )
+    .map((p) => ({ day: p.day, category: p.category, provider: p.provider ?? 'unknown', value: p.value, qualifier: p.qualifier, components: JSON.parse(p.components || '{}') }));
+  return { from, to, providers, scores };
+}
+
+export function sourcesText(db, a = {}, now) {
+  const r = sourcesReport(db, a, now);
+  if (r.providers.length === 0) return 'Nothing has delivered data yet.';
+  const rows = r.providers.map((p) => ({ ...p, quiet: p.quiet ? 'yes' : 'no', devices: p.devices.map((d) => [d.name || '(unnamed)', d.device_type !== 'unknown' ? d.device_type : '', d.model].filter(Boolean).join(' ')).join('; ') }));
+  const lines = [csv(['provider', 'last_delivery', 'last_ok', 'deliveries', 'errors', 'quiet', 'devices'], rows)];
+  const quiet = r.providers.filter((p) => p.quiet).map((p) => p.provider);
+  if (quiet.length) lines.push(`Nothing has arrived for two days (or ever) from: ${quiet.join(', ')}. Their latest numbers may be old.`);
+  if (r.scores.length) lines.push(`Scores the providers computed, ${r.from} to ${r.to} (their own scale, not comparable between providers):`, csv(['day', 'category', 'provider', 'value', 'qualifier'], r.scores));
+  return lines.join('\n');
+}

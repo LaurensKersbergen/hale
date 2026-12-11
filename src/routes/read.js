@@ -5,6 +5,38 @@
 //        sameOrigin, baseUrl, HttpError }
 //   need(identify(req), 'read' | 'write' | 'owner') throws 401/403 unless the caller has that access.
 //   send(res, status, body, headers) answers with JSON (or a string as given).
+import { metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
+import { listPriorities, replacePriorities } from '../priorities.js';
+import { recomputeFor } from '../aggregate.js';
+
+// The query string as arguments for the same functions the MCP tools call.
+function args(url) {
+  const a = Object.fromEntries(url.searchParams);
+  if (a.metrics != null) a.metrics = a.metrics.split(',').map((s) => s.trim()).filter(Boolean);
+  return a;
+}
+
 export async function handle(ctx) {
+  const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin } = ctx;
+
+  if (method === 'GET' && ['/api/metric-types', '/api/readings', '/api/sleep', '/api/sources'].includes(path)) {
+    need(identify(req), 'read');
+    if (path === '/api/metric-types') return send(res, 200, { metrics: metricTypes(db) }), true;
+    if (path === '/api/readings') return send(res, 200, readings(db, args(url))), true;
+    if (path === '/api/sleep') return send(res, 200, sleepNights(db, args(url))), true;
+    return send(res, 200, sourcesReport(db, args(url))), true;
+  }
+
+  if (path === '/api/priorities' && (method === 'GET' || method === 'PUT')) {
+    need(identify(req), 'owner');
+    if (method === 'GET') return send(res, 200, { priorities: listPriorities(db) }), true;
+    sameOrigin(req);
+    const body = await readJson(req);
+    // The whole list replaces the old one. Day values that more than one source reported are
+    // worked out again, because the source that counts may have changed.
+    const metrics = replacePriorities(db, Array.isArray(body) ? body : body?.priorities);
+    const recomputed = recomputeFor(db, metrics);
+    return send(res, 200, { ok: true, priorities: listPriorities(db), recomputed_days: recomputed }), true;
+  }
   return false;
 }

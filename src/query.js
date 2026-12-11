@@ -42,9 +42,16 @@ function sameSession(a, b) {
 
 const says = (w) => (w.strength === 1 ? 2 : 0) + (/^(other|workout)$/i.test(w.type) ? 0 : 1);
 
-export function workouts(db, from, to) {
+// With details: true each session also says who recorded it and carries the detail columns
+// (energy_kcal, distance_m, avg_hr, max_hr, elevation_m, ...) the source sent.
+export function workouts(db, from, to, { details = false } = {}) {
   const sessions = [];
-  for (const w of db.all('SELECT day, start, end, tz, type, strength, minutes FROM workouts WHERE day >= ? AND day <= ? ORDER BY start', from, to)) {
+  for (const w of db.all(
+    `SELECT w.day, w.start, w.end, w.tz, w.type, w.strength, w.minutes, w.details, so.provider
+     FROM workouts w LEFT JOIN sources so ON so.id = w.source_id WHERE w.day >= ? AND w.day <= ? ORDER BY w.start`,
+    from,
+    to,
+  )) {
     const last = sessions.at(-1);
     if (!last || !sameSession(last, w)) sessions.push(w);
     else if (says(w) > says(last) || (says(w) === says(last) && w.minutes > last.minutes)) sessions[sessions.length - 1] = w;
@@ -55,10 +62,11 @@ export function workouts(db, from, to) {
     type: w.type,
     strength: w.strength === 1,
     minutes: Math.round(w.minutes),
+    ...(details ? { source: w.provider ?? '', details: JSON.parse(w.details || '{}') } : {}),
   }));
 }
 
-function display(metric, value) {
+export function display(metric, value) {
   if (value == null) return null;
   if (metric === 'sleep_onset' || metric === 'sleep_wake') return hhmm(value);
   const decimals = METRICS[metric]?.decimals ?? 0;
