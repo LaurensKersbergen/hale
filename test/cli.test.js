@@ -114,7 +114,8 @@ test('targets, an export and erasing are handled from the terminal too', async (
     const exportFile = join(dir, 'export.xml');
     writeFileSync(exportFile, `<?xml version="1.0" encoding="UTF-8"?>\n<HealthData locale="en_US">\n <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Apple Watch" unit="count" startDate="${stamp(3)}" endDate="${stamp(2)}" value="1200"/>\n <Record type="HKQuantityTypeIdentifierHeartRate" sourceName="Apple Watch" unit="count/min" startDate="${stamp(3)}" endDate="${stamp(3)}" value="60"/>\n <Workout workoutActivityType="HKWorkoutActivityTypeTraditionalStrengthTraining" duration="40" durationUnit="min" sourceName="Apple Watch" startDate="${stamp(5)}" endDate="${stamp(4)}"/>\n</HealthData>\n`);
     const imported = await s.hale(['import', exportFile]);
-    assert.equal(imported.out, 'Imported 1 measurement and 1 workout.\n');
+    // The export holds a step count and a heart rate; both are kept now.
+    assert.equal(imported.out, 'Imported 2 measurements and 1 workout.\n');
     assert.match((await s.hale(['status'])).out, /History +\d+ days? since \d{4}-\d\d-\d\d, 1 workout/);
 
     const other = join(dir, 'notes.txt');
@@ -127,7 +128,7 @@ test('targets, an export and erasing are handled from the terminal too', async (
     const refused = await s.hale(['erase']);
     assert.equal(refused.code, 1);
     assert.match(refused.err, /node hale erase --yes/);
-    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 1);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 2);
     assert.equal((await s.hale(['erase', '--yes'])).code, 0);
     assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 0);
     // Targets survive, as on the web page.
