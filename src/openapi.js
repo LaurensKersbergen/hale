@@ -186,9 +186,36 @@ export function openapi(baseUrl) {
       '/api/sleep': {
         get: {
           operationId: 'getSleep',
-          summary: 'Nights: minutes asleep, deep, REM, awake, onset and wake, with what a provider reported for each night and whether that report is final.',
+          summary: 'Nights: minutes asleep, deep, REM, awake, nap_min for sleep in the daytime, onset and wake, with what a provider reported for each night and whether that report is final.',
           parameters: range,
           responses: ok('List of nights.'),
+        },
+      },
+      '/api/workouts/stats': {
+        get: {
+          operationId: 'getWorkoutStats',
+          summary: 'Statistics over a period: per type the number of sessions, total minutes, distance and energy when known, the longest session and the highest average heart rate, and the same for all types together. Default 30 days.',
+          parameters: range,
+          responses: ok('types, total, longest, highest_avg_hr.'),
+        },
+      },
+      '/api/workouts/detail': {
+        get: {
+          operationId: 'getWorkoutDetail',
+          summary: 'One workout with what its heart rate readings show: average and maximum (the source\'s own when it sent them), minutes in the moderate (64 to 77% of maximum heart rate) and vigorous zone (77% or more), and a curve of at most 60 points of [minutes since the start, bpm].',
+          parameters: [
+            q('start', 'The start of the workout in epoch seconds. Defaults to the most recent workout.', { type: 'integer' }),
+            q('type', 'The type of the workout: with start when two started at the same moment, alone for the most recent of that type.'),
+          ],
+          responses: ok('The workout with heart: avg_hr, max_hr, hr_from, readings, moderate_min, vigorous_min, curve.'),
+        },
+      },
+      '/api/events': {
+        get: {
+          operationId: 'getEvents',
+          summary: 'Meals with nutrients (category meal), the menstrual cycle (menstrual_cycle), nights as a provider summarised them (sleep), with details. At most 500 events and 256 KB of details, the newest; capped, details_cut and note say what was left out or cut and how to get it. Default 30 days.',
+          parameters: [q('category', 'meal, menstrual_cycle, sleep or another category a source sent. Defaults to all.'), ...range],
+          responses: ok('from, to, categories, events, total, capped, details_cut, note.'),
         },
       },
       '/api/sources': {

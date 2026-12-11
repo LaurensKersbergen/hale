@@ -43,13 +43,46 @@ struct Session: Encodable, Sendable {
     var device: Device?
 }
 
+/// A value in the details of an event: a number, a word or yes/no.
+enum Detail: Encodable, Sendable, Equatable {
+    case number(Double)
+    case text(String)
+    case flag(Bool)
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .number(let value): try container.encode(value)
+        case .text(let value): try container.encode(value)
+        case .flag(let value): try container.encode(value)
+        }
+    }
+}
+
+/// Something that is more than one number: a meal with its nutrients, an entry in the cycle
+/// log. The server keeps it as an event of its category (docs/data-model.md).
+struct LoggedEvent: Encodable, Sendable {
+    let category: String
+    /// What kind of entry within the category, such as "menstrual_flow".
+    let type: String
+    let start: String
+    let end: String
+    /// The UUID in Apple Health, so that removing the entry there removes it on the server.
+    var id: String?
+    let source: String
+    var app: String?
+    var device: Device?
+    var details: [String: Detail] = [:]
+}
+
 struct Batch: Encodable, Sendable {
     var samples: [Reading] = []
     var workouts: [Session] = []
+    var events: [LoggedEvent] = []
     /// UUIDs of samples that were removed from Apple Health.
     var deleted: [String] = []
 
-    var count: Int { samples.count + workouts.count + deleted.count }
+    var count: Int { samples.count + workouts.count + events.count + deleted.count }
 
     /// Takes at most `limit` records off the front, so that one request stays small.
     mutating func take(_ limit: Int) -> Batch {
@@ -58,6 +91,8 @@ struct Batch: Encodable, Sendable {
         samples.removeFirst(part.samples.count)
         part.workouts = Array(workouts.prefix(limit - part.count))
         workouts.removeFirst(part.workouts.count)
+        part.events = Array(events.prefix(limit - part.count))
+        events.removeFirst(part.events.count)
         part.deleted = Array(deleted.prefix(limit - part.count))
         deleted.removeFirst(part.deleted.count)
         return part
@@ -285,6 +320,51 @@ struct Metric: Sendable {
     }
 
     static let all: [Metric] = [pillars, heartAndBlood, body, activity, movement, nutrition, vitamins, newer].flatMap { $0 }
+
+    /// By HealthKit identifier, to find the unit of a nutrient inside a meal.
+    static let byIdentifier: [String: Metric] = Dictionary(all.map { ($0.identifier.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+}
+
+/// "DietaryFatTotal" becomes "dietary_fat_total": the form the server uses for names.
+func snakeCase(_ name: String) -> String {
+    var out = ""
+    var previous: Character = "_"
+    for letter in name {
+        if letter.isUppercase, previous.isLowercase { out.append("_") }
+        out.append(contentsOf: letter.lowercased())
+        previous = letter
+    }
+    return out
+}
+
+/// The entries of the cycle log: menstrual flow and the kinds Apple Health files with it.
+/// Sexual activity is filed there too and is left out: it says nothing about the cycle.
+enum Cycle {
+    static let kinds: [HKCategoryTypeIdentifier] = [
+        .menstrualFlow, .intermenstrualBleeding, .ovulationTestResult, .cervicalMucusQuality,
+        .contraceptive, .pregnancy, .lactation, .pregnancyTestResult, .progesteroneTestResult,
+        .infrequentMenstrualCycles, .irregularMenstrualCycles, .persistentIntermenstrualBleeding, .prolongedMenstrualPeriods,
+    ]
+
+    static let prefix = "HKCategoryTypeIdentifier"
+
+    /// What the number Apple Health stores for an entry means. The number itself is sent as
+    /// well, so a value this list does not know is not lost. Kinds that are only a fact
+    /// (pregnancy, bleeding between periods) have no values to name.
+    private static let labels: [String: [Int: String]] = [
+        HKCategoryTypeIdentifier.menstrualFlow.rawValue: [1: "unspecified", 2: "light", 3: "medium", 4: "heavy", 5: "none"],
+        HKCategoryTypeIdentifier.ovulationTestResult.rawValue: [1: "negative", 2: "lh_surge", 3: "indeterminate", 4: "estrogen_surge"],
+        HKCategoryTypeIdentifier.cervicalMucusQuality.rawValue: [1: "dry", 2: "sticky", 3: "creamy", 4: "watery", 5: "egg_white"],
+        HKCategoryTypeIdentifier.contraceptive.rawValue: [1: "unspecified", 2: "implant", 3: "injection", 4: "intrauterine_device", 5: "intravaginal_ring", 6: "oral", 7: "patch"],
+        HKCategoryTypeIdentifier.pregnancyTestResult.rawValue: [1: "negative", 2: "positive", 3: "indeterminate"],
+        HKCategoryTypeIdentifier.progesteroneTestResult.rawValue: [1: "negative", 2: "positive", 3: "indeterminate"],
+    ]
+
+    static func label(_ kind: HKCategoryTypeIdentifier, _ value: Int) -> String? { labels[kind.rawValue]?[value] }
+
+    static func name(_ kind: HKCategoryTypeIdentifier) -> String {
+        snakeCase(kind.rawValue.hasPrefix(prefix) ? String(kind.rawValue.dropFirst(prefix.count)) : kind.rawValue)
+    }
 }
 
 /// One stream of data from Apple Health, with its own progress on this phone.
@@ -296,12 +376,18 @@ enum Feed: Sendable {
     case sleep
     case mindful
     case workouts
+    /// Food entries that Health groups: one meal with the nutrients it holds.
+    case meals
+    /// One kind of entry in the cycle log.
+    case cycle(HKCategoryTypeIdentifier)
 
     /// The pillars come first so that a new server can show a briefing as soon as possible.
     static let all: [Feed] = {
         var feeds: [Feed] = Metric.all.map { $0.summed ? Feed.totals($0) : Feed.samples($0) }
         feeds.insert(contentsOf: [Feed.sleep, Feed.workouts], at: Metric.pillars.count)
         feeds.append(Feed.mindful)
+        feeds.append(Feed.meals)
+        feeds += Cycle.kinds.map { Feed.cycle($0) }
         return feeds
     }()
 
@@ -312,6 +398,8 @@ enum Feed: Sendable {
         case .sleep: return "sleep"
         case .mindful: return "mindful"
         case .workouts: return "workouts"
+        case .meals: return "meals"
+        case .cycle(let kind): return kind.rawValue
         }
     }
 
@@ -321,6 +409,8 @@ enum Feed: Sendable {
         case .sleep: return "sleep"
         case .mindful: return "mindful minutes"
         case .workouts: return "workouts"
+        case .meals: return "meals"
+        case .cycle(let kind): return Cycle.name(kind).replacingOccurrences(of: "_", with: " ")
         }
     }
 
@@ -330,8 +420,21 @@ enum Feed: Sendable {
         case .sleep: return HKCategoryType(.sleepAnalysis)
         case .mindful: return HKCategoryType(.mindfulSession)
         case .workouts: return HKObjectType.workoutType()
+        case .meals: return HKCorrelationType(.food)
+        case .cycle(let kind): return HKCategoryType(kind)
         }
     }
+
+    /// What to ask read access for. Health refuses a request for a correlation type: a meal
+    /// can be read once the nutrients inside it can, and those are asked for as quantities.
+    var readType: HKObjectType? {
+        if case .meals = self { return nil }
+        return sampleType
+    }
+
+    /// Whether Health is asked to wake the app for this feed. A meal has no access of its own
+    /// to deliver on; logging one saves its nutrients too, and those wake the app.
+    var isObserved: Bool { readType != nil }
 }
 
 /// Formats dates with the UTC offset that applied where the sample was recorded, so the
@@ -376,7 +479,7 @@ actor HealthReader {
 
     func authorize() async throws {
         guard isAvailable else { throw HaleError.message("Apple Health is not available on this device.") }
-        try await store.requestAuthorization(toShare: [], read: Set(Feed.all.map { $0.sampleType as HKObjectType }))
+        try await store.requestAuthorization(toShare: [], read: Set(Feed.all.compactMap { $0.readType }))
     }
 
     /// Asks iOS to wake the app when new data is saved to Health. iOS decides how often: at
@@ -384,7 +487,7 @@ actor HealthReader {
     func observe(_ changed: @escaping @Sendable () async -> Void) {
         guard isAvailable, !observing else { return }
         observing = true
-        for feed in Feed.all {
+        for feed in Feed.all where feed.isObserved {
             let type = feed.sampleType
             let first = FirstCall()
             let query = HKObserverQuery(sampleType: type, predicate: nil) { _, done, error in
@@ -575,6 +678,24 @@ actor HealthReader {
                 max_hr: heart?.maximumQuantity()?.doubleValue(for: Metric.perMinute),
                 app: app, device: device
             ))
+        case (.meals, let meal as HKCorrelation):
+            // The nutrients also arrive as readings of their own, which is what day totals are
+            // made of. The event says which of them were one meal. The unit is part of the name.
+            var nutrients: [String: Double] = [:]
+            for case let part as HKQuantitySample in meal.objects {
+                let identifier = part.sampleType.identifier
+                guard let metric = Metric.byIdentifier[identifier], part.quantity.is(compatibleWith: metric.unit) else { continue }
+                let name = snakeCase(String(identifier.dropFirst("HKQuantityTypeIdentifier".count))) + "_" + metric.unitLabel
+                nutrients[name, default: 0] += part.quantity.doubleValue(for: metric.unit) * metric.scale
+            }
+            var details: [String: Detail] = nutrients.mapValues { Detail.number($0) }
+            if let food = meal.metadata?[HKMetadataKeyFoodType] as? String { details["food"] = .text(food) }
+            batch.events.append(LoggedEvent(category: "meal", type: "food", start: start, end: end, id: id, source: source, app: app, device: device, details: details))
+        case (.cycle(let kind), let entry as HKCategorySample):
+            var details: [String: Detail] = ["value": .number(Double(entry.value))]
+            if let label = Cycle.label(kind, entry.value) { details["label"] = .text(label) }
+            if let first = entry.metadata?[HKMetadataKeyMenstrualCycleStart] as? Bool { details["cycle_start"] = .flag(first) }
+            batch.events.append(LoggedEvent(category: "menstrual_cycle", type: Cycle.name(kind), start: start, end: end, id: id, source: source, app: app, device: device, details: details))
         default:
             break
         }

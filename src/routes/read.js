@@ -5,7 +5,9 @@
 //        sameOrigin, baseUrl, HttpError }
 //   need(identify(req), 'read' | 'write' | 'owner') throws 401/403 unless the caller has that access.
 //   send(res, status, body, headers) answers with JSON (or a string as given).
-import { metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
+import { events, metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
+import { workoutDetail, workoutStats } from '../workouts.js';
+import { forgetSource, retentionDays, retentionStatus, retentionSteps, unconfirmedNote } from '../retention.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
@@ -19,10 +21,17 @@ function args(url) {
 }
 
 export async function handle(ctx) {
-  const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin } = ctx;
+  const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin, HttpError } = ctx;
 
-  if (method === 'GET' && ['/api/metric-types', '/api/readings', '/api/sleep', '/api/sources'].includes(path)) {
+  if (method === 'GET' && ['/api/metric-types', '/api/readings', '/api/sleep', '/api/sources', '/api/events', '/api/workouts/stats', '/api/workouts/detail'].includes(path)) {
     need(identify(req), 'read');
+    if (path === '/api/events') return send(res, 200, events(db, args(url))), true;
+    if (path === '/api/workouts/stats') return send(res, 200, workoutStats(db, args(url))), true;
+    if (path === '/api/workouts/detail') {
+      const found = workoutDetail(db, { start: url.searchParams.get('start'), type: url.searchParams.get('type') });
+      if (!found) throw new HttpError(404, 'There is no such workout. /api/workouts lists the ones that exist.');
+      return send(res, 200, found), true;
+    }
     if (path === '/api/metric-types') return send(res, 200, { metrics: metricTypes(db) }), true;
     if (path === '/api/readings') return send(res, 200, readings(db, args(url))), true;
     if (path === '/api/sleep') return send(res, 200, sleepNights(db, args(url))), true;
@@ -49,6 +58,24 @@ export async function handle(ctx) {
     let recount = null;
     const profile = method === 'PUT' ? setProfile(db, await readJson(req), { later: (steps) => (recount = startJob('count active minutes again', steps)) }) : getProfile(db);
     return send(res, 200, { ...profile, max_hr_used: maxHeartRate(profile, new Date().toISOString().slice(0, 10)), ...(recount ? { recounting: true } : {}) }), true;
+  }
+  // Acts on retention_days now instead of waiting for the daily run. It works in slices, so
+  // other requests are answered in between; this one answers when it is done.
+  if (method === 'POST' && path === '/api/retention/apply') {
+    need(identify(req), 'owner');
+    sameOrigin(req);
+    if (retentionDays(db) == null) return send(res, 200, { ok: true, applied: false, message: unconfirmedNote(db) ?? 'Everything is kept: no retention is set, so nothing was removed.', retention: retentionStatus(db) }), true;
+    const job = await startJob('apply retention', retentionSteps(db)).finished;
+    if (job.status !== 'done') throw new HttpError(500, `Retention stopped halfway: ${job.error}`);
+    return send(res, 200, { ok: true, applied: true, retention: retentionStatus(db) }), true;
+  }
+  // Removes everything one provider delivered, or one device of it. The body goes with a
+  // DELETE because the provider's name is not something to put in a URL that gets logged.
+  if (method === 'DELETE' && path === '/api/sources/data') {
+    need(identify(req), 'owner');
+    sameOrigin(req);
+    const body = await readJson(req);
+    return send(res, 200, forgetSource(db, { provider: body?.provider, source_id: body?.source_id ?? null })), true;
   }
   if (method === 'GET' && path === '/api/jobs') {
     need(identify(req), 'owner');

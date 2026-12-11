@@ -1,6 +1,6 @@
 import { METRICS, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, toCanonical } from './metrics.js';
 import { parseDate, localDay } from './time.js';
-import { recompute } from './aggregate.js';
+import { dayValuesOf, frozenValues, recompute } from './aggregate.js';
 import { recordRun, sourceResolver, storeRaw } from './archive.js';
 import { recomputeIntensity } from './intensity.js';
 import { registerType, resolveType } from './registry.js';
@@ -289,7 +289,19 @@ export function ingest(db, body, opts = {}) {
     if (err instanceof IngestError) recordRun(db, { ...run, status: 'error', error: err.message });
     throw err;
   }
-  const { samples, workouts, events, daily, scores, deleted, warnings } = parsed;
+  const { deleted, warnings } = parsed;
+  // A reading for a frozen day value is not stored: retention removed the other readings of
+  // that day and metric, and a lone late one must not sit next to the kept day value. Only
+  // such readings are left out. Everything else for an old day is stored like any other.
+  const frozen = frozenValues(db);
+  const left = [];
+  const samples = parsed.samples.filter((s) => {
+    if (!dayValuesOf(s.metric).some((metric) => frozen(s.day, metric))) return true;
+    left.push(s.day);
+    return false;
+  });
+  const skipped = left.length;
+  const { workouts, events, daily, scores } = parsed;
 
   const touched = new Map();
   const received = {};
@@ -306,7 +318,7 @@ export function ingest(db, body, opts = {}) {
       touched.get(metric).add(day);
     };
     // A payload that only removes records is kept too: replaying the others without it would bring them back.
-    const anything = samples.length + workouts.length + events.length + daily.length + scores.length + deleted.length > 0;
+    const anything = samples.length + workouts.length + events.length + daily.length + scores.length + deleted.length + skipped > 0;
     const rawId = anything && opts.raw !== false && db.getSetting('raw_storage', 'on') !== 'off' ? storeRaw(db, provider, body, now, opts.kind === 'import' ? 'import' : 'ingest') : null;
     const sourceOf = sourceResolver(db, provider, now);
     const registered = new Set();
@@ -344,13 +356,23 @@ export function ingest(db, body, opts = {}) {
       touch(s.metric, s.day);
       count(s.metric);
     }
+    // Two providers can send the same session (same start and type). The one that delivered
+    // it first stays its owner: only that provider updates it, and forgetting another provider
+    // leaves it alone. Another provider may fill in details when the owner sent none. A
+    // session from before sources were recorded (source_id 0) goes to whoever sends it again.
+    const owned = `(workouts.source_id = 0 OR workouts.source_id IN ${mine})`;
     for (const w of workouts) {
       db.run(
         `INSERT INTO workouts (start, end, tz, day, type, strength, minutes, source, source_id, external_id, details) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(start, type) DO UPDATE SET end = excluded.end, minutes = excluded.minutes, source = excluded.source,
-           source_id = excluded.source_id, external_id = COALESCE(excluded.external_id, external_id),
-           details = CASE WHEN excluded.details = '{}' THEN details ELSE excluded.details END`,
+         ON CONFLICT(start, type) DO UPDATE SET
+           end = CASE WHEN ${owned} THEN excluded.end ELSE end END,
+           minutes = CASE WHEN ${owned} THEN excluded.minutes ELSE minutes END,
+           source = CASE WHEN ${owned} THEN excluded.source ELSE source END,
+           external_id = CASE WHEN ${owned} THEN COALESCE(excluded.external_id, external_id) ELSE external_id END,
+           details = CASE WHEN excluded.details = '{}' OR (details != '{}' AND NOT ${owned}) THEN details ELSE excluded.details END,
+           source_id = CASE WHEN ${owned} THEN excluded.source_id ELSE source_id END`,
         w.start, w.end, w.tz, w.day, w.type, w.strength, w.minutes, w.source, sourceOf(w.source, w.device, w.app), w.external_id, w.details,
+        ...Array(6).fill(provider),
       );
       count('workouts');
     }
@@ -406,20 +428,25 @@ export function ingest(db, body, opts = {}) {
       window_start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
       window_end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
       raw_id: rawId,
+      skipped,
     });
   });
 
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
+  left.sort();
+  const span = left[0] === left.at(-1) ? `on ${left[0]}` : `from ${left[0]} to ${left.at(-1)}`;
+  const reason = skipped ? `${skipped} ${skipped === 1 ? 'record is' : 'records are'} for day values ${span} whose detail retention has removed. Not stored: those day values stay as they are.` : '';
 
   return {
     ok: true,
     received,
     ...(removed ? { deleted: removed } : {}),
+    ...(skipped ? { skipped: { count: skipped, from: left[0], to: left.at(-1), reason } } : {}),
     warnings,
     message: parts.length
-      ? `Synced ${parts.join(', ')}${removed ? `; removed ${removed}` : ''}.`
+      ? `Synced ${parts.join(', ')}${removed ? `; removed ${removed}` : ''}.${reason ? ` ${reason}` : ''}`
       : removed
-        ? `Removed ${removed} ${removed === 1 ? 'record' : 'records'}.`
-        : 'Nothing to sync: the request contained no health samples.',
+        ? `Removed ${removed} ${removed === 1 ? 'record' : 'records'}.${reason ? ` ${reason}` : ''}`
+        : reason || 'Nothing to sync: the request contained no health samples.',
   };
 }
