@@ -1,6 +1,6 @@
 import { statSync, statfsSync } from 'node:fs';
 import { listJobs } from './jobs.js';
-import { retentionConfirmed, retentionStatus, unconfirmedNote } from './retention.js';
+import { frozenStatus, retentionConfirmed, retentionStatus, unconfirmedNote } from './retention.js';
 
 const DISK_FULL_AT = 0.85;
 const QUIET_AFTER = 48 * 3600;
@@ -57,7 +57,9 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
   for (const j of jobs) if (j.status === 'failed') problems.push(`The job "${j.name}" failed: ${j.error}`);
 
   // How long readings are kept, and when that was last acted on.
-  const retention = { ...retentionStatus(db), confirmed: retentionConfirmed(db) };
+  // With it: how many day values are frozen, and how many readings for those were left out
+  // of recent deliveries. That is expected after retention, so it is a count, not a problem.
+  const retention = { ...retentionStatus(db), confirmed: retentionConfirmed(db), ...frozenStatus(db, now) };
   // A number of days from before removing existed was never meant to delete anything.
   const unconfirmed = unconfirmedNote(db);
   if (unconfirmed) problems.push(unconfirmed);
