@@ -27,7 +27,7 @@ node hale health      # version, disk, deliveries, and what needs attention
 
 ## Behind Railway's proxy: `TRUST_PROXY`
 
-Railway puts a proxy in front of the service, so every request reaches Hale from the proxy's address. Wrong sign-in keys and wrong invitation codes are counted per address. Without help, everyone would share one count, and eight wrong keys from a stranger would lock you out for 15 minutes.
+Railway puts a proxy in front of the service, so every request reaches Hale from the proxy's address. Wrong sign-in keys and wrong invitation codes are counted per address. Without help, everyone would share one count, and eight wrong keys from a stranger would get your own typing mistake refused for 15 minutes. The right key always signs in.
 
 Set the variable `TRUST_PROXY=1`. Hale then takes the caller's address from the last entry of `X-Forwarded-For`, which is the one the proxy wrote. Set it only when a proxy really is in front: on a server that is reached directly, anyone can write that header and pick a fresh address for every guess. Hale ignores the header unless the variable is `1`. Either way no more than a hundred wrong keys are accepted in 15 minutes in total.
 

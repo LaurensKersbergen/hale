@@ -7,6 +7,7 @@
 // turns (one removing old readings, one counting days again) would work from lists the other
 // has made stale. A job that has to wait says so with the status "waiting".
 const jobs = [];
+// How many jobs are remembered for one person.
 const KEEP = 20;
 const open = (job) => job.status === 'running' || job.status === 'waiting';
 let last = Promise.resolve();
@@ -15,7 +16,16 @@ let last = Promise.resolve();
 export function startJob(name, steps, { total = null, owner = null } = {}) {
   const job = { id: (jobs.at(-1)?.id ?? 0) + 1, name, status: jobs.some(open) ? 'waiting' : 'running', done: 0, total, started: Date.now() / 1000, ended: null, error: null, owner };
   jobs.push(job);
-  while (jobs.length > KEEP && !open(jobs[0])) jobs.shift();
+  // Old jobs are forgotten per person, so one person's many jobs never push out what
+  // another person still wants to read.
+  const forget = () => {
+    const own = jobs.filter((j) => j.owner === owner);
+    for (const old of own.slice(0, Math.max(0, own.length - KEEP))) {
+      if (open(old)) break;
+      jobs.splice(jobs.indexOf(old), 1);
+    }
+  };
+  forget();
   const run = async () => {
     job.status = 'running';
     try {
@@ -29,6 +39,7 @@ export function startJob(name, steps, { total = null, owner = null } = {}) {
       job.error = String(err?.message || err).slice(0, 300);
     }
     job.ended = Date.now() / 1000;
+    forget();
     return job;
   };
   // run never rejects, so one job that fails does not stop the ones after it.

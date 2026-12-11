@@ -110,8 +110,9 @@ function installOfOne(db, auth) {
   return {
     multi: false,
     login: (key, client) => auth.login(key, client),
+    endSession: (cookie) => auth.endSession(cookie),
     identify: ({ token, cookie }) => ({ ...handle(), owner: auth.validSession(cookie), token: auth.checkToken(token) }),
-    redeemPairing: (code, name) => auth.redeemPairing(code, name),
+    redeemPairing: (code, name, now, client) => auth.redeemPairing(code, name, now, client),
     acquireById: handle,
   };
 }
@@ -119,11 +120,11 @@ function installOfOne(db, auth) {
 // createApp({ db, auth }) serves one person. createApp({ accounts }) serves several, each
 // from a database of their own (src/accounts.js); every request is answered from the
 // database of the person it comes from, and from no other.
-//   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy.
-//               server.js passes true only when TRUST_PROXY=1; code that builds an app
-//               itself and leaves it out gets what earlier versions did.
+//   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy:
+//               anyone can write that header, so it is off unless asked for. server.js asks
+//               for it when TRUST_PROXY=1.
 //   rateLimit   requests per minute for one key or one signed-in person
-export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = true, rateLimit = REQUESTS_PER_MINUTE }) {
+export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE }) {
   const people = accounts || installOfOne(db, auth);
   const limiter = createRateLimiter({ max: rateLimit });
   // Wrong keys given to remove an account are counted like wrong sign-ins.
@@ -290,7 +291,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // --- phone app: trade a pairing code for a write-only token --------------
     if (method === 'POST' && path === '/api/pair') {
       const { code, name } = await readJson(req, MAX_BODY_SIGNED_OUT);
-      const result = people.redeemPairing(code, name);
+      const result = people.redeemPairing(code, name, Date.now(), clientAddress(req));
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.', { 'Retry-After': '600' });
       if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired.');
       return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) });
@@ -318,6 +319,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(res, 200, { ok: true }, { 'Set-Cookie': `hale_session=${result.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${result.maxAge}${secure}` });
     }
     if (method === 'POST' && path === '/api/logout') {
+      // The session ends on the server as well: a copy of the cookie is worth nothing after this.
+      people.endSession(/(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1]);
       return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
     }
 
@@ -330,6 +333,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       const result = people.join(code, name, clientAddress(req));
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
       if (result.error === 'name') throw new HttpError(400, 'Give a name of 1 to 40 characters.');
+      if (result.error === 'reserved') throw new HttpError(409, 'That name is kept for the admin of this server. Choose another name.');
       if (result.error) throw new HttpError(401, 'This invitation code is wrong, used or has expired.');
       logger.info('a person joined', { people: people.serverSummary().people });
       return send(res, 201, { ok: true, name: result.user.name, key: result.key });
@@ -372,10 +376,11 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (method === 'DELETE' && path === '/api/account') {
         if (!user || user.role === 'admin') throw new HttpError(400, 'The admin account cannot be removed. To remove everything, delete the data folder of the server.');
         const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
-        const client = clientAddress(req);
-        const wait = accountGate.wait(client);
-        if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
+        // The right key always works; only wrong ones are counted and slowed down.
         if (!people.ownKey(user, key)) {
+          const client = clientAddress(req);
+          const wait = accountGate.wait(client);
+          if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
           accountGate.fail(client);
           throw new HttpError(401, 'That is not your key. Nothing was removed.');
         }
