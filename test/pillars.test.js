@@ -154,7 +154,8 @@ test('the profile is the owner\'s to read and change', async () => {
     assert.equal((await fetch(`${base}/api/profile`, { headers: { authorization: `Bearer ${agent}` } })).status, 403);
     const put = await fetch(`${base}/api/profile`, { method: 'PUT', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ birth_year: 1986 }) });
     const fromAge = Math.round(208 - 0.7 * (new Date().getUTCFullYear() - 1986));
-    assert.deepEqual(await put.json(), { birth_year: 1986, max_hr: null, exercise_minutes_from: 'auto', max_hr_used: fromAge });
+    // Counting again is left to a background job, so the answer does not wait for it.
+    assert.deepEqual(await put.json(), { birth_year: 1986, max_hr: null, exercise_minutes_from: 'auto', max_hr_used: fromAge, recounting: true });
     assert.equal((await fetch(`${base}/api/profile`, { method: 'PUT', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ birth_year: 12 }) })).status, 400);
   } finally {
     server.close();

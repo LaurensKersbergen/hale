@@ -5,25 +5,45 @@ One service, one volume. `railway.json` in this repository sets the build, the h
 ## Set up
 
 1. **New project** › *Deploy from GitHub repo* › this repository.
-2. **Region**: pick an EU region in the service settings, before the first deploy.
-3. **Volume**: right-click the service › *Attach volume*, mount path `/data`. Without a volume everything is lost at the next deploy; Hale warns about that in the log.
-4. **Variables** on the service:
+2. **Branch**: in the service settings, under *Source*, set the branch to `release`. Hale then deploys when you release a version, not every time something is merged. See [Releasing](#releasing).
+3. **Region**: pick an EU region in the service settings, before the first deploy.
+4. **Volume**: right-click the service › *Attach volume*, mount path `/data`. Without one the deploy fails and its log says why: nothing Hale stores would survive the next deploy.
+5. **Variable**: `OWNER_KEY`, a random value of 32 characters or more (`node hale rotate` prints one). It is your sign-in key. A short one or a placeholder stops the start.
+6. **Networking** › *Generate domain*. Hale picks the address up from `RAILWAY_PUBLIC_DOMAIN`; set `PUBLIC_URL` only for a domain of your own.
+7. Open the address, sign in with `OWNER_KEY`, pair the phone.
 
-   | Variable | Value |
-   | --- | --- |
-   | `OWNER_KEY` | a random value, 32 characters or more (`node hale rotate` prints one). Your sign-in key |
-   | `MASTER_KEY` | another random value. Encrypts the credentials Hale stores for providers |
-   | `RAILWAY_RUN_UID` | `0`. Railway mounts volumes as root, and the image runs as a non-root user |
+Two things you do not have to set:
 
-5. **Networking** › *Generate domain*. Hale picks the address up from `RAILWAY_PUBLIC_DOMAIN`; set `PUBLIC_URL` only for a domain of your own.
-6. Open the address, sign in with `OWNER_KEY`, pair the phone.
+- `RAILWAY_RUN_UID`. Railway mounts a volume as root. Hale starts as root, gives `/data` to the user `node` and continues as that user, so it does not keep root's rights.
+- `MASTER_KEY`. It is generated on the volume at first start. Set it as a variable only if you prefer to hold it yourself.
 
 From your own computer, every command works against the server:
 
 ```bash
 export HALE_URL=https://<your-service>.up.railway.app OWNER_KEY=<your key>
 node hale status
+node hale health      # version, disk, deliveries, and what needs attention
 ```
+
+## Releasing
+
+Merging to `main` changes nothing that runs. A version goes live when you tag it:
+
+```bash
+npm version minor          # or patch, or major: sets the version and makes the tag
+git push --follow-tags
+```
+
+The *Release* workflow tests the tag once more, builds the Docker image and starts it the way Railway does, and only then moves the `release` branch. Railway sees that branch move and deploys. `https://<your-service>.up.railway.app/healthz` says which version runs.
+
+When a new version changes the database, Hale first puts a copy next to it as `/data/hale.db.before-upgrade`. To go back: restore that copy as `/data/hale.db` and tag the previous code as a new version. The copy needs as much room as the database, so `node hale health` warns when the disk is 85% full.
+
+## Keeping an eye on it
+
+- `node hale health` shows the version, the disk, the database, each source's last delivery and any background work, and lists what needs attention. It ends with status 1 when something does, so a script can act on it. The nightly backup script runs it for you.
+- `node hale runs` is the log of deliveries.
+- The server's own log goes to Railway. Set `LOG_FORMAT=json` for one JSON object per line, and `ACCESS_LOG=all` to log every request (the default logs requests slower than two seconds). The log never holds keys or health values.
+- A fetch that fails is tried again after 5, 15 and 45 minutes before the hourly rhythm resumes.
 
 ## Backups
 
@@ -52,6 +72,8 @@ Set `BACKUP_PASSPHRASE` to have each copy encrypted before it is written. To run
 </dict></plist>
 ```
 
+The script also asks the server how it is doing and ends with status 2 when something needs attention, after saving the copy.
+
 To restore: upload a copy to the volume as `/data/hale.db` (`railway volume files upload`) and redeploy.
 
 ## Replacing the keys
@@ -61,5 +83,5 @@ Variables on a host can leak. `node hale rotate` prints fresh keys and the order
 ## Limits to know
 
 - A volume on the Hobby plan is 5 GB. Raw payloads are stored gzipped; `node hale status --json` shows how much they take (`archive.raw_bytes`). Raw storage can be turned off with `PUT /api/raw-storage {"enabled": false}`.
-- A service with a volume runs as one instance, and a volume belongs to one service. That is why fetching from providers runs inside Hale and not as a separate cron service.
+- A service with a volume runs as one instance, and a volume belongs to one service. That is why fetching from providers runs inside Hale and not as a separate cron service. Long work, such as counting years of heart rate again, runs in slices between requests so the server keeps answering.
 - Moving away is copying one file: take a backup, start the same image anywhere with that file at `/data/hale.db`.

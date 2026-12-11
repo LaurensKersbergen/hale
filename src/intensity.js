@@ -27,7 +27,7 @@ export function getProfile(db) {
   return { birth_year: null, max_hr: null, exercise_minutes_from: 'auto', ...db.getSetting('profile', {}) };
 }
 
-export function setProfile(db, input) {
+export function setProfile(db, input, { later = null } = {}) {
   const next = getProfile(db);
   for (const [key, [min, max]] of Object.entries(PROFILE_LIMITS)) {
     if (!(key in (input || {}))) continue;
@@ -45,8 +45,12 @@ export function setProfile(db, input) {
   }
   const before = getProfile(db);
   db.setSetting('profile', next);
-  // The zones moved, so every day with heart rate is counted again.
-  if (before.birth_year !== next.birth_year || before.max_hr !== next.max_hr) recomputeIntensity(db);
+  // The zones moved, so every day with heart rate is counted again: at once, or by whoever
+  // passed "later", in slices between requests.
+  if (before.birth_year !== next.birth_year || before.max_hr !== next.max_hr) {
+    if (later) later(intensitySteps(db));
+    else recomputeIntensity(db);
+  }
   return next;
 }
 
@@ -92,8 +96,9 @@ function oneSource(rows, prefs) {
 
 // Works out the active minutes of the given days again (all days with heart rate when none
 // are given) and stores them as day values. Without a maximum heart rate there is nothing to
-// measure against, and the day values are removed.
-export function recomputeIntensity(db, days) {
+// measure against, and the day values are removed. A generator: it yields the number of days
+// done after every slice, so a long recount can share the server with requests.
+export function* intensitySteps(db, days, slice = 40) {
   const profile = getProfile(db);
   const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
   const list = days ? [...days] : db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'heart_rate'").map((r) => r.day);
@@ -103,38 +108,54 @@ export function recomputeIntensity(db, days) {
 
   if (!profile.max_hr && !profile.birth_year) {
     if (!days) db.run(`DELETE FROM daily WHERE metric IN (${INTENSITY_DAILY.map(() => '?').join(',')})`, ...INTENSITY_DAILY);
-    return 0;
+    return;
   }
-  for (const day of list) {
-    const maxHr = maxHeartRate(profile, day);
-    const rows = maxHr
-      ? db.all(
-          `SELECT s.start, s.value, s.source, so.provider, so.device_type
-           FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
-           WHERE s.metric = 'heart_rate' AND s.day = ? AND s.unit IS NULL`,
-          day,
-        )
-      : [];
-    if (rows.length === 0) {
-      remove(day);
-      continue;
+  for (let i = 0; i < list.length; i += slice) {
+    const part = list.slice(i, i + slice);
+    for (const day of part) {
+      const maxHr = maxHeartRate(profile, day);
+      const rows = maxHr
+        ? db.all(
+            `SELECT s.start, s.value, s.source, so.provider, so.device_type
+             FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
+             WHERE s.metric = 'heart_rate' AND s.day = ? AND s.unit IS NULL`,
+            day,
+          )
+        : [];
+      if (rows.length === 0) {
+        remove(day);
+        continue;
+      }
+      const { active, vigorous } = activeMinutes(oneSource(rows, prefs), maxHr);
+      upsert(day, 'intensity_min', active);
+      upsert(day, 'intensity_vigorous_min', vigorous);
     }
-    const { active, vigorous } = activeMinutes(oneSource(rows, prefs), maxHr);
-    upsert(day, 'intensity_min', active);
-    upsert(day, 'intensity_vigorous_min', vigorous);
+    yield part.length;
   }
-  return list.length;
+}
+
+// The same, in one go.
+export function recomputeIntensity(db, days) {
+  let done = 0;
+  for (const n of intensitySteps(db, days)) done += n;
+  return done;
 }
 
 // Day values that exist since this version are worked out once for the readings that were
 // already stored: RMSSD as a day value, and active minutes when a profile is set.
+export function* backfillSteps(db, slice = 40) {
+  if (db.getSetting('derived_days', 0) >= 1) return;
+  const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'hrv_rmssd'").map((r) => r.day);
+  for (let i = 0; i < days.length; i += slice) {
+    recompute(db, new Map([['hrv_rmssd', new Set(days.slice(i, i + slice))]]));
+    yield slice;
+  }
+  yield* intensitySteps(db, undefined, slice);
+  db.setSetting('derived_days', 1);
+}
+
 export function backfillDerived(db) {
   if (db.getSetting('derived_days', 0) >= 1) return false;
-  db.tx(() => {
-    const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'hrv_rmssd'").map((r) => r.day);
-    if (days.length) recompute(db, new Map([['hrv_rmssd', new Set(days)]]));
-    recomputeIntensity(db);
-    db.setSetting('derived_days', 1);
-  });
+  for (const _ of backfillSteps(db)) void _;
   return true;
 }
