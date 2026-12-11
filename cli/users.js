@@ -63,7 +63,7 @@ export default function commands(h) {
         if (h.asJson) return console.log(JSON.stringify(made));
         console.log(`Reset code for ${made.name}. It works once, for 24 hours, and is shown only now.\n`);
         console.log(h.table([['Code', made.code]]));
-        console.log(`\n${made.name} opens the sign-in page, chooses "I lost my key" and enters the code. The server then shows them a new key, and their old key and sign-ins stop working. Their data and connections stay.`);
+        console.log(`\n${made.name} opens the sign-in page, chooses "I lost my key" and enters the code. The server then shows them a new key, and their old key and sign-ins stop working. Their data stays. Their agent keys, send keys and connected agents end too, unless they untick that box.`);
         console.log(`\nThe code is not a key, and you never see theirs. But whoever redeems the code gets the new key. If you redeemed it yourself you would be signed in as ${made.name}. They would notice: their key stops working, and their page says from then on that the key was replaced, and when.`);
       },
 

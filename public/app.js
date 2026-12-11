@@ -154,18 +154,32 @@ function renderLogin(message) {
 
 // ------------------------------------------------------------- a lost key
 
+// Shown with the tick box that ends agent keys, send keys and connected agents with the key.
+const END_AGENTS_WHY = 'If someone else may have signed in as you, they can have made a key or connected an agent that keeps working after your key is replaced. This ends them all. Your phone and your agents have to be connected again.';
+// What the server ended, as a sentence, or nothing when it was not asked to.
+const endedText = (ended) => (ended ? ` ${ended.keys} ${ended.keys === 1 ? 'key' : 'keys'} and ${ended.agents} connected ${ended.agents === 1 ? 'agent' : 'agents'} were ended.` : '');
+
 // A member who lost their key asks the admin for a reset code and trades it here for a new
 // key. The server makes the key and shows it once, on the next screen.
 function renderReset() {
   const codeInput = h('input', { id: 'reset-code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, placeholder: 'Reset code', 'aria-label': 'Reset code' });
   const error = h('p', { cls: 'error', role: 'alert' });
-  const form = h('form', { cls: 'login-form' }, codeInput, h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Get a new key'), error);
+  // On unless the member turns it off: a key someone else made while they had the account
+  // would otherwise keep reading after the reset.
+  const endAgents = h('input', { type: 'checkbox', id: 'reset-end-agents', checked: true });
+  const form = h('form', { cls: 'login-form' },
+    codeInput,
+    h('label', { cls: 'check', for: 'reset-end-agents' }, endAgents, ' Also end every agent key, send key and connected agent'),
+    h('p', { cls: 'muted' }, END_AGENTS_WHY),
+    h('button', { cls: 'btn btn-primary btn-large', type: 'submit' }, 'Get a new key'),
+    error,
+  );
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     error.textContent = '';
     try {
-      const made = await api('/api/reset', { method: 'POST', body: { code: codeInput.value.trim() } });
-      renderNewKey({ ...made, title: `A new key for ${made.name}` });
+      const made = await api('/api/reset', { method: 'POST', body: { code: codeInput.value.trim(), end_agents: endAgents.checked } });
+      renderNewKey({ ...made, title: `A new key for ${made.name}`, note: endedText(made.ended) });
     } catch (err) {
       error.textContent = err.status === 401 ? 'That code is not right, was used already or has expired. Ask for a new one.' : err.status === 429 ? 'Too many attempts. Try again later.' : err.message;
     }
@@ -176,7 +190,7 @@ function renderReset() {
     h('main', { cls: 'login' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
       h('h1', {}, 'I lost my key'),
-      h('p', { cls: 'muted' }, 'Ask the person who runs this server for a reset code. It works once, for 24 hours. Enter it here and you get a new key. Your old key stops working and you are signed out everywhere. Your data and connections stay.'),
+      h('p', { cls: 'muted' }, 'Ask the person who runs this server for a reset code. It works once, for 24 hours. Enter it here and you get a new key. Your old key stops working and you are signed out everywhere. Your data stays.'),
       form,
       h('p', { cls: 'hint' }, 'Found your key? ', back),
     ),
@@ -217,7 +231,7 @@ function renderJoin(code) {
   (code ? nameInput : codeInput).focus();
 }
 
-function renderNewKey({ name, key, title = `Welcome, ${name}` }) {
+function renderNewKey({ name, key, title = `Welcome, ${name}`, note = '' }) {
   const saved = h('input', { type: 'checkbox', id: 'key-saved' });
   const go = h('button', { cls: 'btn btn-primary btn-large', type: 'button', id: 'key-continue', disabled: true }, 'Continue');
   const error = h('p', { cls: 'error', role: 'alert' });
@@ -234,7 +248,7 @@ function renderNewKey({ name, key, title = `Welcome, ${name}` }) {
     h('main', { cls: 'login login-wide' },
       h('img', { src: '/icon.svg', alt: '', width: 44, height: 44 }),
       h('h1', {}, title),
-      h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.'),
+      h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.', note),
       copyField('Your key', key),
       h('label', { cls: 'check', for: 'key-saved' }, saved, ' I saved my key somewhere safe'),
       go,
@@ -884,18 +898,21 @@ function renderSettings() {
   changeKey.addEventListener('click', () => {
     const key = h('input', { type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Your current key', 'aria-label': 'Your current key' });
     const error = h('p', { cls: 'error', role: 'alert' });
+    const endAgents = h('input', { type: 'checkbox', id: 'key-end-agents' });
     const form = h('form', { cls: 'stack' },
-      h('p', {}, 'You get a new key, shown once. Your current key stops working and you are signed out on your other devices. Your data and connections stay.'),
+      h('p', {}, 'You get a new key, shown once. Your current key stops working and you are signed out on your other devices. Your data stays, and so do your connections unless you tick the box.'),
       key,
+      h('label', { cls: 'check', for: 'key-end-agents' }, endAgents, ' Also end every agent key, send key and connected agent'),
+      h('p', { cls: 'muted' }, END_AGENTS_WHY),
       h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Make a new key'),
       error,
     );
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
-        const made = await api('/api/account/key', { method: 'POST', body: { key: key.value.trim() } });
+        const made = await api('/api/account/key', { method: 'POST', body: { key: key.value.trim(), end_agents: endAgents.checked } });
         form.replaceChildren(
-          h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in from now on, and it is shown this one time.'),
+          h('p', { cls: 'notice', role: 'status' }, h('strong', {}, 'Save this key now.'), ` It is how you sign in from now on, and it is shown this one time.${endedText(made.ended)}`),
           copyField('Your new key', made.key, { secret: true }),
         );
         state.me = await api('/api/me').catch(() => state.me);
@@ -912,7 +929,7 @@ function renderSettings() {
   const changes = state.me?.key_changes || [];
   const how = (c) => `${when(c.at)} (${c.how === 'self' ? 'by you, while signed in' : 'with a reset code from the admin'})`;
   const keyNotice = changes.length
-    ? `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you: change your key now.`
+    ? `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you. Change your key now and tick "Also end every agent key, send key and connected agent": a key or an agent they added keeps working otherwise. Then look at the keys and connected agents on this page and at your data for anything you do not know.`
     : 'Replace the key you sign in with.';
   const signOut = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   signOut.addEventListener('click', async () => {

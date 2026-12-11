@@ -611,9 +611,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // Trades a reset code for a new key, made here and returned once. The old key stops
     // working, and so does every session made with it, because a session is signed over the
-    // hash of the key. The member's file is not opened: the agents and sources they connected
-    // keep working. The code is looked at first, so the right code always works; only wrong
-    // ones are counted.
+    // hash of the key. The agents and sources they connected are not touched here; the
+    // caller ends those with endAccess unless it was asked not to. The code is looked at
+    // first, so the right code always works; only wrong ones are counted.
     //   { key, user } | { error: 'throttled', retryAfter } | { error: 'invalid' }
     redeemReset(code, client, now = Date.now()) {
       const given = cleanCode(code);
@@ -661,6 +661,20 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         throw err;
       }
       return { key, user: userById(user.id) };
+    },
+
+    // Ends everything that reaches this person's data without their key: agent keys, send
+    // keys, connected agents and an open pairing code. For after a key was replaced because
+    // someone else may have had it: a key or agent they made would otherwise go on working.
+    //   { keys, agents }
+    endAccess(user) {
+      run("DELETE FROM token_index WHERE user_id = ? AND kind = 'pairing'", user.id);
+      const handle = acquire(user);
+      try {
+        return { keys: handle.auth.revokeAllTokens(), agents: handle.grants.revokeAll() };
+      } finally {
+        handle.release();
+      }
     },
 
     // When this member's key was replaced and how, newest first.

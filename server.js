@@ -69,7 +69,7 @@ const app = createApp({
 
 // Without a public address the server only knows where it is from what a caller says, and
 // that is believed on this computer and the local network only.
-if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when they reach this server on this computer or the local network. On any other address, set PUBLIC_URL to the address people use, for example https://hale.example.com.');
+if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when they reach this server on this computer or the local network, and not through a proxy (TRUST_PROXY). On any other address, set PUBLIC_URL to the address people use, for example https://hale.example.com.');
 
 const scheduler = startScheduler({ people: accounts, secrets, log: (line) => logger.warn(line) });
 // Day values that are new in this version, for readings stored before it. In slices, so the
