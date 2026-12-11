@@ -19,8 +19,8 @@ final class AppModel: ObservableObject {
 
     private let health = HealthReader()
     private let defaults = UserDefaults.standard
-    /// Set when something asks for a sync while one runs: what asked, for the pass that follows.
-    private var requestedWhileBusy: SyncCause?
+    /// Set when something asks for a sync while one runs: one more pass follows.
+    private var requestedWhileBusy = false
     private var backgroundTime = UIBackgroundTaskIdentifier.invalid
 
     private enum Key {
@@ -101,13 +101,30 @@ final class AppModel: ObservableObject {
 
     // MARK: Sync
 
-    /// Sends everything that is new since the last sync, then carries on with the history.
-    /// Safe to call as often as you like: there is one sync at a time, and calls that arrive
-    /// while it runs are folded into one extra pass.
+    /// The connection changed under a running sync: the person disconnected, or paired again.
+    private struct Superseded: Error {}
+
+    /// Whether the history may be sent now. It takes long, and in the background iOS suspends
+    /// the app long before it is done. A sync that Apple Health started must then be over
+    /// quickly: Health waits for the app to say it is finished, and wakes an app that does not
+    /// say so less and less often. The one place for long work in the background is a
+    /// processing task, which iOS runs when the phone is idle.
+    private func mayContinueHistory(_ cause: SyncCause) -> Bool {
+        if cause == .backgroundProcessing { return true }
+        return cause != .observer && UIApplication.shared.applicationState == .active
+    }
+
+    private var historyRemains: Bool {
+        Feed.all.contains { !defaults.bool(forKey: Key.done + $0.name) }
+    }
+
+    /// Sends everything that is new since the last sync, then carries on with the history when
+    /// that is allowed (see above). Safe to call as often as you like: there is one sync at a
+    /// time, and calls that arrive while it runs are folded into one extra pass.
     func sync(_ cause: SyncCause = .appOpen) async {
-        guard let connection else { return }
+        guard connection != nil else { return }
         if isSyncing {
-            requestedWhileBusy = cause
+            requestedWhileBusy = true
             return
         }
 
@@ -130,18 +147,27 @@ final class AppModel: ObservableObject {
             await self?.sync(.observer)
         }
 
-        var cause = cause
         repeat {
-            requestedWhileBusy = nil
+            // Read again for every pass: the person may have paired with another server since.
+            guard let connection else { return }
+            requestedWhileBusy = false
             do {
                 try await sendEverythingNew(over: connection, cause: cause)
                 problem = nil
                 lastSync = Date()
                 defaults.set(lastSync, forKey: Key.lastSync)
             } catch HaleError.revoked {
+                // Only the token that was refused is given up. A sync that was still running
+                // with the token of an earlier pairing must not undo the new one.
+                guard self.connection == connection else {
+                    requestedWhileBusy = true
+                    continue
+                }
                 disconnect(tellServer: false)
                 problem = HaleError.revoked.localizedDescription
                 return
+            } catch is Superseded {
+                requestedWhileBusy = true
             } catch is CancellationError {
                 // iOS ended the background task this sync ran in. Progress is saved per request.
                 return
@@ -152,8 +178,13 @@ final class AppModel: ObservableObject {
                 problem = error.localizedDescription
                 return
             }
-            cause = requestedWhileBusy ?? cause
-        } while requestedWhileBusy != nil
+        } while requestedWhileBusy
+
+        // Health has its answer by the time this runs. With the app open there is no reason
+        // to leave the history for later.
+        if cause == .observer, historyRemains, mayContinueHistory(.appOpen) {
+            Task { await self.sync(.appOpen) }
+        }
     }
 
     /// Gives a sync that is under way a little time to finish when the app goes to the background.
@@ -216,7 +247,7 @@ final class AppModel: ObservableObject {
         // History: the newest part of every kind first, one request per kind in turn, so that
         // the last weeks of everything are on the server long before the first year of anything.
         var open = Feed.all.filter { !defaults.bool(forKey: Key.done + $0.name) }
-        while !open.isEmpty {
+        while !open.isEmpty, mayContinueHistory(cause) {
             var unfinished: [Feed] = []
             for feed in open {
                 try Task.checkCancellation()
@@ -227,7 +258,7 @@ final class AppModel: ObservableObject {
             }
             open = unfinished
             // Something new came up: the caller starts over, and new data goes before old.
-            if requestedWhileBusy != nil { return }
+            if requestedWhileBusy { return }
         }
     }
 
@@ -283,6 +314,9 @@ final class AppModel: ObservableObject {
         while rest.count > 0 {
             let part = rest.take(chunkSize)
             try await Server.send(part, over: connection, as: delivery)
+            // The caller is about to remember its progress. That progress belongs to the server
+            // this went to, which is no longer the one the phone is paired with.
+            guard self.connection == connection else { throw Superseded() }
             if !hasSentData {
                 hasSentData = true
                 defaults.set(true, forKey: Key.hasSentData)

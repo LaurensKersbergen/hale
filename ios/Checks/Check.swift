@@ -276,10 +276,17 @@ struct Check {
         seen = newest(await deliveries())
         UIApplication.shared.applicationState = .background
         let (_, again) = await call("POST", "/api/pairing", body: [:])
+        let historyBefore9 = health.historyServed
         await model.pair(PairingLink(text: again["link"] as? String ?? "")!)
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
+        await health.deliverInBackground()
+        while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
+        rows = await values()
+        expect(model.problem == nil && number(rows, dayA, "steps") == 2400 && health.historyServed == historyBefore9, "in the background only what is new is sent, also when Apple Health wakes the app: it gets its answer without waiting for the history", "history \(health.historyServed - historyBefore9)")
+        await model.sync(.backgroundProcessing)
         UIApplication.shared.applicationState = .active
         rows = await values()
+        expect(health.historyServed > historyBefore9, "the history is sent in a background processing task")
         // Two samples were removed from Health in the meantime, and neither comes back.
         expect(model.problem == nil && health.served == 2 * individual, "the full history is sent again", "served \(health.served)")
         expect(number(rows, dayA, "steps") == 2400 && number(rows, dayA, "sleep_min") == 450 && number(rows, dayA, "weight") == 78.0, "and the server's numbers are unchanged: resending never double counts", "\(String(describing: rows[a]))")
@@ -312,6 +319,13 @@ struct Check {
         print("12. Disconnecting in the app")
         model.disconnect()
         expect(model.connection == nil && FakeKeychain.shared.count == 0 && !model.hasSentData, "the app forgets the server at once, without waiting for an answer to its goodbye")
+        var listed = 1
+        for _ in 0..<60 where listed > 0 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            let (_, now) = await call("GET", "/api/status")
+            listed = (now["tokens"] as? [[String: Any]] ?? []).filter { $0["scope"] as? String == "write" }.count
+        }
+        expect(listed == 0, "and the server no longer lists this iPhone", "\(listed) still listed")
 
         print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
         exit(failures == 0 ? 0 : 1)
