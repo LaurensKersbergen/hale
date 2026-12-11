@@ -212,7 +212,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     try {
       host = new URL(origin).host;
     } catch {}
-    const own = [req.headers.host, req.headers['x-forwarded-host'], publicUrl && new URL(publicUrl).host];
+    const own = [req.headers.host, trustProxy && req.headers['x-forwarded-host'], publicUrl && new URL(publicUrl).host];
     if (!host || !own.includes(host)) throw new HttpError(403, 'Cross-origin request refused.');
   };
 
