@@ -14,7 +14,7 @@ import { recordRun } from '../src/archive.js';
 import { healthReport } from '../src/health.js';
 import { listJobs, startJob } from '../src/jobs.js';
 import { startScheduler } from '../src/scheduler.js';
-import { railwayWithoutVolume } from '../src/privileges.js';
+import { railwayWithoutVolume, trustsProxy } from '../src/privileges.js';
 import { ingest } from '../src/ingest.js';
 import { intensitySteps, setProfile } from '../src/intensity.js';
 
@@ -225,4 +225,16 @@ test('started as root, the server hands its data to an ordinary user and becomes
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the forwarded address is trusted on Railway by default, and TRUST_PROXY decides either way', () => {
+  // Not on Railway: only when asked for.
+  assert.equal(trustsProxy({}), false);
+  assert.equal(trustsProxy({ TRUST_PROXY: '1' }), true);
+  // On Railway a proxy is always in front, so it is on unless it is turned off.
+  for (const name of ['RAILWAY_ENVIRONMENT_NAME', 'RAILWAY_ENVIRONMENT', 'RAILWAY_PROJECT_ID']) {
+    assert.equal(trustsProxy({ [name]: 'x' }), true, name);
+    assert.equal(trustsProxy({ [name]: 'x', TRUST_PROXY: '0' }), false, name);
+  }
+  assert.equal(trustsProxy({ TRUST_PROXY: '0' }), false);
 });

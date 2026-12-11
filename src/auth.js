@@ -58,9 +58,10 @@ export function createAuth(db, ownerKey) {
       return { code, expires_in: PAIRING_TTL_MS / 1000 };
     },
 
-    // The code is looked at first, so the right code always works. Wrong codes are counted
-    // per address, and other people's wrong guesses never take the code away.
+    // An address with too many wrong codes is refused before the code is looked at. Wrong
+    // codes are counted per address, and other people's wrong guesses never take the code away.
     redeemPairing(code, name, now = Date.now(), client = 'unknown') {
+      if (pairingGate.blocked(client, now)) return { error: 'throttled' };
       const given = (typeof code === 'string' ? code : '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (!pairing || now > pairing.expires || !safeEqual(given, pairing.code)) {
         if (pairingGate.wait(client, now)) return { error: 'throttled' };
@@ -71,10 +72,13 @@ export function createAuth(db, ownerKey) {
       return this.createToken(name || 'iPhone', 'write');
     },
 
-    // Returns a session cookie value or an error. The key is checked first: the right key
-    // always signs in, whatever others did before. Wrong keys are counted per client address
-    // and in total, and refused for a while once there were too many.
+    // Returns a session cookie value or an error. Wrong keys are counted per client address
+    // and in total. An address over its own limit is refused before the key is compared, also
+    // with the right key. The total only refuses wrong keys: what other addresses did never
+    // keeps the right key out.
     login(key, clientId, now = Date.now()) {
+      const own = gate.blocked(clientId, now);
+      if (own) return { error: 'throttled', retryAfter: own };
       if (typeof key === 'string' && safeEqual(key, ownerKey)) {
         gate.pass(clientId);
         // A session is named by the second it ends. One that was signed out a moment ago

@@ -122,7 +122,7 @@ function installOfOne(db, auth) {
 // database of the person it comes from, and from no other.
 //   trustProxy  take the caller's address from X-Forwarded-For. Only right behind a proxy:
 //               anyone can write that header, so it is off unless asked for. server.js asks
-//               for it when TRUST_PROXY=1.
+//               for it when TRUST_PROXY=1, and on Railway unless TRUST_PROXY=0.
 //   rateLimit   requests per minute for one key or one signed-in person
 export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE }) {
   const people = accounts || installOfOne(db, auth);
@@ -376,9 +376,12 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (method === 'DELETE' && path === '/api/account') {
         if (!user || user.role === 'admin') throw new HttpError(400, 'The admin account cannot be removed. To remove everything, delete the data folder of the server.');
         const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
-        // The right key always works; only wrong ones are counted and slowed down.
+        // An address with too many wrong keys is refused before the key is compared. Only
+        // wrong keys are counted, and those of other addresses never refuse the right one.
+        const client = clientAddress(req);
+        const own = accountGate.blocked(client);
+        if (own) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own) });
         if (!people.ownKey(user, key)) {
-          const client = clientAddress(req);
           const wait = accountGate.wait(client);
           if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
           accountGate.fail(client);
