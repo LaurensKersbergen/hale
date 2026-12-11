@@ -11,8 +11,7 @@
 //   [G-end]    https://developers.google.com/health/endpoints
 //   [G-scope]  https://developers.google.com/health/scopes
 //   [G-ref]    https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints
-//   [OW:file]  Open Wearables, backend/app/services/providers/google_health/<file>
-//              (a working integration; its comments say "confirmed against the live API")
+//   [impl]     seen in use in a working integration of this API, not spelled out on Google's pages
 // UNVERIFIED marks what neither source spells out. This code has never talked to the real
 // API, so when a request fails, this table is the first place to look.
 
@@ -22,13 +21,13 @@ import { recordRun } from '../archive.js';
 import { emptyPayload, mapPoints } from './google-health-map.js';
 
 export const API = {
-  // [G-setup] and [OW:oauth.py]
+  // [G-setup] and
   authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
   tokenUrl: 'https://oauth2.googleapis.com/token',
   // UNVERIFIED: from Google's general OAuth 2.0 documentation, named on neither source.
   // Only used best effort when disconnecting.
   revokeUrl: 'https://oauth2.googleapis.com/revoke',
-  // [OW:oauth.py] The e-mail address, shown as the account. Needs the "openid email" scopes.
+  // [impl] The e-mail address, shown as the account. Needs the "openid email" scopes.
   userinfoUrl: 'https://www.googleapis.com/oauth2/v3/userinfo',
   // [G-setup] [G-end]
   base: 'https://health.googleapis.com',
@@ -36,13 +35,13 @@ export const API = {
   // the token exchange to see whether the account is linked.
   // UNVERIFIED: which scope it needs. Hale treats a failure here as "no account id".
   identityPath: '/v4/users/me/identity',
-  // [G-end] [OW:constants/google_health_endpoints.py] GET, answers { dataPoints, nextPageToken }.
+  // [G-end] GET, answers { dataPoints, nextPageToken }.
   listPath: (dataType) => `/v4/users/me/dataTypes/${dataType}/dataPoints`,
-  // [OW:data_247.py] Query parameters of list: pageSize, pageToken, filter.
+  // [impl] Query parameters of list: pageSize, pageToken, filter.
   // [G-end] At most 10,000 points per page; 25 for sleep and exercise.
   pageSize: 10_000,
   sessionPageSize: 25,
-  // [G-scope] [OW:config.py] Read-only, and only what the data types below need.
+  // [G-scope] Read-only, and only what the data types below need.
   scopes: [
     'openid',
     'email',
@@ -60,11 +59,11 @@ export const API = {
 
 // The member of a point that the filter compares, per shape. The filter names the data type
 // in snake_case, the path in kebab-case [G-end].
-//   interval  <type>.interval.start_time          [OW:helpers.py time_filter]
-//   sample    <type>.sample_time.physical_time    [G-end] [OW:helpers.py]
-//   daily     <type>.date                         [OW:helpers.py]
-//   sleep     sleep.interval.end_time             [OW:sleep.py]
-//   exercise  exercise.interval.civil_start_time  [G-end] [OW:helpers.py], a date, no offset
+//   interval  <type>.interval.start_time          [impl]
+//   sample    <type>.sample_time.physical_time    [G-end]
+//   daily     <type>.date                         [impl]
+//   sleep     sleep.interval.end_time             [impl]
+//   exercise  exercise.interval.civil_start_time  [G-end], a date, no offset
 const FILTER_MEMBER = {
   interval: 'interval.start_time',
   sample: 'sample_time.physical_time',
@@ -82,49 +81,49 @@ const FILTER_MEMBER = {
 // Google sets no limit on how far back a query may go [G-end], so the limit is Hale's own:
 // readings taken every few seconds are fetched for a short while back, the rest in full.
 export const DATA_TYPES = [
-  // [G-ref] steps { interval, count }  [OW:metrics/activity.py]
+  // [G-ref] steps { interval, count }
   { type: 'steps', key: 'steps', shape: 'interval', field: 'count', to: 'samples', metric: 'steps', days: 90 },
   // [G-ref] activeZoneMinutes { interval, heartRateZone, activeZoneMinutes }; the number is a
-  // string. Not in Open Wearables. UNVERIFIED: that list accepts the interval filter for it.
+  // string. UNVERIFIED: that list accepts the interval filter for it.
   { type: 'active-zone-minutes', key: 'activeZoneMinutes', shape: 'interval', field: 'activeZoneMinutes', to: 'samples', metric: 'active_zone_min', days: 90 },
-  // [G-ref] heartRate { sampleTime, beatsPerMinute }  [OW:metrics/heart.py]. Stored per second.
+  // [G-ref] heartRate { sampleTime, beatsPerMinute }. Stored per second.
   { type: 'heart-rate', key: 'heartRate', shape: 'sample', field: 'beatsPerMinute', to: 'samples', metric: 'heart_rate', days: 7 },
-  // [G-ref] [OW:metrics/heart.py] RMSSD. The point also has standardDeviationMilliseconds
+  // [G-ref] RMSSD. The point also has standardDeviationMilliseconds
   // (SDNN), which Hale leaves alone: Google sends 0 there for devices that do not measure it.
   { type: 'heart-rate-variability', key: 'heartRateVariability', shape: 'sample', field: 'rootMeanSquareOfSuccessiveDifferencesMilliseconds', to: 'samples', metric: 'hrv_rmssd', days: 90 },
-  // [G-ref] oxygenSaturation { sampleTime, percentage }, 0-100 [OW:metrics/vitals.py]
+  // [G-ref] oxygenSaturation { sampleTime, percentage }, 0-100
   { type: 'oxygen-saturation', key: 'oxygenSaturation', shape: 'sample', field: 'percentage', to: 'samples', metric: 'spo2', days: 90 },
-  // [G-ref] weight { sampleTime, weightGrams }  [OW:metrics/body.py]
+  // [G-ref] weight { sampleTime, weightGrams }
   { type: 'weight', key: 'weight', shape: 'sample', field: 'weightGrams', scale: 0.001, to: 'samples', metric: 'weight' },
-  // [G-ref] bodyFat { sampleTime, percentage }, 0-100 [OW:metrics/body.py]
+  // [G-ref] bodyFat { sampleTime, percentage }, 0-100
   { type: 'body-fat', key: 'bodyFat', shape: 'sample', field: 'percentage', to: 'samples', metric: 'body_fat' },
-  // [G-ref] vo2Max { sampleTime, measurementMethod, vo2Max }  [OW:metrics/heart.py]
+  // [G-ref] vo2Max { sampleTime, measurementMethod, vo2Max }
   { type: 'vo2-max', key: 'vo2Max', shape: 'sample', field: 'vo2Max', to: 'samples', metric: 'vo2max' },
-  // [G-ref] runVo2Max { sampleTime, runVo2Max }, ml/kg/min [OW:metrics/heart.py]
+  // [G-ref] runVo2Max { sampleTime, runVo2Max }, ml/kg/min
   { type: 'run-vo2-max', key: 'runVo2Max', shape: 'sample', field: 'runVo2Max', to: 'samples', metric: 'vo2max' },
   // [G-ref] dailyVo2Max { date, vo2Max, cardioFitnessLevel, ... }: Fitbit's cardio fitness.
-  // Not in Open Wearables.
+  // Only on Google's reference page.
   { type: 'daily-vo2-max', key: 'dailyVo2Max', shape: 'daily', field: 'vo2Max', to: 'daily', metric: 'vo2max' },
-  // [G-ref] dailyRestingHeartRate { date, beatsPerMinute }  [OW:metrics/heart.py]
+  // [G-ref] dailyRestingHeartRate { date, beatsPerMinute }
   { type: 'daily-resting-heart-rate', key: 'dailyRestingHeartRate', shape: 'daily', field: 'beatsPerMinute', to: 'daily', metric: 'resting_hr' },
-  // [G-ref] [OW:metrics/heart.py] The day's average is an RMSSD.
+  // [G-ref] The day's average is an RMSSD.
   { type: 'daily-heart-rate-variability', key: 'dailyHeartRateVariability', shape: 'daily', field: 'averageHeartRateVariabilityMilliseconds', to: 'daily', metric: 'hrv_rmssd' },
-  // [G-ref] dailyOxygenSaturation { date, averagePercentage, ... }  [OW:metrics/vitals.py]
+  // [G-ref] dailyOxygenSaturation { date, averagePercentage, ... }
   { type: 'daily-oxygen-saturation', key: 'dailyOxygenSaturation', shape: 'daily', field: 'averagePercentage', to: 'daily', metric: 'spo2' },
-  // [G-ref] dailyRespiratoryRate { date, breathsPerMinute }  [OW:metrics/vitals.py]
+  // [G-ref] dailyRespiratoryRate { date, breathsPerMinute }
   { type: 'daily-respiratory-rate', key: 'dailyRespiratoryRate', shape: 'daily', field: 'breathsPerMinute', to: 'daily', metric: 'respiratory_rate' },
-  // [G-ref] [OW:sleep.py] sleep { interval, type, stages[{ startTime, endTime, type }],
+  // [G-ref] sleep { interval, type, stages[{ startTime, endTime, type }],
   // metadata { processed, nap }, summary { minutesInSleepPeriod, minutesAsleep, minutesAwake,
   // stagesSummary[{ type, minutes }] } }. Stage types AWAKE, LIGHT, DEEP, REM, ASLEEP, RESTLESS
-  // [OW:constants/series_types/google/sleep_stages.py].
+  // [impl].
   { type: 'sleep', key: 'sleep', shape: 'sleep' },
-  // [G-ref] [OW:workouts.py] exercise { interval, exerciseType, displayName, activeDuration,
+  // [G-ref] exercise { interval, exerciseType, displayName, activeDuration,
   // metricsSummary { caloriesKcal, distanceMillimeters, averageHeartRateBeatsPerMinute,
   // elevationGainMillimeters, steps, activeZoneMinutes } }.
   // UNVERIFIED: a highest heart rate. metricsSummary has none, so max_hr is not sent.
   { type: 'exercise', key: 'exercise', shape: 'exercise' },
   // Every point: name (its id) and dataSource { platform, device { displayName, manufacturer,
-  // formFactor } } [G-ref] [OW:helpers.py]. Times: interval { startTime, startUtcOffset,
+  // formFactor } } [G-ref]. Times: interval { startTime, startUtcOffset,
   // endTime, endUtcOffset }, sampleTime { physicalTime, utcOffset }, date { year, month, day }.
   //
   // NOT IN THE API: readiness, sleep score and stress. [G-types] lists no such data type, so
