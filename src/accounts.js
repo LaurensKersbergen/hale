@@ -10,7 +10,7 @@
 // people, and that is all. Keys and codes are stored as hashes only.
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { PAIRING_ALPHABET, PAIRING_MAX_FAILURES, PAIRING_TTL_MS, SESSION_DAYS, TOKEN_RE, createAuth, safeEqual, sha256 } from './auth.js';
 import { dbFile, openDb } from './db.js';
@@ -21,6 +21,8 @@ const INVITATION_LENGTH = 20;
 const MEMBER_KEY_RE = /^hale_u_[A-Za-z0-9_-]{43}$/;
 // Wrong invitation codes are counted more strictly than wrong keys: nobody mistypes five times.
 const JOIN_MAX_FAILURES = 5;
+// The folder of a member is named by the server, always like this. Nothing else is ever deleted.
+const MEMBER_SLUG_RE = /^u[0-9a-f]{12}$/;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -49,14 +51,34 @@ CREATE TABLE IF NOT EXISTS token_index (
   expires INTEGER
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS token_index_user ON token_index (user_id);
+-- Sessions that were signed out before they ran out. Only a hash, until the session would have ended.
+CREATE TABLE IF NOT EXISTS ended_sessions (
+  hash    TEXT PRIMARY KEY,
+  expires INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 ) WITHOUT ROWID;
 `;
 
-const cleanName = (name) => String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
-const cleanCode = (code) => String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
+// Characters that do not show, or that change the direction of the text around them: control
+// characters, zero-width characters and the bidi marks and overrides. A name is plain text.
+const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+const tidy = (name) => (typeof name === 'string' ? name : '').replace(HIDDEN, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+// The name of a key: anything that is not text counts as no name.
+const cleanName = (name) => tidy(name).slice(0, 40);
+// The name of a person: text of 1 to 40 characters, or null.
+const personName = (name) => {
+  const clean = tidy(name);
+  return clean && clean.length <= 40 ? clean : null;
+};
+// How two names are compared: capitals and look-alike forms of a letter do not make a new name.
+const nameKey = (name) => name.normalize('NFKC').toLowerCase();
+// Names that say "the one who runs this server". Only the admin has one.
+const RESERVED_NAMES = new Set(['admin', 'administrator', 'owner']);
+const cleanCode = (code) => (typeof code === 'string' ? code : '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
 const randomCode = (length) => Array.from({ length }, () => PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)]).join('');
 
 // The size of a database with the files SQLite keeps next to it.
@@ -115,10 +137,37 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   const listUsers = () => all('SELECT * FROM users WHERE removed IS NULL ORDER BY id');
   const fileOf = (user) => (user.role === 'admin' ? adminFile : dbFile(dataDir, user.slug));
 
+  // The folder of a removed person can outlive the removal: work was still going on in it
+  // when the server stopped. It goes at the next start and at the next stop.
+  function sweepRemoved() {
+    for (const row of all("SELECT slug FROM users WHERE removed IS NOT NULL AND role = 'member'")) {
+      if (!MEMBER_SLUG_RE.test(row.slug)) continue;
+      try {
+        rmSync(join(dataDir, 'users', row.slug), { recursive: true, force: true });
+      } catch {}
+    }
+  }
+  sweepRemoved();
+
+  // Folders under users/ that belong to nobody on the list. They are counted for the admin
+  // and left alone: the server cannot know what someone put there.
+  function leftoverFolders() {
+    let names;
+    try {
+      names = readdirSync(join(dataDir, 'users'));
+    } catch {
+      return 0;
+    }
+    const known = new Set(all('SELECT slug FROM users').map((row) => row.slug));
+    return names.filter((name) => !known.has(name)).length;
+  }
+
   // --- open databases ---------------------------------------------------------------------
   // id -> { db, auth, refs, doomed }. A Map keeps the order of insertion, so the first entry
   // is the one used longest ago.
   const open = new Map();
+  // Databases of removed people that someone still holds.
+  const doomed = new Set();
   let closed = false;
   // Signs and checks the admin's session, the way an install of one person does.
   let adminBase = null;
@@ -165,7 +214,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     try {
       entry.db.close();
     } catch {}
-    if (entry.doomed) rmSync(dirname(entry.doomed), { recursive: true, force: true });
+    if (entry.doomed) {
+      doomed.delete(entry);
+      rmSync(dirname(entry.doomed), { recursive: true, force: true });
+    }
   }
 
   function evict() {
@@ -228,8 +280,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   // --- signing in -------------------------------------------------------------------------
   const loginGate = createFailureGate();
   const joinGate = createFailureGate({ max: JOIN_MAX_FAILURES });
-  let pairingFailures = [];
+  const pairingGate = createFailureGate({ max: PAIRING_MAX_FAILURES, windowMs: PAIRING_TTL_MS });
 
+  const wasEnded = (session) => Boolean(get('SELECT 1 AS x FROM ended_sessions WHERE hash = ?', sha256(session)));
   const memberMac = (user, exp) => sign(`m.${user.id}.${exp}.${user.key_hash}`);
 
   function memberByKey(key) {
@@ -244,20 +297,28 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // A session cookie value for the right key, otherwise an error. The admin's session is
     // the same as on an install of one person, so it survives the upgrade.
+    // The key is checked first: the right key always signs in, whatever others did before.
+    // Wrong keys are counted per address and in total, and refused for a while after too many.
     login(key, client, now = Date.now()) {
-      const wait = loginGate.wait(client, now);
-      if (wait) return { error: 'throttled', retryAfter: wait };
       const maxAge = SESSION_DAYS * 86400;
       const member = memberByKey(key);
       if (member) {
         loginGate.pass(client);
-        const exp = String(seconds(now) + maxAge);
-        return { session: `m.${member.id}.${exp}.${memberMac(member, exp)}`, maxAge, user: member };
+        // A session is named by the second it ends. One that was signed out a moment ago
+        // must not come back, so a new one then ends a second later.
+        let exp = seconds(now) + maxAge;
+        let session;
+        while (wasEnded((session = `m.${member.id}.${exp}.${memberMac(member, String(exp))}`))) exp++;
+        return { session, maxAge, user: member };
       }
       if (typeof key === 'string' && safeEqual(key, ownerKey)) {
         loginGate.pass(client);
-        return { ...adminBase.login(key, 'verified', now), user: admin() };
+        let made = adminBase.login(key, 'verified', now);
+        for (let later = 1000; wasEnded(made.session); later += 1000) made = adminBase.login(key, 'verified', now + later);
+        return { ...made, user: admin() };
       }
+      const wait = loginGate.wait(client, now);
+      if (wait) return { error: 'throttled', retryAfter: wait };
       loginGate.fail(client, now);
       return { error: 'invalid' };
     },
@@ -265,12 +326,22 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // The person a session cookie belongs to, or null. A removed person has no session.
     sessionUser(value, now = Date.now()) {
       if (typeof value !== 'string') return null;
+      if (wasEnded(value)) return null;
       const parts = value.split('.');
       if (parts.length === 2) return adminBase.validSession(value, now) ? admin() : null;
       if (parts.length !== 4 || parts[0] !== 'm' || !/^\d+$/.test(parts[1]) || !/^\d+$/.test(parts[2])) return null;
       const user = userById(Number(parts[1]));
       if (!user || user.role !== 'member' || !user.key_hash) return null;
       return safeEqual(parts[3], memberMac(user, parts[2])) && Number(parts[2]) * 1000 > now ? user : null;
+    },
+
+    // Signing out ends the session here too, not only in the browser. True when there was one.
+    endSession(value, now = Date.now()) {
+      if (!api.sessionUser(value, now)) return false;
+      const parts = value.split('.');
+      run('DELETE FROM ended_sessions WHERE expires <= ?', seconds(now));
+      run('INSERT INTO ended_sessions (hash, expires) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING', sha256(value), Number(parts.length === 2 ? parts[0] : parts[2]));
+      return true;
     },
 
     // Who a request is from. An agent key or send key comes first; a session counts next to
@@ -294,17 +365,15 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     },
 
     // The phone trades a pairing code for a send key of the person who made the code.
-    redeemPairing(code, name, now = Date.now()) {
-      pairingFailures = pairingFailures.filter((t) => now - t < PAIRING_TTL_MS);
-      if (pairingFailures.length >= PAIRING_MAX_FAILURES) {
-        run("DELETE FROM token_index WHERE kind = 'pairing'");
-        return { error: 'throttled' };
-      }
+    // The code is looked at first, so the right code always works. Wrong codes are counted
+    // per address; nobody's guessing takes away a code someone else is about to use.
+    redeemPairing(code, name, now = Date.now(), client = 'unknown') {
       const hash = sha256(`pair:${cleanCode(code)}`);
       const row = get("SELECT user_id, expires FROM token_index WHERE hash = ? AND kind = 'pairing'", hash);
       const user = row && now <= row.expires ? userById(row.user_id) : null;
       if (!user) {
-        pairingFailures.push(now);
+        if (pairingGate.wait(client, now)) return { error: 'throttled' };
+        pairingGate.fail(client, now);
         return { error: 'invalid' };
       }
       run('DELETE FROM token_index WHERE hash = ?', hash);
@@ -323,21 +392,35 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       return user ? acquire(user) : null;
     },
 
-    // Runs fn(db, user) for every person, one after the other. One person's failure does not
-    // stop the round; it is handed to onError.
-    async each(fn, onError = () => {}) {
-      for (const user of listUsers()) {
-        // Someone may have been removed while the round was with the person before them.
-        if (closed || !userById(user.id)) continue;
-        const handle = acquire(user);
-        try {
-          await fn(handle.db, user);
-        } catch (err) {
-          onError(err, user);
-        } finally {
-          handle.release();
+    // Runs fn(db, user) for every person, in the order of the list. One person's failure does
+    // not stop the round; it is handed to onError.
+    //   concurrency  how many people are worked on at the same time (1: one after the other)
+    //   budgetMs     how long the round waits for one person. After that it moves on and calls
+    //                onSlow(user); the work itself goes on and keeps its database until it is
+    //                done. With one person on the server there is nobody to move on to, so
+    //                the round waits as it always did.
+    async each(fn, onError = () => {}, { concurrency = 1, budgetMs = null, onSlow = () => {} } = {}) {
+      const users = listUsers();
+      const budget = users.length > 1 ? budgetMs : null;
+      let next = 0;
+      const worker = async () => {
+        while (next < users.length) {
+          const user = users[next++];
+          // Someone may have been removed while the round was with the person before them.
+          if (closed || !userById(user.id)) continue;
+          const handle = acquire(user);
+          const work = (async () => fn(handle.db, user))().catch((err) => onError(err, user)).finally(handle.release);
+          if (budget == null) {
+            await work;
+            continue;
+          }
+          let timer;
+          const late = await Promise.race([work.then(() => false), new Promise((resolve) => (timer = setTimeout(resolve, budget, true)))]);
+          clearTimeout(timer);
+          if (late) onSlow(user);
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, users.length)) }, worker));
     },
 
     // --- the admin's side: people, never their data -----------------------------------------
@@ -356,7 +439,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     serverSummary() {
       const users = listUsers();
-      return { people: users.length, bytes: users.reduce((sum, user) => sum + fileBytes(fileOf(user)), fileBytes(systemFile)) };
+      const summary = { people: users.length, bytes: users.reduce((sum, user) => sum + fileBytes(fileOf(user)), fileBytes(systemFile)) };
+      // Only there when there is something to look at.
+      const leftover = leftoverFolders();
+      return leftover ? { ...summary, leftover_folders: leftover } : summary;
     },
 
     // A code that lets one person join, once, within seven days. Shown now and never again.
@@ -386,20 +472,23 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
 
     // Joining: a valid code and a name make a new person, and the key they sign in with.
     // The key is returned once and only its hash is kept.
-    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'invalid' }
+    // The code is checked first: the right code always works, and only wrong ones are counted.
+    // Two people can ask for the same name; the second one gets a number after it.
+    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'invalid' }
     join(code, name, client, now = Date.now()) {
-      const wait = joinGate.wait(client, now);
-      if (wait) return { error: 'throttled', retryAfter: wait };
-      const clean = cleanName(name);
+      const clean = personName(name);
       const given = cleanCode(code);
       const hash = sha256(`invite:${given}`);
       const valid = () => given.length === INVITATION_LENGTH && get('SELECT id FROM invitations WHERE code_hash = ? AND used_at IS NULL AND expires > ?', hash, seconds(now));
       if (!valid()) {
+        const wait = joinGate.wait(client, now);
+        if (wait) return { error: 'throttled', retryAfter: wait };
         joinGate.fail(client, now);
         return { error: 'invalid' };
       }
-      // A missing name does not use the code up.
+      // A name that cannot be used does not use the code up.
       if (!clean) return { error: 'name' };
+      if (RESERVED_NAMES.has(nameKey(clean)) || nameKey(clean) === nameKey(admin().name)) return { error: 'reserved' };
       const key = `hale_u_${randomBytes(32).toString('base64url')}`;
       sys.exec('BEGIN IMMEDIATE');
       let id;
@@ -409,7 +498,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         let slug;
         do slug = `u${randomBytes(6).toString('hex')}`;
         while (get('SELECT 1 AS x FROM users WHERE slug = ?', slug));
-        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created) VALUES (?, ?, 'member', ?, ?)", slug, clean, sha256(key), seconds(now)).lastInsertRowid);
+        const taken = new Set(listUsers().map((user) => nameKey(user.name)));
+        let unique = clean;
+        for (let n = 2; taken.has(nameKey(unique)); n++) unique = `${clean.slice(0, 40 - String(n).length - 1).trim()} ${n}`;
+        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created) VALUES (?, ?, 'member', ?, ?)", slug, unique, sha256(key), seconds(now)).lastInsertRowid);
         run('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', id, seconds(now), invitation.id);
         sys.exec('COMMIT');
       } catch (err) {
@@ -444,7 +536,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       if (entry) {
         open.delete(user.id);
         entry.doomed = file;
-        // Work that is still going on finishes first; the file goes when it lets go.
+        doomed.add(entry);
+        // Work that is still going on finishes first; the file goes when it lets go. If the
+        // server stops before that, close() takes the file away.
         if (entry.refs === 0) shut(entry);
       } else {
         rmSync(dirname(file), { recursive: true, force: true });
@@ -457,6 +551,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       closed = true;
       for (const entry of open.values()) shut(entry);
       open.clear();
+      for (const entry of [...doomed]) shut(entry);
+      sweepRemoved();
       sys.close();
     },
 

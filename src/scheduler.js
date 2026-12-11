@@ -24,7 +24,11 @@ export function upkeep(db, start = startJob) {
 //   every   the time between two fetches
 //   jitter  how far a fetch may move either way, so not every Hale asks Google on the hour
 //   upkeepEvery, upkeepAfter  the time between two rounds of housekeeping, and until the first
-export function startScheduler({ db, people = null, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000 }) {
+//   budget, together  with several people: how long a round waits for one person's fetch
+//           before it goes on to the next, and how many people are fetched for at the same
+//           time. One slow account then does not keep the others waiting. A fetch that runs
+//           over its time is not stopped; it finishes on its own.
+export function startScheduler({ db, people = null, secrets, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000, budget = 10 * 60_000, together = 2 }) {
   let timer = null;
   let upkeepTimer = null;
   let running = false;
@@ -32,7 +36,7 @@ export function startScheduler({ db, people = null, secrets, log = console.log, 
   let failures = 0;
 
   const connected = (db) => Boolean(db.get("SELECT 1 AS yes FROM connections WHERE provider = ? AND status = 'active'", PROVIDER));
-  const each = people ? (fn, onError) => people.each(fn, onError) : async (fn) => fn(db, null);
+  const each = people ? (fn, onError, options) => people.each(fn, onError, options) : async (fn) => fn(db, null);
 
   // One round of fetches. Answers what it did; never throws, because nothing catches what a
   // timer throws.
@@ -55,6 +59,7 @@ export function startScheduler({ db, people = null, secrets, log = console.log, 
           else if (outcome === 'idle') outcome = 'ran';
         },
         (err) => failed(err?.message || err),
+        { concurrency: together, budgetMs: budget, onSlow: () => log(`A Fitbit fetch is taking more than ${Math.round(budget / 1000)} seconds. The round goes on with the other people.`) },
       );
       return outcome;
     } catch (err) {

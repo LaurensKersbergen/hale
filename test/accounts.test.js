@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import { openAccounts } from '../src/accounts.js';
 import { createApp } from '../src/app.js';
 import { createSecrets } from '../src/secrets.js';
 import { startScheduler } from '../src/scheduler.js';
+import { listJobs, startJob } from '../src/jobs.js';
 import { API, PROVIDER } from '../src/providers/google-health.js';
 import { createFailureGate, createRateLimiter } from '../src/ratelimit.js';
 
@@ -70,6 +71,21 @@ async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), a
 
 // Steps with a number nobody else has, so a leak is easy to see in any answer.
 const marked = (value) => ({ samples: [{ metric: 'steps', start: iso(Date.now() - 2 * 3600_000), end: iso(Date.now() - 3600_000), value, source: 'Watch' }] });
+
+// How many readings with this value a downloaded backup holds. The number is stored as a
+// number, so looking for its digits in the bytes of the file would never find it.
+function stepsInBackup(bytes, value) {
+  const dir = mkdtempSync(join(tmpdir(), 'hale-backup-check-'));
+  try {
+    writeFileSync(join(dir, 'hale.db'), bytes);
+    const db = new DatabaseSync(join(dir, 'hale.db'), { readOnly: true });
+    const n = db.prepare('SELECT COUNT(*) AS n FROM samples WHERE value = ?').get(value).n;
+    db.close();
+    return n;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 const READ_ROUTES = ['/api/briefing', '/api/metrics?days=7', '/api/metrics?metrics=steps&days=30', '/api/workouts', '/api/readings?metrics=steps&days=7', '/api/sources', '/api/metric-types', '/api/sleep', '/api/events', '/api/workouts/stats'];
 const OWNER_ROUTES = ['/api/status', '/api/health', '/api/sync-runs', '/api/raw', '/api/jobs', '/api/priorities', '/api/profile', '/api/providers', '/api/me'];
@@ -210,9 +226,12 @@ test('nobody reads another person\'s data: not a member, not the admin, through 
       assert.doesNotMatch(gunzipSync(exported.bytes).toString('utf8'), leak, `${who} export`);
       const backup = await as('/api/backup');
       assert.equal(backup.status, 200);
-      assert.equal(backup.bytes.includes(Buffer.from('734561')), false, `${who} backup`);
+      assert.equal(stepsInBackup(backup.bytes, 734561), 0, `${who} backup`);
       assert.equal((await as('/api/status')).json.archive.readings, 0, `${who} status`);
     }
+
+    // The same look at Anna's own backup does find her steps, so the check above can fail.
+    assert.equal(stepsInBackup((await anna.as('/api/backup')).bytes, 734561), 1);
 
     // No address names a person: there is nothing to ask for by id.
     for (const path of [`/api/admin/users/${anna.id}`, `/api/admin/users/${anna.id}/export`, `/api/users/${anna.id}/briefing`, `/api/admin/export?user=${anna.id}`, `/api/admin/users/${anna.id}/tokens`, '/api/admin/tokens']) {
@@ -456,16 +475,75 @@ test('a provider sign-in lands with the person who started it, and the scheduler
   try {
     const anna = await s.member('Anna');
     const ben = await s.member('Ben');
-    const started = (await anna.as('/api/providers/google-health/connect', { method: 'POST', body: {} })).json;
-    const state = new URL(started.url).searchParams.get('state');
+    const CALLBACK = '/api/providers/google-health/callback';
+    // Starts a consent the way the page does. Answers the state and the cookie the browser got.
+    const begin = async (person) => {
+      const res = await person.as('/api/providers/google-health/connect', { method: 'POST', body: {} });
+      const cookie = res.headers.get('set-cookie');
+      assert.match(cookie, /^hale_connect=[\w-]{43}; HttpOnly; SameSite=Lax; Path=\/api\/providers\/google-health; Max-Age=600; Secure$/);
+      return { state: new URL(res.json.url).searchParams.get('state'), cookie: cookie.split(';')[0], start: res.json.start };
+    };
+    const connected = async (person) => (await person.as('/api/providers')).json.providers;
 
-    // Google sends the browser back without a session; a browser that happens to carry
-    // someone else's session changes nothing.
-    assert.equal((await s.call('/api/providers/google-health/callback?code=c&state=never-handed-out', { headers: { cookie: ben.as.cookie } })).status, 400);
-    const back = await s.call(`/api/providers/google-health/callback?code=c&state=${state}`, { headers: { cookie: ben.as.cookie } });
+    assert.equal((await s.call(`${CALLBACK}?code=c&state=never-handed-out`, { headers: { cookie: ben.as.cookie } })).status, 400);
+
+    // Anna starts a consent and hands the link to Ben. Ben finishes it at Google with his own
+    // account and comes back in his own browser: nothing is connected, for either of them.
+    let consent = await begin(anna);
+    const stolen = await s.call(`${CALLBACK}?code=c&state=${consent.state}`, { headers: { cookie: ben.as.cookie } });
+    assert.equal(stolen.status, 403);
+    assert.match(stolen.text, /Nothing was connected/);
+    assert.doesNotMatch(stolen.text, /Fitbit is connected/);
+    assert.deepEqual(await connected(anna), []);
+    assert.deepEqual(await connected(ben), []);
+    // The refused attempt used the link up, also for the browser that started it.
+    assert.equal((await s.call(`${CALLBACK}?code=c&state=${consent.state}&again=1`, { headers: { cookie: `${anna.as.cookie}; ${consent.cookie}` } })).status, 400);
+
+    // Nobody's browser at all, and a browser with a cookie of another consent: refused.
+    consent = await begin(anna);
+    assert.equal((await s.call(`${CALLBACK}?code=c&state=${consent.state}`)).status, 403);
+    consent = await begin(anna);
+    const other = await begin(ben);
+    assert.equal((await s.call(`${CALLBACK}?code=c&state=${consent.state}`, { headers: { cookie: `${ben.as.cookie}; ${other.cookie}` } })).status, 403);
+    assert.deepEqual(await connected(anna), []);
+
+    // The right browser, signed in as someone else (or signed out): refused as well.
+    consent = await begin(anna);
+    const wrongPerson = await s.call(`${CALLBACK}?code=c&state=${consent.state}&again=1`, { headers: { cookie: `${ben.as.cookie}; ${consent.cookie}` } });
+    assert.equal(wrongPerson.status, 403);
+    assert.match(wrongPerson.text, /Nothing was connected/);
+    assert.deepEqual(await connected(anna), []);
+    assert.deepEqual(await connected(ben), []);
+
+    // The way it goes in Anna's own browser. Google sends her back from another site, so the
+    // session cookie stays behind the first time; the page takes one step inside Hale and
+    // then it comes along.
+    consent = await begin(anna);
+    const first = await s.call(`${CALLBACK}?code=c&state=${consent.state}`, { headers: { cookie: consent.cookie } });
+    assert.equal(first.status, 200);
+    assert.doesNotMatch(first.text, /Fitbit is connected/);
+    assert.ok(first.text.includes(`href="${CALLBACK}?code=c&#38;state=${consent.state}&#38;again=1"`), first.text);
+    assert.deepEqual(await connected(anna), []);
+    const back = await s.call(`${CALLBACK}?code=c&state=${consent.state}&again=1`, { headers: { cookie: `${anna.as.cookie}; ${consent.cookie}` } });
     assert.equal(back.status, 200);
     assert.match(back.text, /Fitbit is connected/);
-    assert.equal((await s.call(`/api/providers/google-health/callback?code=c&state=${state}`)).status, 400);
+    assert.equal((await s.call(`${CALLBACK}?code=c&state=${consent.state}&again=1`, { headers: { cookie: `${anna.as.cookie}; ${consent.cookie}` } })).status, 400);
+
+    // The link the command prints opens Google from a browser that is signed in, and from
+    // no other.
+    assert.equal(consent.start, 'https://hale.example/api/providers/google-health/start');
+    assert.equal((await fetch(`${s.base}/api/providers/google-health/start`, { redirect: 'manual' })).status, 401);
+    const viaLink = await fetch(`${s.base}/api/providers/google-health/start`, { redirect: 'manual', headers: { cookie: ben.as.cookie } });
+    assert.equal(viaLink.status, 302);
+    assert.ok(viaLink.headers.get('location').startsWith(API.authUrl));
+    assert.match(viaLink.headers.get('set-cookie'), /^hale_connect=[\w-]{43}; HttpOnly; SameSite=Lax/);
+    // The command cannot hand a cookie to a browser, so it prints that link and not Google's.
+    const printed = await new Promise((resolve) => {
+      execFile(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../hale.js', import.meta.url)), 'connect', 'fitbit'], { env: { PATH: process.env.PATH, HALE_URL: s.base, HALE_KEY: anna.key } }, (error, stdout) => resolve(stdout));
+    });
+    assert.match(printed, /browser where you are signed in to Hale/);
+    assert.ok(printed.includes('  https://hale.example/api/providers/google-health/start\n'), printed);
+    assert.doesNotMatch(printed, /accounts\.google\.com/);
 
     assert.equal((await anna.as('/api/providers')).json.providers[0].account, 'anna@example.com');
     assert.deepEqual((await ben.as('/api/providers')).json.providers, []);
@@ -473,9 +551,9 @@ test('a provider sign-in lands with the person who started it, and the scheduler
     assert.doesNotMatch((await s.admin('/api/health')).text, /anna@example\.com|google-health/);
 
     // A consent started by someone who was removed before Google answered goes nowhere.
-    const late = new URL((await ben.as('/api/providers/google-health/connect', { method: 'POST', body: {} })).json.url).searchParams.get('state');
+    const late = await begin(ben);
     await s.admin('/api/admin/users', { method: 'DELETE', body: { id: ben.id } });
-    assert.equal((await s.call(`/api/providers/google-health/callback?code=c&state=${late}`)).status, 400);
+    assert.equal((await s.call(`${CALLBACK}?code=c&state=${late.state}&again=1`, { headers: { cookie: `${ben.as.cookie}; ${late.cookie}` } })).status, 403);
     assert.equal(readdirSync(join(s.dataDir, 'users')).length, 1);
 
     // The hourly round visits every person, each with their own database.
@@ -574,17 +652,31 @@ test('wrong keys and wrong codes are slowed down per address, with Retry-After',
   try {
     // The header is not believed here, so changing it does not give a fresh count.
     for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' }, headers: { 'x-forwarded-for': `203.0.113.${i}` } })).status, 401);
-    const locked = await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY }, headers: { 'x-forwarded-for': '198.51.100.9' } });
+    const anna = await s.member('Anna');
+    for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' }, headers: { 'x-forwarded-for': `203.0.113.${i}` } })).status, 401);
+    const locked = await s.call('/api/login', { method: 'POST', body: { key: 'nope' }, headers: { 'x-forwarded-for': '198.51.100.9' } });
     assert.equal(locked.status, 429);
     assert.ok(Number(locked.headers.get('retry-after')) > 0 && Number(locked.headers.get('retry-after')) <= 900);
+    // Only wrong keys are refused. Everyone here may share one address (a proxy, an office),
+    // so a stranger's guessing must never keep out someone with the right key.
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: anna.key } })).status, 200);
+    for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 401);
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: 'nope' } })).status, 429);
+    assert.equal((await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).status, 200);
 
     const invitation = (await s.admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
     for (let i = 0; i < 5; i++) assert.equal((await s.call('/api/join', { method: 'POST', body: { code: `WRONG-WRONG-WRONG-WRON${i}`, name: 'Eve' } })).status, 401);
-    const joinLocked = await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Eve' } });
+    const joinLocked = await s.call('/api/join', { method: 'POST', body: { code: 'WRONG-WRONG-WRONG-WRONG', name: 'Eve' } });
     assert.equal(joinLocked.status, 429);
     assert.ok(Number(joinLocked.headers.get('retry-after')) > 0);
-    // The code was not used up by the refused attempt.
-    assert.equal((await s.admin('/api/admin/invitations')).json.invitations[0].used, false);
+    // The refused attempts used no code up, and the person with the right code gets in.
+    assert.equal((await s.admin('/api/admin/invitations')).json.invitations.find((i) => i.id === invitation.id).used, false);
+    assert.equal((await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Eve' } })).status, 201);
+
+    // Removing an account asks for the key again. Wrong keys are counted, the right one works.
+    for (let i = 0; i < 8; i++) assert.equal((await anna.as('/api/account', { method: 'DELETE', body: { key: 'nope' } })).status, 401);
+    assert.equal((await anna.as('/api/account', { method: 'DELETE', body: { key: 'nope' } })).status, 429);
+    assert.equal((await anna.as('/api/account', { method: 'DELETE', body: { key: anna.key } })).status, 200);
   } finally {
     await s.close();
   }
@@ -595,8 +687,11 @@ test('behind a proxy the address comes from the header, and each address has its
   try {
     const attempt = (key, from) => s.call('/api/login', { method: 'POST', body: { key }, headers: { 'x-forwarded-for': from } });
     for (let i = 0; i < 8; i++) assert.equal((await attempt('nope', '203.0.113.1')).status, 401);
-    assert.equal((await attempt(OWNER_KEY, '203.0.113.1')).status, 429);
+    assert.equal((await attempt('nope', '203.0.113.1')).status, 429);
+    assert.equal((await attempt('nope', '203.0.113.2')).status, 401);
+    // The right key signs in from either address.
     assert.equal((await attempt(OWNER_KEY, '203.0.113.2')).status, 200);
+    assert.equal((await attempt(OWNER_KEY, '203.0.113.1')).status, 200);
   } finally {
     await s.close();
   }
@@ -661,7 +756,9 @@ test('only so many databases stay open, and all are closed when the server stops
 });
 
 test('a person removed while work on their data is going on loses the file when that work lets go', async () => {
-  const s = await boot();
+  // Room for one open database, so the removed person's database is under pressure to close
+  // while the work still holds it.
+  const s = await boot({ accounts: { maxOpen: 1 } });
   try {
     const anna = await s.member('Anna');
     const folder = join(s.dataDir, 'users', readdirSync(join(s.dataDir, 'users'))[0]);
@@ -670,8 +767,258 @@ test('a person removed while work on their data is going on loses the file when 
     assert.equal(s.accounts.acquireById(anna.id), null);
     assert.equal((await anna.as('/api/status')).status, 401);
     assert.ok(existsSync(folder));
+    // Other people come and go meanwhile. The work can still read its database.
+    const ben = await s.member('Ben');
+    assert.equal((await ben.as('/api/status')).status, 200);
+    assert.equal((await s.admin('/api/status')).status, 200);
+    assert.equal(busy.db.get('SELECT COUNT(*) AS n FROM samples').n, 0);
+    assert.ok(existsSync(folder));
     busy.release();
     assert.equal(existsSync(folder), false);
+    assert.ok(s.accounts.openCount() <= 2, `open: ${s.accounts.openCount()}`);
+  } finally {
+    await s.close();
+  }
+});
+
+test('a removed person leaves no file behind when the server stops, or stopped, before the work let go', async () => {
+  const s = await boot();
+  const users = join(s.dataDir, 'users');
+  try {
+    const anna = await s.member('Anna');
+    const annaFolder = join(users, readdirSync(users)[0]);
+    const ben = await s.member('Ben');
+    const benFolder = join(users, readdirSync(users).find((f) => join(users, f) !== annaFolder));
+    // A job or a download holds each database while its person is removed.
+    s.accounts.acquireById(anna.id);
+    s.accounts.acquireById(ben.id);
+    assert.equal(s.accounts.removeUser(anna.id), true);
+    assert.ok(existsSync(annaFolder));
+
+    // The server is killed: nothing lets go, nothing is tidied. The next start tidies, and
+    // leaves the people who are still here alone.
+    const next = openAccounts({ dataDir: s.dataDir, ownerKey: OWNER_KEY });
+    try {
+      assert.equal(existsSync(annaFolder), false);
+      assert.ok(existsSync(join(benFolder, 'hale.db')));
+      // A folder nobody on the list owns is left alone and counted for the admin.
+      assert.equal('leftover_folders' in (await s.admin('/api/health')).json.server, false);
+      mkdirSync(join(users, 'someone-put-this-here'));
+      writeFileSync(join(users, 'someone-put-this-here', 'notes.txt'), 'keep');
+      assert.equal((await s.admin('/api/health')).json.server.leftover_folders, 1);
+      assert.equal('server' in (await ben.as('/api/health')).json, false);
+    } finally {
+      next.close();
+    }
+    assert.ok(existsSync(join(users, 'someone-put-this-here', 'notes.txt')));
+    assert.ok(existsSync(join(s.dataDir, 'hale.db')));
+
+    // The server stops in the ordinary way while Ben's database is still held.
+    assert.equal(s.accounts.removeUser(ben.id), true);
+    assert.ok(existsSync(benFolder));
+    await s.stop();
+    s.accounts.close();
+    assert.equal(existsSync(benFolder), false);
+    assert.deepEqual(readdirSync(users), ['someone-put-this-here']);
+    assert.ok(existsSync(join(s.dataDir, 'hale.db')));
+  } finally {
+    rmSync(s.dataDir, { recursive: true, force: true });
+  }
+});
+
+test('ten wrong pairing codes from a stranger do not take away anyone\'s code', async () => {
+  const s = await boot();
+  try {
+    const anna = await s.member('Anna');
+    const code = (await anna.as('/api/pairing', { method: 'POST', body: {} })).json.code;
+    const adminCode = (await s.admin('/api/pairing', { method: 'POST', body: {} })).json.code;
+    for (let i = 0; i < 10; i++) assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } })).status, 401);
+    const refused = await s.call('/api/pair', { method: 'POST', body: { code: 'WRONG234' } });
+    assert.equal(refused.status, 429);
+    // The right codes still work, also from the address the wrong ones came from.
+    const paired = await s.call('/api/pair', { method: 'POST', body: { code, name: { toString: 1 } } });
+    assert.equal(paired.status, 200);
+    assert.match(paired.json.token, /^hale_w_/);
+    assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: adminCode } })).status, 200);
+    assert.equal((await anna.as('/api/status')).json.tokens.length, 1);
+
+    // Counted per address: the wrong codes of one address do not count for another.
+    const t0 = Date.now();
+    for (let i = 0; i < 10; i++) assert.equal(s.accounts.redeemPairing('WRONG234', 'x', t0, 'address one').error, 'invalid');
+    assert.equal(s.accounts.redeemPairing('WRONG234', 'x', t0, 'address one').error, 'throttled');
+    assert.equal(s.accounts.redeemPairing('WRONG234', 'x', t0, 'address two').error, 'invalid');
+  } finally {
+    await s.close();
+  }
+});
+
+test('one person\'s many jobs do not push out what another person still wants to read', async () => {
+  // Owners nobody else in this file uses: the list of jobs is shared by the whole process.
+  const [a, b] = [9001, 9002];
+  const failed = startJob('broken for b', (function* () {
+    yield 1;
+    throw new Error('disk full');
+  })(), { owner: b });
+  let last;
+  for (let i = 0; i < 25; i++) last = startJob(`job ${i} for a`, [1], { owner: a });
+  await last.finished;
+  assert.deepEqual(listJobs(b).map((j) => [j.name, j.status, j.error]), [['broken for b', 'failed', 'disk full']]);
+  assert.equal(failed.status, 'failed');
+  // Each person keeps their own last twenty.
+  assert.deepEqual(listJobs(a).map((j) => j.name), Array.from({ length: 20 }, (_, i) => `job ${i + 5} for a`));
+});
+
+test('signing out ends the session on the server, for a member and for the admin', async () => {
+  const s = await boot();
+  try {
+    const anna = await s.member('Anna');
+    // Her other browser, signed in a little later.
+    const second = (path) => s.call(path, { headers: { cookie: second.cookie } });
+    second.cookie = `hale_session=${s.accounts.login(anna.key, 'other browser', Date.now() + 5000).session}`;
+    assert.equal((await anna.as('/api/logout', { method: 'POST', body: {} })).status, 200);
+    // The cookie that was signed out is worth nothing; her other browser stays signed in.
+    assert.equal((await anna.as('/api/me')).status, 401);
+    assert.equal((await second('/api/me')).status, 200);
+    const adminToo = await s.signIn(OWNER_KEY);
+    assert.equal((await adminToo('/api/logout', { method: 'POST', body: {} })).status, 200);
+    assert.equal((await adminToo('/api/me')).status, 401);
+    assert.equal(s.accounts.sessionUser(adminToo.cookie.split('=')[1]), null);
+    // Signing in again right away gives a session that works, not the one that was ended.
+    assert.equal((await (await s.signIn(OWNER_KEY))('/api/me')).status, 200);
+    assert.equal((await (await s.signIn(anna.key))('/api/me')).json.name, 'Anna');
+    // Signing out with no session, or with nonsense, is not an error and stores nothing.
+    assert.equal((await s.call('/api/logout', { method: 'POST', body: {}, headers: { cookie: 'hale_session=made.up' } })).status, 200);
+    // It holds after a restart.
+    await s.stop();
+    s.accounts.close();
+    const again = await boot({ dataDir: s.dataDir });
+    try {
+      assert.equal((await again.call('/api/me', { headers: { cookie: anna.as.cookie } })).status, 401);
+      assert.equal((await again.call('/api/me', { headers: { cookie: second.cookie } })).status, 200);
+    } finally {
+      await again.close();
+    }
+  } catch (err) {
+    rmSync(s.dataDir, { recursive: true, force: true });
+    throw err;
+  }
+});
+
+test('a name is plain text of 1 to 40 characters, and no two people share one', async () => {
+  const s = await boot();
+  try {
+    const invitation = (await s.admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
+    const join = (name, code = invitation.code) => s.call('/api/join', { method: 'POST', body: { code, name } });
+    // Not text, empty, only characters that do not show, too long: asked again, never a crash.
+    for (const name of [{ toString: 1 }, 7, ['Anna'], null, '', '   ', '\u202e\u200b', 'x'.repeat(41)]) {
+      const res = await join(name);
+      assert.equal(res.status, 400, JSON.stringify(name));
+      assert.match(res.json.error, /1 to 40 characters/);
+    }
+    // Only the admin is called the admin.
+    for (const name of ['Admin', 'admin', ' ADMIN ', 'Ad\u200bmin', 'Owner', '\uff21dmin']) {
+      const res = await join(name);
+      assert.equal(res.status, 409, JSON.stringify(name));
+      assert.match(res.json.error, /Choose another name/);
+    }
+    // None of that used the code up.
+    assert.equal((await s.admin('/api/admin/invitations')).json.invitations[0].used, false);
+
+    // Characters that turn the text around or hide in it are taken out.
+    const joined = await join('  An\u202ena\u0007 \u2066B.\u2069 ');
+    assert.equal(joined.status, 201);
+    assert.equal(joined.json.name, 'Anna B.');
+    // The second person who asks for a name gets a number after it.
+    const more = async (name) => (await join(name, (await s.admin('/api/admin/invitations', { method: 'POST', body: {} })).json.code)).json.name;
+    assert.equal(await more('ANNA b.'), 'ANNA b. 2');
+    assert.equal(await more('Anna B.'), 'Anna B. 3');
+    assert.equal(await more('y'.repeat(40)), 'y'.repeat(40));
+    assert.equal(await more('y'.repeat(40)), `${'y'.repeat(38)} 2`);
+    const names = (await s.admin('/api/admin/users')).json.users.map((u) => u.name);
+    assert.equal(new Set(names.map((n) => n.toLowerCase())).size, names.length);
+  } finally {
+    await s.close();
+  }
+});
+
+test('one slow account does not keep the hourly fetch from the other people', async () => {
+  const s = await boot();
+  try {
+    const people = [];
+    for (const name of ['Anna', 'Ben', 'Cara', 'Dirk']) {
+      const person = await s.member(name);
+      const handle = s.accounts.acquireById(person.id);
+      handle.db.run("INSERT INTO connections (provider, account, status, secret, scopes, cursor, connected) VALUES (?, ?, 'active', 'x', '', '{}', 1)", PROVIDER, name);
+      handle.release();
+      people.push(person);
+    }
+    const visited = [];
+    const lines = [];
+    let running = 0;
+    let most = 0;
+    let finishAnna;
+    let annaDone = false;
+    const scheduler = startScheduler({
+      people: s.accounts,
+      secrets: s.secrets,
+      log: (line) => lines.push(line),
+      budget: 200,
+      sync: async ({ db }) => {
+        const account = db.get('SELECT account FROM connections').account;
+        visited.push(account);
+        most = Math.max(most, ++running);
+        // Anna's provider does not answer until the test says so.
+        if (account === 'Anna') await new Promise((resolve) => (finishAnna = resolve));
+        else await new Promise((resolve) => setTimeout(resolve, 10));
+        if (account === 'Anna') annaDone = true;
+        running--;
+        return { ok: true };
+      },
+    });
+    try {
+      const began = Date.now();
+      assert.equal(await scheduler.tick(), 'ran');
+      // Everyone had their turn while Anna's fetch was still waiting, two at a time at most.
+      assert.deepEqual(visited, ['Anna', 'Ben', 'Cara', 'Dirk']);
+      assert.equal(annaDone, false);
+      assert.equal(most, 2);
+      assert.ok(Date.now() - began < 2000, `the round took ${Date.now() - began} ms`);
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /taking more than/);
+      // Her database stays open for the fetch that is still going on, until it is done.
+      assert.equal(s.accounts.removeUser(people[0].id), true);
+      const folders = readdirSync(join(s.dataDir, 'users')).length;
+      finishAnna();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(annaDone, true);
+      assert.equal(readdirSync(join(s.dataDir, 'users')).length, folders - 1);
+    } finally {
+      scheduler.stop();
+    }
+  } finally {
+    await s.close();
+  }
+});
+
+test('with one person on the server the hourly fetch waits for the fetch, as before', async () => {
+  const s = await boot();
+  try {
+    s.accounts.acquireById(1).db.run("INSERT INTO connections (provider, account, status, secret, scopes, cursor, connected) VALUES (?, 'admin', 'active', 'x', '', '{}', 1)", PROVIDER);
+    let finish;
+    const lines = [];
+    const scheduler = startScheduler({ people: s.accounts, secrets: s.secrets, log: (line) => lines.push(line), budget: 20, sync: () => new Promise((resolve) => (finish = () => resolve({ ok: true }))) });
+    try {
+      let outcome = null;
+      const round = scheduler.tick().then((o) => (outcome = o));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      assert.equal(outcome, null);
+      assert.equal(await scheduler.tick(), 'busy');
+      finish();
+      assert.equal(await round, 'ran');
+      assert.deepEqual(lines, []);
+    } finally {
+      scheduler.stop();
+    }
   } finally {
     await s.close();
   }

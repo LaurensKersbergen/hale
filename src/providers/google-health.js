@@ -179,13 +179,24 @@ export const redirectUri = (baseUrl) => `${baseUrl.replace(/\/+$/, '')}/api/prov
 // restart simply has to be started again.
 const states = new Map();
 
-// owner says which person started the consent, on a server with several people.
-export function newState(now = Date.now() / 1000, owner = null) {
+// owner says which person started the consent, on a server with several people. bind is the
+// hash of a value that only the browser that started the consent holds, in a cookie.
+export function newState(now = Date.now() / 1000, owner = null, bind = null) {
   for (const [key, entry] of states) if (entry.expires <= now) states.delete(key);
   const state = randomBytes(24).toString('base64url');
-  states.set(state, { expires: now + STATE_TTL, owner });
+  states.set(state, { expires: now + STATE_TTL, owner, bind });
   return state;
 }
+
+// What is known about a state, without using it up: { owner, bind }. Undefined for a state
+// that was never handed out or has run out.
+export function stateInfo(state, now = Date.now() / 1000) {
+  const entry = states.get(state);
+  return entry && entry.expires > now ? { owner: entry.owner, bind: entry.bind } : undefined;
+}
+
+// Throws a state away, for a callback that was refused.
+export const dropState = (state) => states.delete(state);
 
 // True once, for a state that was handed out less than ten minutes ago.
 export function takeState(state, now = Date.now() / 1000) {
@@ -195,23 +206,16 @@ export function takeState(state, now = Date.now() / 1000) {
   return entry.expires > now;
 }
 
-// Who started the consent a state belongs to, without using the state up. Undefined for a
-// state that was never handed out or has run out.
-export function stateOwner(state, now = Date.now() / 1000) {
-  const entry = states.get(state);
-  return entry && entry.expires > now ? entry.owner : undefined;
-}
-
 // The page at Google where the user gives Hale access. access_type=offline asks for a
 // refresh token, and prompt=consent makes Google send one every time, not only the first.
-export function consentUrl({ baseUrl, env = process.env, now, owner = null }) {
+export function consentUrl({ baseUrl, env = process.env, now, owner = null, bind = null }) {
   const { clientId } = clientConfig(env);
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: redirectUri(baseUrl),
     scope: API.scopes.join(' '),
-    state: newState(now, owner),
+    state: newState(now, owner, bind),
     access_type: 'offline',
     include_granted_scopes: 'true',
     prompt: 'consent',

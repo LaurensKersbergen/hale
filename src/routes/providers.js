@@ -11,34 +11,94 @@
 // Health API (src/providers/google-health.js).
 //   GET    /api/providers                         owner   the connections and how they are doing
 //   POST   /api/providers/google-health/connect   owner   the address at Google to open
-//   GET    /api/providers/google-health/callback  anyone  where Google sends the browser back
+//   GET    /api/providers/google-health/start     owner   a link that opens Google from the browser
+//                                                         the person is signed in with
+//   GET    /api/providers/google-health/callback  the same person, in the same browser
+//                                                         where Google sends the browser back
 //   POST   /api/providers/google-health/sync      owner   fetch now
 //   DELETE /api/providers/google-health           owner   revoke and forget
-import { PROVIDER, ProviderError, completeConnect, consentUrl, disconnect, listConnections, stateOwner, syncGoogleHealth } from '../providers/google-health.js';
+import { randomBytes } from 'node:crypto';
+import { safeEqual, sha256 } from '../auth.js';
+import { PROVIDER, ProviderError, completeConnect, consentUrl, disconnect, dropState, listConnections, stateInfo, syncGoogleHealth } from '../providers/google-health.js';
 
 const BASE = `/api/providers/${PROVIDER}`;
 
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // A page without styles or scripts: the content security policy allows neither inline.
-const page = (title, text) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p></body></html>`;
+// head and more are HTML made here, never text from a request.
+const page = (title, text, { head = '', more = '' } = {}) =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${head}<title>${escapeHtml(title)}</title></head><body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${more}</body></html>`;
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
+
+// A consent belongs to the browser that started it. That browser gets a random value in a
+// cookie, and the state remembers the hash of it. Lax, so the cookie comes along when Google
+// sends the browser back; a page of someone else cannot read or set it.
+const BIND_COOKIE = 'hale_connect';
+const bindCookie = (value, maxAge, secure) => `${BIND_COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=${BASE}; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+const readCookie = (req, name) => new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie || '')?.[1];
 
 export async function handle(ctx) {
   const { req, res, url, path, method, secrets, send, need, identify, sameOrigin, baseUrl, HttpError } = ctx;
   if (path !== '/api/providers' && !path.startsWith(BASE)) return false;
 
-  // Google sends the browser here without Hale's credentials; the single-use state is what
-  // proves the request belongs to a consent the owner started. On a server with several
-  // people the state also says who started it, and the sign-in is stored for that person.
+  const secure = () => baseUrl(req).startsWith('https://');
+  // Starts a consent for the caller: the address at Google, and the cookie that ties the
+  // consent to this browser.
+  const begin = () => {
+    const bind = randomBytes(32).toString('base64url');
+    const base = baseUrl(req);
+    return { base, url: consentUrl({ baseUrl: base, owner: ctx.owner, bind: sha256(bind) }), cookie: bindCookie(bind, 600, secure()) };
+  };
+
+  // The link "node hale connect fitbit" prints. The terminal cannot hand a cookie to the
+  // browser, so the consent starts here, in the browser where the person is signed in.
+  if (method === 'GET' && path === `${BASE}/start`) {
+    if (!identify(req).owner) return send(res, 401, page('Sign in to Hale first', 'Open Hale in this browser and sign in. Then open this link again.'), HTML), true;
+    if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
+    try {
+      const started = begin();
+      return send(res, 302, null, { Location: started.url, 'Set-Cookie': started.cookie }), true;
+    } catch (err) {
+      if (!(err instanceof ProviderError)) throw err;
+      return send(res, 400, page('Fitbit is not connected', err.message), HTML), true;
+    }
+  }
+
+  // Google sends the browser back here. Three things must fit before anything is stored: the
+  // single-use state, the cookie of the browser that started the consent, and the session of
+  // the person who started it. A link that was started by one person and finished by another
+  // connects nothing.
   if (method === 'GET' && path === `${BASE}/callback`) {
     if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
     const denied = url.searchParams.get('error');
     if (denied) return send(res, 400, page('Fitbit is not connected', `Google answered "${denied}". Nothing was stored. Run "node hale connect fitbit" to try again.`), HTML), true;
     const state = url.searchParams.get('state');
-    const held = ctx.multi ? ctx.acquireById(stateOwner(state)) : { db: ctx.db, release() {} };
+    const info = stateInfo(state);
+    if (!info) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Run "node hale connect fitbit" again.'), HTML), true;
+    const refuse = (text) => {
+      dropState(state);
+      send(res, 403, page('Fitbit is not connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
+      return true;
+    };
+    const bind = readCookie(req, BIND_COOKIE);
+    if (!info.bind || !bind || !safeEqual(sha256(bind), info.bind)) {
+      return refuse('This sign-in was started in another browser, or by someone else. Nothing was connected. Start again from the browser where you are signed in to Hale.');
+    }
+    const who = identify(req);
+    if (!who.owner || (ctx.multi && who.user?.id !== info.owner)) {
+      // The session cookie does not travel with a browser that comes from another site. One
+      // step inside this site and it does: the same address once more, marked so it happens once.
+      if (!url.searchParams.has('again')) {
+        const next = new URL(url.pathname + url.search, 'http://local');
+        next.searchParams.set('again', '1');
+        const href = escapeHtml(next.pathname + next.search);
+        return send(res, 200, page('One more step', 'Hale is checking that you are signed in.', { head: `<meta http-equiv="refresh" content="0;url=${href}">`, more: `<p><a href="${href}">Continue</a></p>` }), HTML), true;
+      }
+      return refuse('You are not signed in to Hale in this browser as the person who started this. Nothing was connected. Sign in and start again.');
+    }
+    const held = ctx.multi ? ctx.acquireById(info.owner) : { db: ctx.db, release() {} };
     if (!held) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Run "node hale connect fitbit" again.'), HTML), true;
     const { db } = held;
     let fetching = false;
@@ -52,7 +112,7 @@ export async function handle(ctx) {
       const text = result.linked
         ? `Hale now fetches from ${result.account || 'your Google account'} every hour. The first fetch has started and brings in your history. You can close this page.`
         : 'Hale stored the sign-in, but this Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in and finish the setup, then run "node hale fetch fitbit".';
-      send(res, 200, page('Fitbit is connected', text), HTML);
+      send(res, 200, page('Fitbit is connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;
       send(res, err.status >= 400 && err.status < 500 ? 400 : 502, page('Fitbit is not connected', err.message), HTML);
@@ -72,8 +132,10 @@ export async function handle(ctx) {
 
   if (method === 'POST' && path === `${BASE}/connect`) {
     try {
-      const base = baseUrl(req);
-      return send(res, 200, { ok: true, url: consentUrl({ baseUrl: base, owner: ctx.owner }), redirect_uri: `${base}${BASE}/callback`, expires_in: 600 }), true;
+      // url is for the browser that made this request: it holds the cookie. start is a link
+      // for any browser where this person is signed in.
+      const started = begin();
+      return send(res, 200, { ok: true, url: started.url, start: `${started.base}${BASE}/start`, redirect_uri: `${started.base}${BASE}/callback`, expires_in: 600 }, { 'Set-Cookie': started.cookie }), true;
     } catch (err) {
       if (err instanceof ProviderError) throw new HttpError(400, err.message);
       throw err;
