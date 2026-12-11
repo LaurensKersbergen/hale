@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { eraseData, exportLines, snapshot, syncStatus } from './archive.js';
+import { eraseData, exportLines, recordRun, snapshot, syncStatus } from './archive.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { handleMcp } from './mcp.js';
@@ -195,6 +195,9 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
           kind: ['live', 'historical', 'import', 'fetch'].includes(kind) ? kind : who.token ? 'live' : 'import',
           cause: header('x-hale-sync-cause'),
           session: header('x-hale-sync-session'),
+          // What the owner uploads by hand is an import of a file they still have; keeping a
+          // second copy of an export with millions of records would only fill the disk.
+          raw: who.token ? undefined : false,
         }),
       );
     }
@@ -232,6 +235,17 @@ export function createApp({ db, auth, secrets = null, publicUrl = null, iosAppUr
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.');
       if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired.');
       return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) });
+    }
+
+    // --- a source or an agent disconnecting itself ----------------------------
+    // The phone app calls this when the user disconnects, so the server can tell "disconnected"
+    // from "gone quiet".
+    if (method === 'DELETE' && path === '/api/token') {
+      const who = identify(req);
+      if (!who.token) throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
+      auth.revokeToken(who.token.id);
+      if (who.token.scope === 'write') recordRun(db, { provider: who.token.name, cause: 'disconnect', started: Date.now() / 1000, status: 'disconnected' });
+      return send(res, 200, { ok: true });
     }
 
     // --- owner: sign-in ----------------------------------------------------
