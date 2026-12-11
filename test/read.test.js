@@ -255,3 +255,14 @@ test('an MCP client can list and call the archive tools', async () => {
     s.close();
   }
 });
+
+test('the hour buckets of a day add up to the day value when two sources overlap', () => {
+  const db = openDb(':memory:');
+  send(db, { samples: [{ metric: 'steps', start: at(8), end: at(9), value: 500, source: 'Charge' }, { metric: 'steps', start: at(10), end: at(11), value: 500, source: 'Charge' }] }, 'fitbit');
+  send(db, { samples: [{ metric: 'steps', start: at(8), end: at(9), value: 400, source: 'Forerunner' }, { metric: 'steps', start: at(9), end: at(10), value: 111, source: 'Forerunner' }] }, 'garmin');
+  const day = readings(db, { ...DAY, metrics: ['steps'] }).rows[0].steps;
+  const hours = readings(db, { ...DAY, metrics: ['steps'], bucket: 'hour' });
+  assert.equal(day, 1111);
+  assert.equal(Math.round(hours.rows.reduce((n, r) => n + r.steps, 0)), day);
+  assert.deepEqual(hours.rows.map((r) => [r.time.slice(11), Math.round(r.steps)]), [['08:00', 500], ['09:00', 111], ['10:00', 500]]);
+});
