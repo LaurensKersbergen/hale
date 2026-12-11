@@ -127,6 +127,12 @@ open class HKSampleType: HKObjectType {}
 public class HKQuantityType: HKSampleType { public convenience init(_ identifier: HKQuantityTypeIdentifier) { self.init(identifier: identifier.rawValue) } }
 public class HKCategoryType: HKSampleType { public convenience init(_ identifier: HKCategoryTypeIdentifier) { self.init(identifier: identifier.rawValue) } }
 public class HKWorkoutType: HKSampleType {}
+public class HKCorrelationType: HKSampleType { public convenience init(_ identifier: HKCorrelationTypeIdentifier) { self.init(identifier: identifier.rawValue) } }
+public struct HKCorrelationTypeIdentifier: RawRepresentable, Hashable, Sendable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let food = Self(rawValue: "HKCorrelationTypeIdentifierFood"), bloodPressure = Self(rawValue: "HKCorrelationTypeIdentifierBloodPressure")
+}
 
 public struct HKQuantityTypeIdentifier: RawRepresentable, Hashable, Sendable {
     public var rawValue: String
@@ -197,6 +203,13 @@ public struct HKCategoryTypeIdentifier: RawRepresentable, Hashable, Sendable {
     public var rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
     public static let sleepAnalysis = Self(rawValue: "HKCategoryTypeIdentifierSleepAnalysis"), mindfulSession = Self(rawValue: "HKCategoryTypeIdentifierMindfulSession")
+    public static let menstrualFlow = Self(rawValue: "HKCategoryTypeIdentifierMenstrualFlow"), intermenstrualBleeding = Self(rawValue: "HKCategoryTypeIdentifierIntermenstrualBleeding")
+    public static let ovulationTestResult = Self(rawValue: "HKCategoryTypeIdentifierOvulationTestResult"), cervicalMucusQuality = Self(rawValue: "HKCategoryTypeIdentifierCervicalMucusQuality")
+    public static let contraceptive = Self(rawValue: "HKCategoryTypeIdentifierContraceptive"), pregnancy = Self(rawValue: "HKCategoryTypeIdentifierPregnancy")
+    public static let lactation = Self(rawValue: "HKCategoryTypeIdentifierLactation"), pregnancyTestResult = Self(rawValue: "HKCategoryTypeIdentifierPregnancyTestResult")
+    public static let progesteroneTestResult = Self(rawValue: "HKCategoryTypeIdentifierProgesteroneTestResult"), infrequentMenstrualCycles = Self(rawValue: "HKCategoryTypeIdentifierInfrequentMenstrualCycles")
+    public static let irregularMenstrualCycles = Self(rawValue: "HKCategoryTypeIdentifierIrregularMenstrualCycles"), persistentIntermenstrualBleeding = Self(rawValue: "HKCategoryTypeIdentifierPersistentIntermenstrualBleeding")
+    public static let prolongedMenstrualPeriods = Self(rawValue: "HKCategoryTypeIdentifierProlongedMenstrualPeriods")
 }
 public enum HKMetricPrefix: Int, Sendable { case none, femto, pico, nano, micro, milli, centi, deci, deca, hecto, kilo, mega, giga, tera }
 /// Units are not converted here: a fake quantity returns the number it was created with,
@@ -287,6 +300,14 @@ public class HKCategorySample: HKSample {
         super.init(type: type, start: start, end: end, metadata: metadata, source: source, device: device)
     }
 }
+/// Samples that belong together: the nutrients of one food entry.
+public class HKCorrelation: HKSample {
+    public let objects: Set<HKSample>
+    public init(type: HKCorrelationType, start: Date, end: Date, objects: Set<HKSample>, metadata: [String: Any]? = nil, source: HKSourceRevision = iPhoneSource, device: HKDevice? = nil) {
+        self.objects = objects
+        super.init(type: type, start: start, end: end, metadata: metadata, source: source, device: device)
+    }
+}
 public class HKWorkout: HKSample {
     public let workoutActivityType: HKWorkoutActivityType
     public var duration: TimeInterval { endDate.timeIntervalSince(startDate) }
@@ -304,6 +325,8 @@ public enum HKWorkoutActivityType: UInt, Sendable {
     case other = 3000
 }
 public let HKMetadataKeyTimeZone: String = "HKTimeZone"
+public let HKMetadataKeyFoodType: String = "HKFoodType"
+public let HKMetadataKeyMenstrualCycleStart: String = "HKMenstrualCycleStart"
 
 public class HKQueryAnchor: NSObject, NSSecureCoding, @unchecked Sendable {
     let position: Int
@@ -383,6 +406,8 @@ public class HKHealthStore: NSObject, @unchecked Sendable {
     public class func isHealthDataAvailable() -> Bool { true }
     public func requestAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws {
         precondition(typesToShare.isEmpty, "the app must not ask for write access")
+        // The real framework ends the app on this: access to a correlation goes by the types inside it.
+        precondition(!typesToRead.contains(where: { $0 is HKCorrelationType }), "Health refuses a request to read a correlation type")
         FakeHealth.shared.noteAuthorization()
     }
     public func execute(_ query: HKQuery) { FakeHealth.shared.run(query) }
