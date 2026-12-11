@@ -337,13 +337,60 @@ test('a first sync reaches back as far as each data type allows and a second sta
   const next = NOW + HOUR;
   const second = await sync(s, google, { now: next });
   assert.equal(second.kind, 'fetch');
-  // Steps go back one more hour, because the newest intervals are still amended.
-  assert.equal(filter('steps', 1), 'steps.interval.start_time >= "2026-12-11T06:15:00Z" AND steps.interval.start_time < "2026-12-11T11:00:00Z"');
-  assert.match(filter('heart-rate', 1), /^heart_rate\.sample_time\.physical_time >= "2026-12-11T08:00:00Z"/);
-  assert.match(filter('sleep', 1), /^sleep\.interval\.end_time >= "2026-12-11T09:00:00Z"/);
+  // Every data type is read again from two days before its cursor.
+  assert.equal(filter('steps', 1), 'steps.interval.start_time >= "2026-12-09T07:15:00Z" AND steps.interval.start_time < "2026-12-11T11:00:00Z"');
+  assert.match(filter('heart-rate', 1), /^heart_rate\.sample_time\.physical_time >= "2026-12-09T08:00:00Z"/);
+  assert.match(filter('sleep', 1), /^sleep\.interval\.end_time >= "2026-12-09T09:00:00Z"/);
   // The same records again are the same rows.
   assert.equal(s.db.get("SELECT COUNT(*) AS n FROM samples WHERE metric = 'steps'").n, 1);
   assert.equal(s.db.get("SELECT kind FROM sync_runs WHERE status = 'ok' ORDER BY id DESC").kind, 'fetch');
+});
+
+test('readings a watch uploads late, from before the cursor, are still fetched', async () => {
+  const google = fakeGoogle({ points: firstDay() });
+  const s = await connected(google);
+  await sync(s, google);
+  assert.equal(JSON.parse(connection(s.db).cursor)['heart-rate'].until, NOW - 2 * HOUR);
+
+  // Measured a day and a half ago, but only at Google now. Google answers what the filter asks for.
+  const late = point('heart-rate', 'h0', { heartRate: { sampleTime: { physicalTime: at(36), utcOffset: '3600s' }, beatsPerMinute: 71 } });
+  const all = [...firstDay()['heart-rate'], late];
+  const fetch = async (url, init) => {
+    const u = new URL(url);
+    if (u.pathname !== API.listPath('heart-rate')) return google.fetch(url, init);
+    const from = Date.parse(/>= "([^"]+)"/.exec(u.searchParams.get('filter'))[1]);
+    return json(200, { dataPoints: all.filter((p) => Date.parse(p.heartRate.sampleTime.physicalTime) >= from) });
+  };
+  await syncGoogleHealth({ ...s, fetch, now: NOW + HOUR, env: ENV });
+  assert.deepEqual(s.db.all("SELECT value FROM samples WHERE metric = 'heart_rate' ORDER BY start").map((r) => r.value), [71, 58]);
+  // The cursor does not move back for it.
+  assert.equal(JSON.parse(connection(s.db).cursor)['heart-rate'].until, NOW - 2 * HOUR);
+});
+
+test('a fetch that Google cuts short keeps what it had and goes on from there next time', async () => {
+  const google = fakeGoogle({ points: firstDay() });
+  const s = await connected(google);
+  const limited = async (url, init) => (new URL(url).pathname === API.listPath('heart-rate') ? json(429, { error: { message: 'quota exceeded', status: 'RESOURCE_EXHAUSTED' } }) : google.fetch(url, init));
+  const first = await syncGoogleHealth({ ...s, fetch: limited, now: NOW, env: ENV });
+  assert.equal(first.ok, false);
+  assert.match(first.error, /429/);
+
+  // Steps and zone minutes came before heart rate: stored, and their cursors moved.
+  assert.equal(s.db.get("SELECT COUNT(*) AS n FROM samples WHERE metric = 'steps'").n, 1);
+  assert.equal(s.db.get("SELECT COUNT(*) AS n FROM samples WHERE metric = 'active_zone_min'").n, 1);
+  const cursor = JSON.parse(connection(s.db).cursor);
+  assert.deepEqual(Object.keys(cursor), ['steps', 'active-zone-minutes']);
+  // Nothing after the refusal was asked for.
+  assert.equal(google.listed('weight').length, 0);
+  assert.deepEqual(s.db.all('SELECT status FROM sync_runs ORDER BY id').map((r) => r.status), ['ok', 'error']);
+  assert.match(connection(s.db).last_error, /429/);
+
+  // The next run does not start from nothing: steps from their cursor, heart rate from its backfill.
+  const second = await sync(s, google, { now: NOW + HOUR });
+  assert.equal(second.ok, true);
+  assert.match(google.listed('steps').at(-1).url.searchParams.get('filter'), />= "2026-12-09T07:15:00Z"/);
+  assert.match(google.listed('heart-rate').at(-1).url.searchParams.get('filter'), />= "2026-12-04T11:00:00Z"/);
+  assert.equal(s.db.get("SELECT COUNT(*) AS n FROM samples WHERE metric = 'heart_rate'").n, 1);
 });
 
 test('a list that comes in pages is read to the end', async () => {
