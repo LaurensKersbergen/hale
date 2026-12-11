@@ -66,13 +66,17 @@ const app = createApp({
   // is only believed when the server is told a proxy is there, or runs on Railway, where one
   // always is. TRUST_PROXY=0 turns it off.
   trustProxy: trustsProxy(process.env),
+  // Run as a service for other people: consent is asked of everyone, and the admin hears it
+  // while the privacy statement is unfinished.
+  hosted: process.env.HOSTED === '1',
 });
 
 // Without a public address the server only knows where it is from what a caller says, and
 // that is believed on this computer and the local network only.
 if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when they reach this server on this computer or the local network, and not through a proxy (TRUST_PROXY). On any other address, set PUBLIC_URL to the address people use, for example https://hale.example.com.');
 
-const scheduler = startScheduler({ people: accounts, secrets, log: (line) => logger.warn(line) });
+// Nothing is fetched for a person who is asked for consent and has not given it.
+const scheduler = startScheduler({ people: accounts, secrets, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
 // Day values that are new in this version, for readings stored before it. In slices, so the
 // server answers its health check meanwhile. One person after the other.
 accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id }).finished).catch(() => {});

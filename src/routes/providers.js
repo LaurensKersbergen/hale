@@ -57,6 +57,8 @@ export async function handle(ctx) {
   if (method === 'GET' && path === `${BASE}/start`) {
     if (!identify(req).owner) return send(res, 401, page('Sign in to Hale first', 'Open Hale in this browser and sign in. Then open this link again.'), HTML), true;
     if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
+    // Nothing is fetched for someone who has not agreed to the storing of their health data.
+    if (ctx.consentNeeded()) return send(res, 403, page('Fitbit is not connected', ctx.consentFirst), HTML), true;
     try {
       const started = begin();
       return send(res, 302, null, { Location: started.url, 'Set-Cookie': started.cookie }), true;
@@ -98,6 +100,7 @@ export async function handle(ctx) {
       }
       return refuse('You are not signed in to Hale in this browser as the person who started this. Nothing was connected. Sign in and start again.');
     }
+    if (ctx.consentNeeded()) return refuse(ctx.consentFirst);
     const held = ctx.multi ? ctx.acquireById(info.owner) : { db: ctx.db, release() {} };
     if (!held) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Run "node hale connect fitbit" again.'), HTML), true;
     const { db } = held;

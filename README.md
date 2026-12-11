@@ -169,7 +169,7 @@ What is kept, and how:
 - **Every reading**, of any kind, with its unit. One code has one meaning: HRV as SDNN is `hrv`, HRV as RMSSD is `hrv_rmssd`, because the two cannot be compared. A new kind of reading needs no change to Hale; it is stored and registered the first time it arrives.
 - **Where it came from**: the provider that delivered it and the device or app that measured it.
 - **What a provider computed itself** (day totals, readiness and sleep scores) is kept apart from what Hale computes, and never mixed.
-- **The payload as it arrived**, gzipped, so parsing can be redone later. What you upload by hand, such as an export file, is not copied: the file is the original.
+- **The payload as it arrived**, gzipped, so parsing can be redone later: every delivery from a phone or a send link, and every fetch from Fitbit. What you upload by hand, such as an export file, is not copied: the file is the original.
 - **A log of every delivery**, so a source that has gone quiet shows up.
 - **One database file per person.** Yours is `data/hale.db`. Removing a person is removing a file. More under [Several people on one server](#several-people-on-one-server).
 
@@ -177,7 +177,7 @@ The tables, and everything a source can send, are described in [`docs/data-model
 
 ## The iPhone app
 
-The app lives in [`ios/`](ios). It does three things: pair with your server, read what Apple Health holds, and send what is new. The first sync sends your history newest first, so recent days are usable within a minute; a record you delete in Health is removed from the server as well. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
+The app lives in [`ios/`](ios). It does three things: pair with your server, read what Apple Health holds, and send what is new. The first sync sends your history newest first, so recent days are usable within a minute. It sends every kind of data you allow on the Health permission screen, about 120 kinds of measurements plus sleep, mindful minutes, workouts, meals and the cycle log (which includes pregnancy and pregnancy tests), and nothing you do not allow there. A record you delete in Health is removed from the server at the next sync when it was sent as a single record; [How the numbers are made](#how-the-numbers-are-made) has the exception. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
 
 Build it once on a Mac with Xcode 16 or newer:
 
@@ -243,7 +243,7 @@ node hale remove-user <name> --yes   # remove a person and everything stored for
 
 The same is under *Settings › People* on the web page, for the admin only.
 
-- **Joining.** The invited person opens the link (or chooses *Join with an invitation code* on the sign-in page), picks a name and gets a key of their own. The key is shown once. Only its hash is stored, so nobody can show it again.
+- **Joining.** The invited person opens the link (or chooses *Join with an invitation code* on the sign-in page), picks a name and gets a key of their own. The join screen says what is stored and links to the privacy statement and the terms. Joining needs a tick for the storing of health data; the box is never ticked for them, and the server refuses a join without it (`"consent": true` in `POST /api/join`). The server keeps when they agreed and to which version of the privacy statement, and `GET /api/me` reports it. Taking consent back is removing the account. The key is shown once. Only its hash is stored, so nobody can show it again.
 - **A lost key.** The admin makes a reset code: *Settings › People › Reset code*, `node hale reset-code <name> --yes`, or `POST /api/admin/users/reset`. The code works once, for 24 hours, and only its hash is stored. It is not a key: it opens no data, and until someone redeems it nothing changes for the member. The member chooses *I lost my key* on the sign-in page and enters the code (`POST /api/reset`). The server then makes a new key and shows it once, to whoever redeemed the code. The old key stops working and the member is signed out everywhere; their data stays. Every agent key, send key and connected agent of the member ends as well, unless the box *Also end every agent key, send key and connected agent* is unticked (`"end_agents": false`): whoever had the account before may have made a key or connected an agent, and that would keep reading after the reset. The phone and the agents are then connected again. The admin never gets a key from any route. Be aware of what this does not stop: an admin who keeps the code and redeems it themselves is signed in as that member. It cannot happen unseen. The member's key stops working, and their page lists every time the key was replaced, with the date and whether it was a reset code or their own change (*Settings › Session*, `key_changes` in `/api/me`). The admin's list shows whether a reset code is open or was used. Whoever does not trust the admin with that should not lose their key. A member who is signed in changes their own key under *Settings › Session › Change my key*, with the current key once more (`POST /api/account/key`). The same box is there, off by default (`"end_agents": true`). The notice that a key was replaced says to tick it when the replacement was not the member's own, and to check the keys and connected agents.
 - **Their own everything.** A member signs in with their key and gets what the admin has for themselves: pairing a phone, agent links, send links, Fitbit, targets, retention, export, backup, erase. Their data lives in `data/users/<folder>/hale.db`; the server makes up the folder name. From a terminal a member sets `HALE_URL` and `HALE_KEY` (their own key).
 - **Each request reaches one database.** The server works out who a request is from (session, agent key, send key or pairing code) and opens that person's file for it. No address takes the id or name of a person to read data, so there is nothing to ask for on someone else's behalf.
@@ -252,6 +252,14 @@ The same is under *Settings › People* on the web page, for the admin only.
 - **Background work** runs per person: the hourly Fitbit fetch, retention and the jobs. `node hale health` shows a person only their own; the admin also sees how many people there are and how much room everything takes.
 
 **The honest limit.** The separation is between accounts, not against whoever runs the server. A person with access to the disk (or to a backup of the volume) can open any file in `data/`, and can read stored provider sign-ins with the master key. Join a server only when you trust the person who runs it the way you would trust them with a shared computer.
+
+**The papers.** The server shows three pages itself, to anyone: `/privacy`, `/terms` and `/security`. They are [`docs/privacy.md`](docs/privacy.md), [`docs/terms.md`](docs/terms.md) and [`docs/security.md`](docs/security.md), and they are linked at the foot of the web page, on the sign-in and join screens, and where a person approves an agent. They are drafts for a hosted service: every `[DECISION: ...]` in them is for whoever runs that service to fill in, and a page that still has one says "Draft: not final" at the top. The line `Version:` in `docs/privacy.md` is the version a person's consent is recorded against; change it when the statement changes.
+
+**People who were here before 3.0.** Whoever has no record of consent is asked once, after signing in, as soon as the server has more than one person. The admin of a server with nobody else on it is not asked. Set `HOSTED=1` when you run Hale as a service for others: everyone is then asked, also on a server with one person. With `HOSTED=1` nobody can join while `docs/privacy.md` is missing or still has a `[DECISION` marker, and `node hale health` tells the admin so.
+
+**Until someone who is asked has agreed, the server holds off for them.** It answers 403 with the reason to their phone and send links (the phone keeps its data and sends it after they agree), to their agents (REST, MCP and the screen that approves an agent), and to making a key, a pairing code or a Fitbit connection; the hourly Fitbit fetch skips them. What stays open: signing in and out, the consent screen, export and backup, removing data, keys, connections and the account, and for the admin the list of people and the health report. For the admin this starts the moment a second person joins: sign in and agree once, or your own phone is refused until you do.
+
+**Keeping watch.** [`scripts/watch.sh`](scripts/watch.sh) checks a server from outside, from cron; [`docs/launch/monitoring.md`](docs/launch/monitoring.md) shows how.
 
 A full backup of a server with several people is a copy of the whole data folder. `node hale backup` and `GET /api/backup` copy only the database of the person who asks.
 
@@ -346,7 +354,7 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
-- **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies. It makes outgoing requests in two cases only: to a provider you connected (Fitbit), and to read the client metadata document of an agent that signs in with one (see [Signing in](#signing-in-oauth)).
+- **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies. Until you connect a provider, or an agent that signs in with a metadata document, it makes no outgoing requests at all. After that it makes them in two cases only: to a provider you connected (Fitbit), and to read the client metadata document of an agent that signs in with one (see [Signing in](#signing-in-oauth)).
 - **Credentials for other services are encrypted** with a master key before they are stored, so a copy of the database alone does not give access to an account elsewhere.
 - **Keys can be replaced.** `node hale rotate` prints fresh keys and the order to put them in place; with `--tokens` it disconnects every agent and source as well. Use it when a host you run on reports a leak.
 - **A server on the internet refuses a weak owner key.** With `NODE_ENV=production` (the Docker image sets it) an `OWNER_KEY` that is short or a placeholder stops the start.
@@ -355,6 +363,9 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 - **One key cannot flood the server.** Each key, and each signed-in person, gets 6,000 requests a minute, far more than a phone sending years of history uses. Beyond that the answer is `429` with `Retry-After`.
 - **Several people** on one server cannot read each other's data, and the admin cannot read theirs. Whoever runs the server can still read its disk: see [Several people on one server](#several-people-on-one-server).
 - **Delete everything** with one button under *Settings*.
+- **Removed means removed in the file.** Each database, the list of people included, is opened with `PRAGMA secure_delete`, so removed rows are overwritten with zeros and not left in free space, and the write-ahead log next to it is emptied after every removal. One thing does stay: a stored payload keeps a record that was deleted at its source later, until the payload itself goes (retention, *Forget*, deleting all health data, or turning *Keep original payloads* off with the choice to remove them). The copy made before an upgrade (`hale.db.before-upgrade`) is taken away 14 days after the upgrade, at once when you delete all health data, and with the account when a person is removed. Backups you made yourself are yours to remove.
+- **Consent is asked, recorded and enforced by the server** on a server with more than one person, or one run as a service (`HOSTED=1`): without it nothing is stored, fetched or shown for that person. See [Several people on one server](#several-people-on-one-server).
+- **Reporting a problem.** [`SECURITY.md`](SECURITY.md) says where to write. [`docs/security.md`](docs/security.md) lists what is encrypted and what is not; a running server shows it at `/security`.
 
 What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat a link that contains a key like a password: whoever has an agent link can read your pillars until you revoke it, and a link you open in a browser stays in that browser's history. Whatever an agent has read falls under that agent's privacy policy.
 
@@ -366,7 +377,7 @@ What remains yours to do: use HTTPS for anything outside your home network, encr
 - A workout that two apps both saved (the app of your watch and Strava, for example) is listed once: workouts that overlap for at least half of the shorter one count as one session.
 - Sending the same period again is safe: measurements are replaced, never added up.
 - Days the phone has not reported on are never read as days without sleep, steps or training. Averages and 7-day totals end on the day of the newest measurement, and the briefing says when that was. That also holds after importing an older export. Once the newest measurement is more than a day and a half old, the briefing gives one piece of advice: sync.
-- A measurement you delete in Apple Health stays on the server. To start clean, use *Delete all health data* under *Settings* and pair the phone again; it then sends its history once more.
+- A record you delete in Apple Health is removed from your readings on the server at the next sync of the iPhone app, when the app sent it as a single record: sleep, workouts, heart rate, weight and most other kinds. The stored payload it arrived in still holds it, until that payload goes; *Settings › Keep original payloads › Turn off* can remove the stored payloads at once. Steps, energy and distance are different. The app sends those as hourly totals and sends the last three days of them again at every sync, so a deletion in those days changes the totals, and an older one does not reach the server. What came in through an export file or a send link is not followed either. To start clean, use *Delete all health data* under *Settings* and pair the phone again; it then sends its history once more.
 
 ## Configuration
 
@@ -384,6 +395,7 @@ All optional.
 | `MAX_OPEN_DATABASES` | `16` | how many people's databases stay open at once; the one unused longest is closed first |
 | `PUBLIC_URL` | from `RAILWAY_PUBLIC_DOMAIN` on Railway; otherwise taken from the request | the address the server is reachable on from outside. Set it on every server that is not on your own computer or local network, and on every server behind a proxy: without it agents cannot sign in there, and the server says so when it starts |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
+| `HOSTED` | none | `1` when you run Hale as a service for other people: everyone is asked for consent, nobody can join while the privacy statement is missing or has open decisions, and the admin's health report says so |
 | `HALE_DROP_TO` | none; `node` in the Docker image | started as root, the server gives the data folder to this user and continues as that user |
 | `LOG_FORMAT` | plain lines | `json` for one JSON object per line |
 | `ACCESS_LOG` | `slow` | `all` logs every request, `off` none; `slow` only those over two seconds |
@@ -422,7 +434,9 @@ src/mcp.js           MCP server (Streamable HTTP, stateless)
 src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
 src/client-metadata.js  fetching a client's metadata document, guarded
 src/auth.js          owner key, pairing codes, tokens
-src/accounts.js      several people: who they are, invitations, and the right database for a request
+src/accounts.js      several people: who they are, invitations, consent, and the right database for a request
+src/legal.js         the privacy statement, the terms and the security page, served from docs/
+src/markdown.js      the small Markdown renderer those pages go through
 src/ratelimit.js     counting wrong attempts and requests per key
 src/app.js           routes and access control
 src/routes/, cli/    routes and commands of the parts outside the core
@@ -447,9 +461,11 @@ Verified:
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: CI builds the image and starts it as a host does, as root with a disk owned by root (`scripts/docker-check.sh`): the server comes up, runs as the user `node`, owns its data, and refuses a weak owner key. Giving up root's rights is also covered by a test outside Docker.
 - **The archive**: by the automated tests: readings of any kind, provenance, deletions, provider values kept apart, stored payloads, the delivery log, export, backup and restore, encrypted credentials and replacing the master key. A database from before the archive is carried over in a test, and the briefing was compared before and after on 120 days of sample data, on a fresh and on a carried-over database: identical.
+- **Consent, the papers and removal on disk**: by the automated tests: a join without the tick is refused and the record of consent is kept, `/privacy`, `/terms` and `/security` are served and never pass on a tag or a `javascript:` link from their file, a person who has not agreed is refused by the server and can still export and leave, removed readings, names and keys are gone from the bytes of the database files and their logs while the server runs, and the copy from before an upgrade goes 14 days after the upgrade. The join screen, the consent screen and the screen before Google were driven in a real browser.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
+- **The Swift changes of 3.0 were not compiled.** The new wording in `PairView.swift` and the two links in `RootView.swift` were written where no Swift compiler was at hand. The builds named above were of the code before them; CI builds the app again at the next push.
 - **The iPhone app has not been run, neither on an iPhone nor in the simulator.** It builds, but its screens have never been seen, and it has not read from a real Apple Health database.
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.

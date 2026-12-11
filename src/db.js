@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { KNOWN_TYPES } from './registry.js';
 
@@ -300,9 +300,48 @@ export function dbFile(dataDir, user = 'default') {
   return file;
 }
 
+// The copy made before an upgrade holds everything from before it, also what the person has
+// removed since. So it does not stay: after this many days the server takes it away.
+export const UPGRADE_COPY_DAYS = 14;
+export const upgradeCopyOf = (path) => `${path}.before-upgrade`;
+
+// When the upgrade happened is also written in the database itself (UPGRADED_AT), by the
+// server's own clock at that moment. The copy stays until both that time and the date on the
+// file are UPGRADE_COPY_DAYS old: a file whose date is wrong, because it was copied or
+// restored or the clock jumped, is then not taken away early.
+export const UPGRADED_AT = 'upgraded_at';
+
+// The copy next to a database: { path, bytes, made, remove_after } in epoch seconds, or null.
+//   upgradedAt  the time of the upgrade as the database recorded it, when it did
+export function upgradeCopy(path, upgradedAt = null) {
+  if (!path || path === ':memory:') return null;
+  try {
+    const s = statSync(upgradeCopyOf(path));
+    const made = Math.floor(s.mtimeMs / 1000);
+    const from = Number.isFinite(upgradedAt) ? Math.max(made, upgradedAt) : made;
+    return { path: upgradeCopyOf(path), bytes: s.size, made, remove_after: from + UPGRADE_COPY_DAYS * 86400 };
+  } catch {
+    return null;
+  }
+}
+
+// Takes the copy away once it is older than UPGRADE_COPY_DAYS, or at once with force.
+// True when a copy was removed.
+export function removeUpgradeCopy(path, { now = Date.now() / 1000, force = false, upgradedAt = null } = {}) {
+  const copy = upgradeCopy(path, upgradedAt);
+  if (!copy || (!force && now < copy.remove_after)) return false;
+  try {
+    rmSync(copy.path, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Before a database from an older version is changed, a copy of it is put next to it. An
 // upgrade that goes wrong halfway then costs a file rename, not the data. Only the newest
-// copy is kept. Returns the path of the copy, or null when none was needed or possible.
+// copy is kept, for UPGRADE_COPY_DAYS days. Returns the path of the copy, or null when none
+// was needed or possible.
 function copyBeforeUpgrade(db, path) {
   try {
     const has = (table) => Boolean(db.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
@@ -310,7 +349,7 @@ function copyBeforeUpgrade(db, path) {
     const row = has('settings') ? db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get() : null;
     const version = row ? Number(JSON.parse(row.value)) : 1;
     if (version >= SCHEMA_VERSION) return null;
-    const copy = `${path}.before-upgrade`;
+    const copy = upgradeCopyOf(path);
     rmSync(copy, { force: true });
     db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
     return copy;
@@ -321,12 +360,19 @@ function copyBeforeUpgrade(db, path) {
   }
 }
 
+// How long a removal waits for a download that is still reading before it gives up on
+// emptying the write-ahead log, and how often it looks again in that time.
+const FOLD_GIVE_UP_MS = 10 * 60_000;
+const FOLD_EVERY_MS = 250;
+
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const existed = path !== ':memory:' && existsSync(path);
   const db = new DatabaseSync(path);
   const copiedTo = existed ? copyBeforeUpgrade(db, path) : null;
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;');
+  // secure_delete: what is removed is overwritten with zeros in the file, not just marked as
+  // free space. It has to be asked for on every connection.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
   db.exec(SCHEMA);
   const stored = db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get();
   migrate(db, stored ? Number(JSON.parse(stored.value)) : SCHEMA_VERSION);
@@ -343,6 +389,36 @@ export function openDb(path) {
     let s = stmts.get(sql);
     if (!s) stmts.set(sql, (s = db.prepare(sql)));
     return s;
+  };
+  const getSetting = (key, fallback = null) => {
+    const row = prep('SELECT value FROM settings WHERE key = ?').get(key);
+    return row ? JSON.parse(row.value) : fallback;
+  };
+  const setSetting = (key, value) => {
+    prep('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
+  };
+  // The moment of an upgrade is written down next to the copy it made.
+  if (copiedTo) setSetting(UPGRADED_AT, Math.floor(Date.now() / 1000));
+  // A copy from an upgrade long ago goes whenever the database is opened.
+  else if (existed) removeUpgradeCopy(path, { upgradedAt: getSetting(UPGRADED_AT, null) });
+
+  // --- the write-ahead log after a removal -------------------------------------------------
+  // What is removed is overwritten in the file, but the write-ahead log next to it can still
+  // hold the pages from before. Folding the log into the file and emptying it leaves no
+  // second place where removed data sits. That cannot be done while something still reads
+  // from this database, such as an export that is being downloaded.
+  let closed = false;
+  let fold = { pending: false, failed: null };
+  let foldTimer = null;
+  const foldNow = () => {
+    if (path === ':memory:') return true;
+    try {
+      // busy is 1 when a reader on another connection kept the log from being emptied.
+      return prep('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy === 0;
+    } catch {
+      // A reader on this connection: "database table is locked".
+      return false;
+    }
   };
 
   return {
@@ -363,16 +439,43 @@ export function openDb(path) {
         throw err;
       }
     },
-    getSetting(key, fallback = null) {
-      const row = prep('SELECT value FROM settings WHERE key = ?').get(key);
-      return row ? JSON.parse(row.value) : fallback;
+    getSetting,
+    setSetting,
+    // Call this after anything is removed: it empties the write-ahead log, so the removed
+    // rows are in no file any more. True when that is done. While a download still reads,
+    // it tries again until the reader is finished, for at most giveUpMs; after that it
+    // says so once through onFail, and logState() keeps saying it until a later try works.
+    foldLog({ everyMs = FOLD_EVERY_MS, giveUpMs = FOLD_GIVE_UP_MS, onFail = (message) => console.error(`[warn] ${message}`) } = {}) {
+      clearTimeout(foldTimer);
+      foldTimer = null;
+      if (closed) return true;
+      if (foldNow()) {
+        fold = { pending: false, failed: null };
+        return true;
+      }
+      const until = Date.now() + giveUpMs;
+      fold = { pending: true, failed: fold.failed };
+      const again = () => {
+        foldTimer = null;
+        // Closing the database folds the log in as well.
+        if (closed) return;
+        if (foldNow()) fold = { pending: false, failed: null };
+        else if (Date.now() < until) (foldTimer = setTimeout(again, everyMs)).unref();
+        else {
+          fold = { pending: false, failed: Math.floor(Date.now() / 1000) };
+          onFail(`The write-ahead log of ${path} could not be emptied after a removal: something kept reading from the database. Removed rows may still be in that file until the next removal or restart.`);
+        }
+      };
+      (foldTimer = setTimeout(again, everyMs)).unref();
+      return false;
     },
-    setSetting(key, value) {
-      prep('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
-        key,
-        JSON.stringify(value),
-      );
+    // { pending, failed }: pending while a try is still waiting for a reader; failed is the
+    // time (epoch seconds) the last try gave up, or null.
+    logState: () => ({ ...fold }),
+    close() {
+      closed = true;
+      clearTimeout(foldTimer);
+      db.close();
     },
-    close: () => db.close(),
   };
 }

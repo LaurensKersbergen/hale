@@ -140,6 +140,18 @@ struct StatusView: View {
             }
             .font(.subheadline)
             .padding(.top, 16)
+
+            // Both open the server's own pages in the browser.
+            if let server = model.connection?.server {
+                HStack(spacing: 20) {
+                    Link("Privacy statement", destination: server.appendingPathComponent("privacy"))
+                    if let settings = URL(string: server.absoluteString + "/#/settings") {
+                        Link("Remove account and data", destination: settings)
+                    }
+                }
+                .font(.footnote)
+                .padding(.top, 20)
+            }
         }
         .padding(24)
         .confirmationDialog(
@@ -149,7 +161,7 @@ struct StatusView: View {
         ) {
             Button("Disconnect", role: .destructive) { model.disconnect() }
         } message: {
-            Text("Hale stops sending data. What is already on your server stays there.")
+            Text("Hale stops sending data. What is already on your server stays there. To remove it, choose Remove account and data.")
         }
     }
 }

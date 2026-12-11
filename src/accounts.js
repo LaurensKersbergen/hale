@@ -36,7 +36,9 @@ CREATE TABLE IF NOT EXISTS users (
   role     TEXT NOT NULL CHECK (role IN ('admin', 'member')),
   key_hash TEXT UNIQUE,                       -- empty for the admin, whose key is OWNER_KEY
   created  INTEGER NOT NULL,
-  removed  INTEGER
+  removed  INTEGER,
+  consent_at      INTEGER,                    -- when this person agreed to the storing of their health data
+  consent_version TEXT                        -- the version of the privacy statement they agreed to
 );
 CREATE TABLE IF NOT EXISTS invitations (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -123,8 +125,14 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   mkdirSync(dataDir, { recursive: true });
   const systemFile = join(dataDir, 'system.db');
   const sys = new DatabaseSync(systemFile);
-  sys.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  // secure_delete: a removed name, key hash or code is overwritten in the file, not just
+  // marked as free space.
+  sys.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;');
   sys.exec(SCHEMA);
+  // A list of people from before consent was recorded gets the two columns for it.
+  const userColumns = sys.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userColumns.includes('consent_at')) sys.exec('ALTER TABLE users ADD COLUMN consent_at INTEGER');
+  if (!userColumns.includes('consent_version')) sys.exec('ALTER TABLE users ADD COLUMN consent_version TEXT');
   const stmts = new Map();
   const prep = (sql) => {
     let s = stmts.get(sql);
@@ -135,6 +143,14 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   const all = (sql, ...p) => prep(sql).all(...p);
   const run = (sql, ...p) => prep(sql).run(...p);
   const seconds = (ms) => Math.floor(ms / 1000);
+  // Call this after anything is removed from the list: it folds the write-ahead log into the
+  // file and empties it, so what was removed is in neither. Nothing reads from this database
+  // across requests, so there is no reader to wait for.
+  const settle = () => {
+    try {
+      sys.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {}
+  };
 
   // Sessions of members are signed with a secret that only this server has. It is not made
   // from OWNER_KEY, so holding the admin's key is not enough to make a member's session.
@@ -213,11 +229,13 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         const row = db.get('SELECT hash FROM tokens WHERE id = ?', id);
         const done = base.revokeToken(id);
         if (row) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', row.hash, user.id);
+        settle();
         return done;
       },
       revokeAllTokens() {
         // Only the keys: what an agent got by signing in is listed here too, and ends elsewhere.
         for (const row of db.all('SELECT hash FROM tokens')) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', row.hash, user.id);
+        settle();
         return base.revokeAllTokens();
       },
       checkToken: (token) => base.checkToken(token),
@@ -228,6 +246,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         do code = randomCode(8);
         while (get('SELECT 1 AS x FROM token_index WHERE hash = ?', sha256(`pair:${code}`)));
         run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'pairing', ?)", sha256(`pair:${code}`), user.id, now + PAIRING_TTL_MS);
+        settle();
         return { code, expires_in: PAIRING_TTL_MS / 1000 };
       },
     };
@@ -240,6 +259,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       index: (hash, expires) => run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'token', ?) ON CONFLICT(hash) DO NOTHING", hash, user.id, expires * 1000),
       unindex(hashes) {
         for (const hash of hashes) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', hash, user.id);
+        settle();
       },
     });
   }
@@ -392,6 +412,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const parts = value.split('.');
       run('DELETE FROM ended_sessions WHERE expires <= ?', seconds(now));
       run('INSERT INTO ended_sessions (hash, expires) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING', sha256(value), Number(parts.length === 2 ? parts[0] : parts[2]));
+      settle();
       return true;
     },
 
@@ -423,7 +444,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // An address with too many wrong codes is refused before the code is looked at. Wrong
     // codes are counted per address; nobody's guessing takes away a code someone else is
     // about to use.
-    redeemPairing(code, name, now = Date.now(), client = 'unknown') {
+    //   allow(user)  false when this person may not get a send key now (no consent for health
+    //                data yet). The code is then kept, so it still works once they may.
+    redeemPairing(code, name, now = Date.now(), client = 'unknown', { allow = () => true } = {}) {
       if (pairingGate.blocked(client, now)) return { error: 'throttled' };
       const hash = sha256(`pair:${cleanCode(code)}`);
       const row = get("SELECT user_id, expires FROM token_index WHERE hash = ? AND kind = 'pairing'", hash);
@@ -433,7 +456,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         pairingGate.fail(client, now);
         return { error: 'invalid' };
       }
+      if (!allow(user)) return { error: 'consent' };
       run('DELETE FROM token_index WHERE hash = ?', hash);
+      settle();
       const handle = acquire(user);
       try {
         return handle.auth.createToken(cleanName(name) || 'iPhone', 'write');
@@ -520,6 +545,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const code = randomCode(INVITATION_LENGTH);
       const expires = seconds(now) + INVITATION_DAYS * 86400;
       const info = run('INSERT INTO invitations (code_hash, created, expires) VALUES (?, ?, ?)', sha256(`invite:${code}`), seconds(now), expires);
+      settle();
       return { id: Number(info.lastInsertRowid), code: code.match(/.{5}/g).join('-'), expires };
     },
 
@@ -536,7 +562,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     },
 
     deleteInvitation(id) {
-      return run('DELETE FROM invitations WHERE id = ?', Number(id)).changes > 0;
+      const done = run('DELETE FROM invitations WHERE id = ?', Number(id)).changes > 0;
+      settle();
+      return done;
     },
 
     // Joining: a valid code and a name make a new person, and the key they sign in with.
@@ -544,8 +572,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // An address with too many wrong codes is refused before the code is looked at. Only
     // wrong codes are counted, and the wrong codes of other addresses never refuse a right one.
     // Two people can ask for the same name; the second one gets a number after it.
-    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'invalid' }
-    join(code, name, client, now = Date.now()) {
+    // consent is the version of the privacy statement the person agreed to when they ticked
+    // the box for health data. Without it nobody joins, and it is stored with the moment.
+    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'consent' } | { error: 'invalid' }
+    join(code, name, client, now = Date.now(), { consent = null } = {}) {
       const own = joinGate.blocked(client, now);
       if (own) return { error: 'throttled', retryAfter: own };
       const clean = personName(name);
@@ -561,6 +591,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       // A name that cannot be used does not use the code up.
       if (!clean) return { error: 'name' };
       if (RESERVED_NAMES.has(nameKey(clean)) || nameKey(clean) === nameKey(admin().name)) return { error: 'reserved' };
+      // No consent does not use the code up either.
+      if (typeof consent !== 'string' || !consent) return { error: 'consent' };
       const key = `hale_u_${randomBytes(32).toString('base64url')}`;
       sys.exec('BEGIN IMMEDIATE');
       let id;
@@ -573,7 +605,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         const taken = new Set(listUsers().map((user) => nameKey(user.name)));
         let unique = clean;
         for (let n = 2; taken.has(nameKey(unique)); n++) unique = `${clean.slice(0, 40 - String(n).length - 1).trim()} ${n}`;
-        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created) VALUES (?, ?, 'member', ?, ?)", slug, unique, sha256(key), seconds(now)).lastInsertRowid);
+        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created, consent_at, consent_version) VALUES (?, ?, 'member', ?, ?, ?, ?)", slug, unique, sha256(key), seconds(now), seconds(now), consent.slice(0, 40)).lastInsertRowid);
         run('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', id, seconds(now), invitation.id);
         sys.exec('COMMIT');
       } catch (err) {
@@ -587,6 +619,22 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       // Their database exists from the first moment, so the list of people shows a size.
       acquire(user).release();
       return { key, user };
+    },
+
+    // How many people are on this server.
+    peopleCount: () => listUsers().length,
+
+    // When a person agreed to the storing of their health data, and to which version of the
+    // privacy statement: { at, version }, or null when there is no record of it.
+    consentOf(user) {
+      const row = user ? get('SELECT consent_at, consent_version FROM users WHERE id = ?', user.id) : null;
+      return row?.consent_at != null ? { at: row.consent_at, version: row.consent_version } : null;
+    },
+
+    // Writes down that a person who was here before consent was asked has now given it.
+    recordConsent(user, version, now = Date.now()) {
+      run('UPDATE users SET consent_at = ?, consent_version = ? WHERE id = ? AND removed IS NULL', seconds(now), String(version).slice(0, 40), user.id);
+      return api.consentOf(user);
     },
 
     // True when key is this member's own key.
@@ -609,12 +657,15 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const code = randomCode(INVITATION_LENGTH);
       const expires = seconds(now) + RESET_HOURS * 3600;
       run('INSERT INTO key_resets (user_id, code_hash, created, expires) VALUES (?, ?, ?, ?)', user.id, sha256(`reset:${code}`), seconds(now), expires);
+      settle();
       return { id: user.id, name: user.name, code: code.match(/.{5}/g).join('-'), expires };
     },
 
     // Takes back a code that was not used yet. True when there was one.
     withdrawReset(id) {
-      return run('DELETE FROM key_resets WHERE user_id = ? AND used_at IS NULL', Number(id)).changes > 0;
+      const done = run('DELETE FROM key_resets WHERE user_id = ? AND used_at IS NULL', Number(id)).changes > 0;
+      settle();
+      return done;
     },
 
     // Trades a reset code for a new key, made here and returned once. The old key stops
@@ -702,6 +753,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       run('DELETE FROM token_index WHERE user_id = ?', user.id);
       run('DELETE FROM key_resets WHERE user_id = ?', user.id);
       run('DELETE FROM key_changes WHERE user_id = ?', user.id);
+      // The name and the hash of the key are gone from the file and from the log next to it.
+      settle();
       const file = fileOf(user);
       const entry = open.get(user.id);
       if (entry) {

@@ -98,9 +98,12 @@ async function bootSeveral({ dataDir = mkdtempSync(join(tmpdir(), 'hale-oauth-')
   const base = `http://127.0.0.1:${server.address().port}`;
   const c = client(base);
   const admin = await c.signIn(OWNER_KEY);
+  // The admin agrees to the storing of their own health data, as the page asks of them once
+  // someone else is on the server. Without it the server stores and shows nothing for them.
+  assert.equal((await admin('/api/consent', { method: 'POST', body: { consent: true } })).status, 200);
   const member = async (name) => {
     const invitation = (await admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
-    const joined = await c.call('/api/join', { method: 'POST', body: { code: invitation.code, name } });
+    const joined = await c.call('/api/join', { method: 'POST', body: { code: invitation.code, name, consent: true } });
     assert.equal(joined.status, 201);
     const as = await c.signIn(joined.json.key);
     const id = (await admin('/api/admin/users')).json.users.find((u) => u.name === name).id;
@@ -115,6 +118,9 @@ async function bootSeveral({ dataDir = mkdtempSync(join(tmpdir(), 'hale-oauth-')
   };
   return { dataDir, accounts, base, ...c, admin, member, stop, close };
 }
+
+// The account route also says whether consent was given. These tests look at the rest.
+const noConsent = ({ consent, ...rest }) => rest;
 
 test('an agent finds out where to sign in, registers, and is told what the server supports', async () => {
   const s = await boot({ oauthRateLimit: { register: 100 } });
@@ -1110,7 +1116,7 @@ test('a lost key: the admin issues a one-time reset code and never a key; whoeve
     assert.equal((await s.mcp(made.json.code)).status, 401);
     // Until someone redeems it nothing changes for the member.
     assert.equal((await anna.as('/api/me')).status, 200);
-    assert.deepEqual((await anna.as('/api/me')).json, { name: 'Anna', role: 'member' });
+    assert.deepEqual(noConsent((await anna.as('/api/me')).json), { name: 'Anna', role: 'member' });
     assert.equal((await s.call('/api/login', { method: 'POST', body: { key: anna.key } })).status, 200);
     // Only a hash of the code is stored.
     let sys = new DatabaseSync(join(s.dataDir, 'system.db'), { readOnly: true });
@@ -1149,7 +1155,7 @@ test('a lost key: the admin issues a one-time reset code and never a key; whoeve
     // Her page says that the key was replaced, when and how. It is stored, so it is there
     // at every sign-in, whoever redeemed the code.
     const me = (await back('/api/me')).json;
-    assert.deepEqual(Object.keys(me).sort(), ['key_changes', 'key_replaced', 'name', 'role']);
+    assert.deepEqual(Object.keys(me).sort(), ['consent', 'key_changes', 'key_replaced', 'name', 'role']);
     assert.ok(me.key_replaced >= before && me.key_replaced <= before + 5);
     assert.deepEqual(me.key_changes, [{ at: me.key_replaced, how: 'reset' }]);
     assert.deepEqual((await (await s.signIn(redeemed.json.key))('/api/me')).json, me);
@@ -1161,7 +1167,7 @@ test('a lost key: the admin issues a one-time reset code and never a key; whoeve
     assert.equal((await s.mcp(agent.access_token)).status, 200);
     assert.equal((await s.call('/ingest', { method: 'POST', body: marked(5), headers: bearer(anna.send) })).status, 200);
     assert.equal((await ben.as('/api/me')).status, 200);
-    assert.deepEqual((await ben.as('/api/me')).json, { name: 'Ben', role: 'member' });
+    assert.deepEqual(noConsent((await ben.as('/api/me')).json), { name: 'Ben', role: 'member' });
     // Only a hash of the new key is stored.
     sys = new DatabaseSync(join(s.dataDir, 'system.db'), { readOnly: true });
     assert.equal(sys.prepare('SELECT key_hash FROM users WHERE id = ?').get(anna.id).key_hash, sha256(redeemed.json.key));
@@ -1342,7 +1348,7 @@ test('an install of one person has no route for reset codes or for changing a ke
     assert.equal(lost.status, 404);
     assert.match(lost.json.error, /owner key/);
     assert.equal((await s.owner('/api/account/key', { method: 'POST', body: { key: OWNER_KEY } })).status, 400);
-    assert.deepEqual((await s.owner('/api/me')).json, { name: 'Owner', role: 'admin' });
+    assert.deepEqual(noConsent((await s.owner('/api/me')).json), { name: 'Owner', role: 'admin' });
   } finally {
     s.close();
   }

@@ -22,9 +22,15 @@ import { createFailureGate, createRateLimiter } from '../src/ratelimit.js';
 const OWNER_KEY = 'test-owner-key-0123456789';
 const iso = (d) => new Date(d).toISOString().slice(0, 19) + '+00:00';
 const bearer = (t) => ({ authorization: `Bearer ${t}` });
+// What /api/me says about who is signed in. Next to it there is the record of consent and
+// nothing else; that record has tests of its own in launch.test.js.
+const nameAndRole = ({ name, role, ...rest }) => {
+  assert.deepEqual(Object.keys(rest), ['consent']);
+  return { name, role };
+};
 
 // A server with several people, on a data folder of its own.
-async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), app = {}, accounts: accountOptions = {} } = {}) {
+async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), app = {}, accounts: accountOptions = {}, adminConsent = true } = {}) {
   const accounts = openAccounts({ dataDir, ownerKey: OWNER_KEY, ...accountOptions });
   const secrets = createSecrets({ current: 'm'.repeat(40) });
   const server = createServer(createApp({ accounts, secrets, dataDir, trustProxy: false, ...app }));
@@ -51,10 +57,13 @@ async function boot({ dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-')), a
     return as;
   };
   const admin = await signIn(OWNER_KEY);
+  // The admin agrees to the storing of their own health data, as the page asks of them once
+  // someone else is on the server. Without it the server stores and shows nothing for them.
+  if (adminConsent) assert.equal((await admin('/api/consent', { method: 'POST', body: { consent: true } })).status, 200);
   // Invites and joins a member. Answers their key, their id and a way to call as them.
   const member = async (name) => {
     const invitation = (await admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
-    const joined = await call('/api/join', { method: 'POST', body: { code: invitation.code, name } });
+    const joined = await call('/api/join', { method: 'POST', body: { code: invitation.code, name, consent: true } });
     assert.equal(joined.status, 201);
     const as = await signIn(joined.json.key);
     const id = (await admin('/api/admin/users')).json.users.find((u) => u.name === name).id;
@@ -109,7 +118,7 @@ test('an install of one person keeps working after the upgrade: same file, same 
     assert.match(briefing.text, /4,?242/);
     // A browser that was signed in before the upgrade still is.
     assert.equal((await s.call('/api/status', { headers: { cookie: `hale_session=${session}` } })).status, 200);
-    assert.deepEqual((await s.admin('/api/me')).json, { name: 'Admin', role: 'admin' });
+    assert.deepEqual(nameAndRole((await s.admin('/api/me')).json), { name: 'Admin', role: 'admin' });
     // The data is where it always was, and nobody else has a folder.
     const file = new DatabaseSync(join(dataDir, 'hale.db'), { readOnly: true });
     assert.equal(file.prepare('SELECT COUNT(*) AS n FROM samples').get().n, 1);
@@ -132,7 +141,7 @@ test('a member joins with a code that works once, and gets a key and a file of t
     assert.equal((await s.call('/api/join', { method: 'POST', body: { code: 'AAAAA-AAAAA-AAAAA-AAAAA', name: 'Eve' } })).status, 401);
 
     // The name is shown, never used as a place on disk.
-    const joined = await s.call('/api/join', { method: 'POST', body: { code: invitation.code.toLowerCase(), name: '../../etc/passwd' } });
+    const joined = await s.call('/api/join', { method: 'POST', body: { code: invitation.code.toLowerCase(), name: '../../etc/passwd', consent: true } });
     assert.equal(joined.status, 201);
     assert.match(joined.json.key, /^hale_u_[A-Za-z0-9_-]{43}$/);
     const folders = readdirSync(join(s.dataDir, 'users'));
@@ -146,7 +155,7 @@ test('a member joins with a code that works once, and gets a key and a file of t
 
     // The key signs in; it is nowhere on disk in readable form.
     const as = await s.signIn(joined.json.key);
-    assert.deepEqual((await as('/api/me')).json, { name: '../../etc/passwd', role: 'member' });
+    assert.deepEqual(nameAndRole((await as('/api/me')).json), { name: '../../etc/passwd', role: 'member' });
     const sys = new DatabaseSync(join(s.dataDir, 'system.db'), { readOnly: true });
     const dump = JSON.stringify([sys.prepare('SELECT * FROM users').all(), sys.prepare('SELECT * FROM invitations').all(), sys.prepare('SELECT * FROM token_index').all()]);
     sys.close();
@@ -637,7 +646,7 @@ test('an install of one person answers under /api/v1 too, and has no admin route
       return { status: res.status, json: await res.json() };
     };
     assert.equal((await get('/api/v1/status')).status, 200);
-    assert.deepEqual((await get('/api/me')).json, { name: 'Owner', role: 'admin' });
+    assert.deepEqual(nameAndRole((await get('/api/me')).json), { name: 'Owner', role: 'admin' });
     assert.equal((await get('/api/admin/users')).status, 404);
     assert.equal((await get('/api/join', 'POST')).status, 404);
     assert.equal((await get('/api/account', 'DELETE')).status, 400);
@@ -676,7 +685,7 @@ test('wrong keys and wrong codes are slowed down per address, with Retry-After',
     assert.equal((await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Eve' } })).status, 429);
     assert.equal((await s.admin('/api/admin/invitations')).json.invitations.find((i) => i.id === invitation.id).used, false);
     // The person with the right code gets in from their own address.
-    assert.match(s.accounts.join(invitation.code, 'Eve', 'another address').key, /^hale_u_/);
+    assert.match(s.accounts.join(invitation.code, 'Eve', 'another address', Date.now(), { consent: '1' }).key, /^hale_u_/);
 
     // Removing an account asks for the key again. Wrong keys are counted. After too many the
     // right key from that address is refused too, and nothing is removed.
@@ -721,20 +730,20 @@ test('wrong tries in total never refuse a right key or code, and an address over
   try {
     const t0 = Date.now();
     const invite = () => accounts.createInvitation(t0).code;
-    const anna = accounts.join(invite(), 'Anna', 'home', t0);
+    const anna = accounts.join(invite(), 'Anna', 'home', t0, { consent: '1' });
     // A hundred wrong tries, each from another address: the total is reached for all three.
     for (let i = 0; i < 100; i++) {
       accounts.login('nope', `login ${i}`, t0);
-      accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', `join ${i}`, t0);
+      accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', `join ${i}`, t0, { consent: '1' });
       accounts.redeemPairing('WRONG234', 'x', t0, `pair ${i}`);
     }
     assert.equal(accounts.login('nope', 'new', t0).error, 'throttled');
-    assert.equal(accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', 'new', t0).error, 'throttled');
+    assert.equal(accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', 'new', t0, { consent: '1' }).error, 'throttled');
     assert.equal(accounts.redeemPairing('WRONG234', 'x', t0, 'new').error, 'throttled');
     // The right values still go through, from an address that guessed nothing.
     assert.ok(accounts.login(anna.key, 'home', t0).session);
     assert.ok(accounts.login(OWNER_KEY, 'home', t0).session);
-    assert.match(accounts.join(invite(), 'Ben', 'home', t0).key, /^hale_u_/);
+    assert.match(accounts.join(invite(), 'Ben', 'home', t0, { consent: '1' }).key, /^hale_u_/);
     const handle = accounts.acquireById(anna.user.id);
     const pairing = handle.auth.createPairing(t0).code;
     handle.release();
@@ -746,10 +755,10 @@ test('wrong tries in total never refuse a right key or code, and an address over
     for (let i = 0; i < 8; i++) assert.equal(accounts.login('nope', 'guesser', later).error, 'invalid');
     assert.deepEqual(accounts.login(anna.key, 'guesser', later + 1000), { error: 'throttled', retryAfter: 899 });
     assert.ok(accounts.login(anna.key, 'guesser', later + 15 * 60_000).session);
-    for (let i = 0; i < 5; i++) assert.equal(accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', 'guesser', later).error, 'invalid');
+    for (let i = 0; i < 5; i++) assert.equal(accounts.join('WRONG-WRONG-WRONG-WRONG', 'Eve', 'guesser', later, { consent: '1' }).error, 'invalid');
     const code = accounts.createInvitation(later).code;
-    assert.equal(accounts.join(code, 'Cas', 'guesser', later).error, 'throttled');
-    assert.match(accounts.join(code, 'Cas', 'guesser', later + 15 * 60_000).key, /^hale_u_/);
+    assert.equal(accounts.join(code, 'Cas', 'guesser', later, { consent: '1' }).error, 'throttled');
+    assert.match(accounts.join(code, 'Cas', 'guesser', later + 15 * 60_000, { consent: '1' }).key, /^hale_u_/);
   } finally {
     accounts.close();
     rmSync(dataDir, { recursive: true, force: true });
@@ -799,7 +808,7 @@ test('only so many databases stay open, and all are closed when the server stops
     await new Promise((r) => setTimeout(r, 50));
     assert.ok(s.accounts.openCount() <= 3, `open: ${s.accounts.openCount()}`);
     // A database that was closed is opened again when its person comes back.
-    assert.deepEqual((await people[0].as('/api/me')).json, { name: 'A', role: 'member' });
+    assert.deepEqual(nameAndRole((await people[0].as('/api/me')).json), { name: 'A', role: 'member' });
     assert.equal((await people[0].as('/api/status')).status, 200);
     assert.equal((await s.admin('/api/admin/users')).json.users.length, 6);
     // A download in progress keeps its database open until it is done.
@@ -1006,7 +1015,7 @@ test('a name is plain text of 1 to 40 characters, and no two people share one', 
   const s = await boot();
   try {
     const invitation = (await s.admin('/api/admin/invitations', { method: 'POST', body: {} })).json;
-    const join = (name, code = invitation.code) => s.call('/api/join', { method: 'POST', body: { code, name } });
+    const join = (name, code = invitation.code) => s.call('/api/join', { method: 'POST', body: { code, name, consent: true } });
     // Not text, empty, only characters that do not show, too long: asked again, never a crash.
     for (const name of [{ toString: 1 }, 7, ['Anna'], null, '', '   ', '\u202e\u200b', 'x'.repeat(41)]) {
       const res = await join(name);
@@ -1166,7 +1175,7 @@ test('the commands: users, invite and remove-user, and a member using their own 
     assert.match(shown.out, /works once, for 7 days/);
     assert.match(shown.out, /Code +[A-Z0-9-]{23}\n/);
 
-    const joined = (await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Anna' } })).json;
+    const joined = (await s.call('/api/join', { method: 'POST', body: { code: invitation.code, name: 'Anna', consent: true } })).json;
     await s.call('/ingest', { method: 'POST', body: marked(734561), headers: bearer((await (await s.signIn(joined.key))('/api/tokens', { method: 'POST', body: { scope: 'write' } })).json.token) });
 
     const list = await hale(['users']);

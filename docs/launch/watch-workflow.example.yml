@@ -1,0 +1,42 @@
+# An example, not an active workflow. To use it, copy it to .github/workflows/watch.yml in a
+# repository of your own and set, under Settings > Secrets and variables > Actions:
+#   variable  HALE_URL    the public address of your Hale server
+#   secret    ALERT_URL   optional: where the one-line report is posted
+#
+# It runs scripts/watch.sh, which asks /healthz and fails the run when the server does not
+# answer. GitHub then sends its usual e-mail about a failed run to whoever owns the workflow.
+#
+# OWNER_KEY is left out on purpose. That key opens everything on the server, health data
+# included, and a secret stored at GitHub is one more place it can leak from. Run the check
+# with the key from a machine of your own (docs/launch/monitoring.md). If you add it here
+# anyway, add it as a secret and pass it in "env" like ALERT_URL.
+name: Watch Hale
+
+on:
+  schedule:
+    # Every 15 minutes, in UTC. GitHub may start a scheduled run late.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-hale
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    name: Is Hale up?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/watch.sh
+          sparse-checkout-cone-mode: false
+      - name: Ask the server
+        env:
+          HALE_URL: ${{ vars.HALE_URL }}
+          ALERT_URL: ${{ secrets.ALERT_URL }}
+        run: sh scripts/watch.sh
