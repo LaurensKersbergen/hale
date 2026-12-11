@@ -299,7 +299,7 @@ const commands = {
       const gb = (n) => (n == null ? 'unknown' : `${(n / 1073741824).toFixed(2)} GB`);
       console.log(table([
         ['Version', `${h.version}, schema ${h.schema_version}, up ${Math.round(h.uptime_seconds / 3600)} h, ${h.memory_mb} MB memory`],
-        ['Disk', h.disk ? `${Math.round(h.disk.used * 100)}% used, ${gb(h.disk.free_bytes)} free of ${gb(h.disk.total_bytes)}` : 'unknown'],
+        ['Disk', h.disk?.used != null ? `${Math.round(h.disk.used * 100)}% used, ${gb(h.disk.free_bytes)} free of ${gb(h.disk.total_bytes)}` : 'unknown'],
         ['Database', h.database ? `${size(h.database.bytes ?? 0)}, ${num(h.database.readings)} readings, ${size(h.database.raw_bytes)} of stored payloads` : 'unknown'],
         ['Deliveries', h.providers.map((p) => `${p.provider} ${p.disconnected ? 'disconnected' : p.quiet ? 'QUIET' : p.failing ? 'FAILING' : `ok ${ago(p.last_ok)}`}`).join(', ') || 'none yet'],
         ['Background', h.jobs.filter((j) => j.status === 'running').map((j) => `${j.name} (${num(j.done)} days done)`).join(', ') || 'nothing running'],

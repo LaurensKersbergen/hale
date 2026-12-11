@@ -7,7 +7,7 @@ import { createApp, VERSION } from './src/app.js';
 import { startScheduler } from './src/scheduler.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
-import { dropPrivileges } from './src/privileges.js';
+import { dropPrivileges, railwayWithoutVolume } from './src/privileges.js';
 import * as logger from './src/log.js';
 
 // On Railway the data folder is the attached volume, and the public address is known.
@@ -22,7 +22,7 @@ process.umask(0o077);
 
 // Without a volume everything Hale stores is gone at the next deploy. That is not a state to
 // run in quietly: the deploy fails, and the reason is the first line of its log.
-if (process.env.RAILWAY_ENVIRONMENT && !process.env.RAILWAY_VOLUME_MOUNT_PATH && process.env.HALE_ALLOW_EPHEMERAL !== '1') {
+if (railwayWithoutVolume(process.env, dataDir) && process.env.HALE_ALLOW_EPHEMERAL !== '1') {
   logger.error('No volume is attached to this service, so nothing Hale stores would survive the next deploy. Attach a volume mounted at /data and deploy again. To run without one anyway, set HALE_ALLOW_EPHEMERAL=1.');
   process.exit(1);
 }
