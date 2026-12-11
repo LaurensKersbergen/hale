@@ -140,7 +140,7 @@ curl -X POST https://<your-address>/ingest/<send-key> \
 
 The metrics are `sleep`, `steps`, `exercise_min`, `vo2max`, `hrv`, `resting_hr`, and optionally `weight`, `body_fat` and `waist`. The full format is in `https://<your-address>/openapi.json`, so an agent can write the script for you. The reply says what was received and warns about anything it skipped. Sending the same period again is safe.
 
-Hale does not fetch from Garmin, Oura, Whoop or other services itself, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
+**Fitbit** is the one service Hale fetches from itself, every hour, through the Google Health API: [`docs/fitbit.md`](docs/fitbit.md) has the setup. It has never been run against Google's servers, so expect to correct a detail on first use. Hale does not fetch from Garmin, Oura, Whoop or other services, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
 
 ## Your data, in and out
 
