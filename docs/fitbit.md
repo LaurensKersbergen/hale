@@ -32,7 +32,7 @@ Open the **Google Health app** on your phone and sign in with the Google account
    node hale connect fitbit
    ```
 
-   Open the address it prints, sign in, and allow the three kinds of data (activity, health measurements, sleep). You land on a page of your own Hale that says it worked. The first fetch starts right away.
+   Open the address it prints in the browser where you are signed in to Hale (only that browser can finish the sign-in). It takes you to Google: sign in, and allow the three kinds of data (activity, health measurements, sleep). You land on a page of your own Hale that says it worked. The first fetch starts right away.
 
 `node hale connect fitbit` builds the redirect address from the server it talks to. For a Hale on Railway, run it with `HALE_URL` set to the public address, or set `PUBLIC_URL` on the server.
 

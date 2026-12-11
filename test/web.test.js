@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDb } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { createApp } from '../src/app.js';
+import { openAccounts } from '../src/accounts.js';
 import { ingest } from '../src/ingest.js';
 import { createSecrets, newKey } from '../src/secrets.js';
 import { demoPayload } from '../scripts/demo.js';
@@ -176,6 +179,93 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
   });
 
   await t.test('the console stayed clean', () => assert.deepEqual(problems, []));
+});
+
+test('several people: the admin invites, a member joins and sees only their own place', { skip: skip || false }, async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'hale-web-'));
+  const accounts = openAccounts({ dataDir, ownerKey: KEY });
+  const server = createServer(createApp({ accounts, dataDir, secrets: createSecrets({ current: newKey() }), trustProxy: false }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const adminContext = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+  const memberContext = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  t.after(async () => {
+    await adminContext.close();
+    await memberContext.close();
+    await new Promise((r) => server.close(r));
+    accounts.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const problems = [];
+  const watch = (page) => {
+    page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(m.text()));
+    page.on('pageerror', (e) => problems.push(String(e)));
+  };
+
+  const admin = await adminContext.newPage();
+  watch(admin);
+  let link = null;
+  await t.test('the admin sees People in Settings and makes an invitation', async () => {
+    await admin.goto(`${base}/#key=${KEY}`);
+    await admin.getByRole('button', { name: 'Skip setup' }).click();
+    await admin.goto(`${base}/#/settings`);
+    await admin.getByRole('heading', { name: 'People' }).waitFor();
+    await admin.locator('#invite').click();
+    await admin.getByText('It works once, for 7 days').waitFor();
+    const fields = await admin.locator('dialog .field-box code').allInnerTexts();
+    assert.match(fields[0], /^[A-Z0-9]{5}(-[A-Z0-9]{5}){3}$/);
+    assert.equal(fields[1], `${base}/#join=${fields[0]}`);
+    link = fields[1];
+    await admin.getByRole('button', { name: 'Close' }).click();
+    await admin.getByText('Invitation, not used yet').waitFor();
+  });
+
+  const member = await memberContext.newPage();
+  await t.test('the invited person joins, is told to save the key, and signs in with it', async () => {
+    await member.goto(link);
+    await member.waitForSelector('#join-name');
+    assert.equal(await member.inputValue('#join-code'), link.split('#join=')[1]);
+    assert.equal(new URL(member.url()).hash, '', 'the code is taken out of the address bar');
+    watch(member);
+    await member.fill('#join-name', 'Mila');
+    await member.getByRole('button', { name: 'Join' }).click();
+    await member.getByText('Save this key now.').waitFor();
+    const key = await member.locator('.field-box code').innerText();
+    assert.match(key, /^hale_u_[A-Za-z0-9_-]{43}$/);
+    assert.equal(await member.locator('#key-continue').isDisabled(), true, 'no way on before the key is saved');
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await member.check('#key-saved');
+    await member.locator('#key-continue').click();
+    await member.waitForSelector('.shell');
+    // Signing out and in again with the key works too.
+    await memberContext.clearCookies();
+    await member.goto(base + '/');
+    await member.fill('#owner-key', key);
+    await member.click('button[type=submit]');
+    await member.waitForSelector('.shell');
+  });
+
+  await t.test('a member has no People part, and can remove their own account', async () => {
+    await member.getByRole('button', { name: 'Skip setup' }).click();
+    await member.goto(`${base}/#/settings`);
+    await member.getByText('Signed in as Mila').waitFor();
+    assert.equal(await member.getByRole('heading', { name: 'People' }).count(), 0);
+    assert.equal(await member.locator('#remove-account').count(), 1);
+    assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+  });
+
+  await t.test('the admin sees the new person and removes them after a confirmation', async () => {
+    await admin.reload();
+    await admin.getByText('Mila').waitFor();
+    assert.equal(await admin.getByText('Invitation, not used yet').count(), 0);
+    admin.once('dialog', (d) => d.accept());
+    await admin.getByRole('button', { name: 'Remove Mila' }).click();
+    await admin.getByText('Mila was removed.').waitFor();
+    await member.reload();
+    await member.waitForSelector('#owner-key');
+  });
+
+  await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/401/.test(p)), []));
 });
 
 test.after(() => browser?.close());

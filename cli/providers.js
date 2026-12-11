@@ -27,8 +27,10 @@ export default function commands(h) {
         fitbit('connect');
         const c = await api(`${ROUTE}/connect`, { method: 'POST' });
         if (asJson) return console.log(JSON.stringify(c));
-        console.log(`Open this address in a browser and sign in with the Google account your Fitbit uses:\n\n  ${c.url}\n`);
-        console.log(`The link works once, for ten minutes. Google sends you back to ${c.redirect_uri},\nwhich must be listed as a redirect URI of your OAuth client.`);
+        // The sign-in at Google has to start in the browser where you are signed in to Hale:
+        // only that browser may finish it. So this prints a link to Hale, not to Google.
+        console.log(`Open this address in the browser where you are signed in to Hale. It takes you to Google;\nsign in there with the Google account your Fitbit uses:\n\n  ${c.start}\n`);
+        console.log(`Google sends you back to ${c.redirect_uri},\nwhich must be listed as a redirect URI of your OAuth client.`);
       },
 
       async fetch() {

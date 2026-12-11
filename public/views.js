@@ -4,7 +4,7 @@ import { lineChart, timeOf } from './chart.js';
 // deliveries, data, which source counts, the profile, keeping and leaving, Fitbit and the
 // server itself. app.js hands in its own helpers, so every request goes through the same
 // `api` (cookie session, same origin) and every element is built the same way.
-export function createViews({ h, api, num, plural, ago, state, refresh, addCleanup }) {
+export function createViews({ h, api, num, plural, ago, copyField, openDialog, state, refresh, addCleanup }) {
   // ---------------------------------------------------------------- helpers
 
   const kindName = (code) => code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
@@ -421,6 +421,78 @@ export function createViews({ h, api, num, plural, ago, state, refresh, addClean
     );
   }
 
+  // ------------------------------------------------------------------ people
+
+  // For the admin of a server with several people: who is here, inviting and removing.
+  // The server tells an admin how many people it has; that is how this part knows to show.
+  function peopleSection() {
+    if (!state.health?.server) return null;
+    const note = h('p', { cls: 'muted small', role: 'status', 'aria-live': 'polite' });
+    const body = lazy(
+      async () => {
+        const [{ users }, { invitations }] = await Promise.all([api('/api/admin/users'), api('/api/admin/invitations')]);
+        return { users, invitations };
+      },
+      ({ users, invitations }, reload) => {
+        const act = async (button, work) => {
+          button.disabled = true;
+          try {
+            await work();
+            reload();
+          } catch (err) {
+            note.textContent = err.message;
+            button.disabled = false;
+          }
+        };
+        const people = users.map((u) => {
+          const remove = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Remove ${u.name}` }, 'Remove');
+          remove.addEventListener('click', () => {
+            if (!confirm(`Remove ${u.name}? Their account and everything stored for them is deleted. This cannot be undone.`)) return;
+            act(remove, async () => {
+              await api('/api/admin/users', { method: 'DELETE', body: { id: u.id } });
+              note.textContent = `${u.name} was removed.`;
+            });
+          });
+          return row(
+            [
+              h('div', { cls: 'setting-name' }, u.name, u.role === 'admin' && h('span', { cls: 'badge' }, 'Admin')),
+              h('div', { cls: 'setting-sub' }, `Joined ${dayText(new Date(u.created * 1000).toISOString().slice(0, 10))} · last delivery ${ago(u.last_delivery)} · ${bytes(u.bytes)}`),
+            ],
+            u.role === 'member' && remove,
+          );
+        });
+        const open = invitations.filter((i) => !i.used && !i.expired).map((i) => {
+          const withdraw = h('button', { cls: 'btn btn-small', type: 'button' }, 'Withdraw');
+          withdraw.addEventListener('click', () => act(withdraw, () => api('/api/admin/invitations', { method: 'DELETE', body: { id: i.id } })));
+          const daysLeft = Math.max(1, Math.ceil((i.expires - Date.now() / 1000) / 86400));
+          return row([h('div', { cls: 'setting-name' }, 'Invitation, not used yet'), h('div', { cls: 'setting-sub' }, `Made ${ago(i.created)} · works for ${plural(daysLeft, 'more day')}`)], withdraw);
+        });
+        const invite = h('button', { cls: 'btn btn-primary', type: 'button', id: 'invite' }, 'Invite someone');
+        invite.addEventListener('click', async () => {
+          invite.disabled = true;
+          try {
+            const made = await api('/api/admin/invitations', { method: 'POST', body: {} });
+            openDialog(
+              'Invitation',
+              h('div', { cls: 'stack' },
+                h('p', {}, 'Give this code or link to one person. It works once, for 7 days, and is shown only now.'),
+                copyField('Code', made.code),
+                copyField('Link', made.link),
+                h('p', { cls: 'muted small' }, 'They choose a name and get a key of their own. You will see that they joined, not what they store.'),
+              ),
+              { onClose: reload },
+            );
+          } catch (err) {
+            note.textContent = err.message;
+          }
+          invite.disabled = false;
+        });
+        return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, people, open), h('div', {}, invite));
+      },
+    );
+    return section('People', 'Everyone has a database of their own. You see who is here and how much room they take, never their data.', body, note);
+  }
+
   // ------------------------------------------------------------------ Fitbit
 
   function fitbitSection() {
@@ -480,5 +552,5 @@ export function createViews({ h, api, num, plural, ago, state, refresh, addClean
     return section('Fitbit', 'Hale can fetch from your Fitbit account itself, through Google.', body);
   }
 
-  return { attention, renderData, renderSources, profileSection, keepingSection, serverSection, fitbitSection };
+  return { attention, renderData, renderSources, profileSection, keepingSection, serverSection, peopleSection, fitbitSection };
 }

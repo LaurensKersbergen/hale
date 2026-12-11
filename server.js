@@ -1,13 +1,13 @@
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
-import { dbFile, openDb } from './src/db.js';
-import { createAuth, loadOwnerKey } from './src/auth.js';
+import { loadOwnerKey } from './src/auth.js';
+import { openAccounts } from './src/accounts.js';
 import { createSecrets, loadMasterKeys, weakKey } from './src/secrets.js';
 import { createApp, VERSION } from './src/app.js';
 import { startScheduler } from './src/scheduler.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
-import { dropPrivileges, railwayWithoutVolume } from './src/privileges.js';
+import { dropPrivileges, railwayWithoutVolume, trustsProxy } from './src/privileges.js';
 import * as logger from './src/log.js';
 
 // On Railway the data folder is the attached volume, and the public address is known.
@@ -40,25 +40,38 @@ if (production && process.env.OWNER_KEY) {
   }
 }
 
-const db = openDb(dbFile(dataDir, process.env.HALE_USER || 'default'));
-if (db.copiedTo) logger.info(`This database comes from an older version. A copy from before the upgrade is at ${db.copiedTo}`);
 const owner = loadOwnerKey(dataDir);
 const secrets = createSecrets(loadMasterKeys(dataDir));
-const resealed = secrets.reseal(db);
-if (resealed) logger.info(`Master key replaced: ${resealed} stored credential(s) re-encrypted. MASTER_KEY_PREVIOUS can be removed now.`);
+// Everyone on this server, each with a database of their own. The holder of the owner key
+// is the admin, and their database is the one in the data folder itself, as before.
+const accounts = openAccounts({
+  dataDir,
+  ownerKey: owner.key,
+  adminUser: process.env.HALE_USER || 'default',
+  maxOpen: Number(process.env.MAX_OPEN_DATABASES) || 16,
+  // Runs whenever a person's database is opened.
+  onOpen(db) {
+    if (db.copiedTo) logger.info(`A database comes from an older version. A copy from before the upgrade is at ${db.copiedTo}`);
+    const resealed = secrets.reseal(db);
+    if (resealed) logger.info(`Master key replaced: ${resealed} stored credential(s) re-encrypted. MASTER_KEY_PREVIOUS can be removed now.`);
+  },
+});
 const app = createApp({
-  db,
-  auth: createAuth(db, owner.key),
+  accounts,
   secrets,
   publicUrl,
   dataDir,
   iosAppUrl: process.env.IOS_APP_URL || null,
+  // Behind a proxy the caller's address is in a header. Anyone can write that header, so it
+  // is only believed when the server is told a proxy is there, or runs on Railway, where one
+  // always is. TRUST_PROXY=0 turns it off.
+  trustProxy: trustsProxy(process.env),
 });
 
-const scheduler = startScheduler({ db, secrets, log: (line) => logger.warn(line) });
+const scheduler = startScheduler({ people: accounts, secrets, log: (line) => logger.warn(line) });
 // Day values that are new in this version, for readings stored before it. In slices, so the
-// server answers its health check meanwhile.
-startJob('day values for stored readings', backfillSteps(db));
+// server answers its health check meanwhile. One person after the other.
+accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id }).finished).catch(() => {});
 
 const server = createServer(app);
 server.requestTimeout = 120_000;
@@ -77,7 +90,7 @@ server.listen(port, host, () => {
 const stop = () => {
   scheduler.stop();
   server.close(() => {
-    db.close();
+    accounts.close();
     process.exit(0);
   });
   setTimeout(() => process.exit(0), 3000).unref();
