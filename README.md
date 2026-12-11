@@ -120,7 +120,7 @@ Or open the web page: it shows the same focus and pillars.
 ## Where the measurements come from
 
 - **Apple Health, through the iPhone app.** The app reads what Health holds, which includes what an Apple Watch records and what other apps write into Health. Many wearables can do that through their own app; whether yours does is a setting in that app.
-- **A Health export.** *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser; only the pillar measurements are uploaded. `node hale import export.zip` does the same from a terminal.
+- **A Health export.** *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser and every reading in it is uploaded, your whole history at once. `node hale import export.zip` does the same from a terminal. `node hale replay` reads the payloads your sources sent once more, for when the way Hale reads them has improved.
 - **Anything else, through a send link.** Under *Connections › Other source*, or with `node hale source <name>`, you get a link that a script, an automation or another device can post measurements to:
 
 ```bash
