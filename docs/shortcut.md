@@ -6,6 +6,8 @@ The iPhone app in [`ios/`](../ios) is the easy way to sync. This page is for whe
 
 In Hale, open *Connections › Other source*, name it "Shortcut" and copy the send link. Or run `node hale source Shortcut`. The link can only send data.
 
+If you turned off *Allow links with a key in them* (or ran `node hale key-links off`), a send link answers `403`. Hale then shows an address and an `Authorization` header instead of a link. In the shortcut, set the address of *Get Contents of URL* to `https://<your-address>/ingest`, without the key, and add a header under *Headers*: name `Authorization`, value `Bearer <your send key>`. A shortcut built before you turned the setting off needs the same change. The iPhone app already sends its key this way.
+
 ## 2. Build the shortcut
 
 1. For each measurement, add the action *Find Health Samples* with the filter *Start Date is in the last 3 days*.

@@ -20,7 +20,8 @@ const USAGE = `Usage: node hale <command>
   pair                        show the code that pairs an iPhone, and wait for it
   agent [name]                show the address an agent signs in at; with a name, create a
                               key for an agent that cannot sign in (the older way)
-  key-links [on|off]          show or set whether a key may be part of a link
+  key-links [on|off]          show or set whether a key may be part of a link (agent links
+                              and send links alike)
   source [name]               create the link any other source sends measurements through
   links                       list what is connected
   revoke <id>                 remove a source or an agent (the id from "links")
@@ -217,15 +218,22 @@ const commands = {
     }
     if (asJson) return console.log(JSON.stringify({ key_in_link: setting }));
     console.log(setting === 'off'
-      ? 'Links with a key in them are turned off. A key works in an Authorization header only.'
+      ? 'Links with a key in them are turned off, agent links and send links alike. A key works in an Authorization header only.'
       : 'Links with a key in them work. Such a key shows up in the request logs of whoever hosts this server; "node hale key-links off" turns them off.');
   },
 
   async source() {
     const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Source', scope: 'write' } });
     const s = await api('/api/status');
-    const links = { link: `${s.base_url}/ingest/${t.token}`, openapi: `${s.base_url}/openapi.json` };
-    if (asJson) return console.log(JSON.stringify({ ...t, ...links }));
+    const inLink = s.key_in_link !== 'off';
+    const links = { ...(inLink ? { link: `${s.base_url}/ingest/${t.token}` } : {}), ingest_url: `${s.base_url}/ingest`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
+    if (asJson) return console.log(JSON.stringify({ ...t, ...links, key_in_link: s.key_in_link }));
+    if (!inLink) {
+      console.log(`Send key for ${t.name}. It can only send, and it is shown once.\n`);
+      console.log('Links with a key in them are turned off, so it works in an Authorization header only.\n');
+      console.log(table([['Address', links.ingest_url], ['Authorization header', links.authorization]]));
+      return console.log(`\nPOST measurements to the address as JSON, with that header. The format, with an example, is in ${links.openapi}`);
+    }
     console.log(`Send link for ${t.name}. It can only send, and it is shown once.\n\n  ${links.link}\n`);
     console.log(`POST measurements to it as JSON. The format, with an example, is in ${links.openapi}`);
   },

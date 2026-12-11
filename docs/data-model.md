@@ -20,7 +20,7 @@ One SQLite file per person. The admin's file is `data/hale.db`; everyone who joi
 | `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `window_start`, `window_end`, `error`, `raw_id` |
 | `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`). Parsing can be redone from it |
 | `connections` | An account at a provider that Hale fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
-| `tokens`, `settings` | Keys of agents and sources (hashed), and settings. `key_in_link` (`on` unless set to `off`) says whether a key may be part of a link |
+| `tokens`, `settings` | Keys of agents and sources (hashed), and settings. `key_in_link` (`on` unless set to `off`) says whether a key may be part of a link, an agent link or a send link |
 | `oauth_grants` | An agent this person approved through OAuth sign-in: `client_id`, `client_name` (what the app called itself), `resource` (the MCP address its tokens are for), `scope` (`read`), `created`, `last_used` |
 | `oauth_tokens` | The tokens of a grant: `hash` (SHA-256, never the token), `grant_id`, `kind` (`access` or `refresh`), `expires`, `spent` (when a refresh token was traded in) |
 
@@ -34,7 +34,7 @@ Rules that keep the numbers honest:
 
 ## What a source can send
 
-`POST /ingest/<send-key>` (or `/ingest` with `Authorization: Bearer <send-key>`), JSON. Every part is optional. Sending the same thing again is safe.
+`POST /ingest/<send-key>` (or `/ingest` with `Authorization: Bearer <send-key>`, the only way once links with a key in them are turned off), JSON. Every part is optional. Sending the same thing again is safe.
 
 ```json
 {
@@ -96,7 +96,7 @@ How a request finds its database: a session cookie names the person; an agent ke
 
 Removing a person (`DELETE /api/admin/users` by the admin, `DELETE /api/account` by the person) deletes their folder and their rows in `token_index`, and empties the name and key hash in `users`. The row itself stays so the id is not handed out again. Keys made on an install from before this version are put in `token_index` at the first start; nothing else is migrated. The same happens at every start for keys and OAuth tokens that are in a file but not in the index, which is what makes a file put back from a backup work again.
 
-A member who lost their key gets a new one from the admin (`POST /api/admin/users/key`): the `key_hash` in `users` is replaced. Sessions are signed over that hash, so the old ones end with it. The member's file is not opened.
+A member who lost their key gets a reset code from the admin (`POST /api/admin/users/reset`), kept as a hash in `key_resets` for 24 hours. Redeeming it (`POST /api/reset`) replaces the `key_hash` in `users` with that of a key the server makes and shows once. Sessions are signed over that hash, so the old ones end with it. Every replacement gets a row in `key_changes` (when, and `reset` or `self`), which the member sees in `/api/me`. A member changes their own key with `POST /api/account/key`. The member's file is not opened.
 
 **The limit.** This separates accounts from each other, the admin's included. It does not protect against whoever runs the server: the files in `data/` are ordinary SQLite files, readable by anyone with access to the disk or to a copy of it, and the master key next to them opens the stored provider sign-ins.
 
