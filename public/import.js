@@ -1,7 +1,10 @@
 // Reads an Apple Health export (export.zip, or the export.xml inside it)
-// entirely on this device and keeps only the handful of record types the
-// server uses. Runs in the browser and, for tests, in Node.
+// entirely on this device. Every quantity reading, the sleep and mindful sessions and the
+// workouts are kept, in the units the server stores them in. Runs in the browser and,
+// for tests, in Node.
 
+// The nine kinds the briefing is built on. They go to the server exactly as the export has
+// them, so the day values stay what they were before everything else was imported too.
 export const WANTED_TYPES = new Set([
   'HKQuantityTypeIdentifierStepCount',
   'HKQuantityTypeIdentifierAppleExerciseTime',
@@ -112,13 +115,140 @@ function attributes(text) {
   return out;
 }
 
-// Streams through the XML and calls back with the records that matter.
-// The export has millions of rows; only the tag attributes are inspected.
-export async function parseExport(stream, { onSample, onWorkout, onProgress } = {}) {
+const QUANTITY = 'HKQuantityTypeIdentifier';
+const MINDFUL = 'HKCategoryTypeIdentifierMindfulSession';
+
+// "HKQuantityTypeIdentifierHeartRate" -> "HeartRate": the name the totals count by.
+const shortName = (type) => type.replace(/^HK(?:Quantity|Category|Data)TypeIdentifier/, '');
+
+// Units the server keeps its kinds in (src/registry.js), by the kinds whose unit is not the
+// obvious one. This file also runs in the browser, so it cannot import the registry.
+const IN_CM = new Set(['Height', 'WaistCircumference', 'WalkingStepLength', 'RunningVerticalOscillation'].map((n) => QUANTITY + n));
+const IN_KG = new Set(['BodyMass', 'LeanBodyMass'].map((n) => QUANTITY + n));
+const IN_MINUTES = new Set(['AppleExerciseTime', 'AppleStandTime', 'AppleMoveTime', 'TimeInDaylight'].map((n) => QUANTITY + n));
+const BREATHS = QUANTITY + 'RespiratoryRate';
+const CADENCE = QUANTITY + 'CyclingCadence';
+const GLUCOSE = QUANTITY + 'BloodGlucose';
+
+// unit in the export -> [factor, unit of the kind]. Anything not listed passes through.
+const FACTORS = {
+  km: [1000, 'm'], mi: [1609.344, 'm'], yd: [0.9144, 'm'], ft: [0.3048, 'm'], in: [2.54, 'cm'],
+  kJ: [1 / 4.184, 'kcal'], Cal: [1, 'kcal'],
+  mL: [1, 'ml'], L: [1000, 'ml'], fl_oz_us: [29.5735, 'ml'], fl_oz_imp: [28.4131, 'ml'],
+  'km/hr': [1 / 3.6, 'm/s'], 'mi/hr': [0.44704, 'm/s'],
+  dBASPL: [1, 'dB'], 'kcal/hr·kg': [1, 'kcal/hr/kg'],
+};
+
+// A reading in the unit of its kind. Returns { value, unit }; an unknown unit is passed through.
+export function convertUnit(type, value, unit) {
+  const same = { value, unit };
+  if (unit === '%') return { value: value * 100, unit: '%' };
+  if (unit === 'degF') return { value: ((value - 32) * 5) / 9, unit: 'degC' };
+  if (unit === 'count/min') return { value, unit: type === BREATHS ? '/min' : type === CADENCE ? 'rpm' : 'bpm' };
+  if (unit === 'mg/dL' && type === GLUCOSE) return { value: value / 18.0156, unit: 'mmol/L' };
+  if (unit === 'lb') return IN_KG.has(type) ? { value: value * 0.45359237, unit: 'kg' } : same;
+  if (unit === 'hr' || unit === 's') return IN_MINUTES.has(type) ? { value: unit === 'hr' ? value * 60 : value / 60, unit: 'min' } : same;
+  // Lengths of a body are kept in cm, distances in m.
+  if (IN_CM.has(type) && (unit === 'ft' || unit === 'm')) return { value: unit === 'ft' ? value * 30.48 : value * 100, unit: 'cm' };
+  const f = FACTORS[unit];
+  return f ? { value: value * f[0], unit: f[1] } : same;
+}
+
+// The export writes dates as "2026-11-20 08:00:00 +0100".
+function epochMs(text) {
+  const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-])(\d\d)(\d\d)$/.exec(text || '');
+  return m ? Date.parse(`${m[1]}T${m[2]}${m[3]}${m[4]}:${m[5]}`) : NaN;
+}
+
+// "<<HKDevice: 0x6000>, name:Apple Watch, manufacturer:Apple Inc., model:Watch, hardware:Watch7,5, software:10.1>"
+// The hardware id holds a comma, so fields are cut at the next known "key:" and not at commas.
+const DEVICE_KEY = '(?:name|manufacturer|model|hardware|software|localIdentifier|UDIDeviceIdentifier)';
+const DEVICE_FIELD = new RegExp(`(name|manufacturer|model|hardware|software):(.*?)(?=, ${DEVICE_KEY}:|>$)`, 'g');
+const deviceCache = new Map();
+
+export function parseDevice(attribute) {
+  if (!attribute) return undefined;
+  if (deviceCache.has(attribute)) return deviceCache.get(attribute);
+  const f = {};
+  for (const m of unescapeXml(attribute).matchAll(DEVICE_FIELD)) f[m[1]] = m[2].trim();
+  const label = `${f.name || ''} ${f.model || ''}`;
+  const type = /watch/i.test(label) ? 'watch' : /iphone|ipad/i.test(label) ? 'phone' : /airpods|beats|headphone/i.test(label) ? 'headphones' : /scale/i.test(label) ? 'scale' : 'other';
+  const device = { type, model: f.hardware || f.model || f.name || '', manufacturer: f.manufacturer || '', software: f.software || '' };
+  // Few devices exist in an export; the cap only guards against a malformed file.
+  if (deviceCache.size < 200) deviceCache.set(attribute, device);
+  return device;
+}
+
+// A workout's energy and distance, from its attributes or from a <WorkoutStatistics> child.
+function addTotal(workout, key, value, unit) {
+  const n = Number(value);
+  if (workout[key] != null || !Number.isFinite(n)) return;
+  const { value: converted, unit: out } = convertUnit('', n, unit);
+  // A unit that cannot be turned into kcal or m is not guessed at.
+  if (out === (key === 'energy_kcal' ? 'kcal' : 'm')) workout[key] = converted;
+}
+
+function workoutFrom(a) {
+  if (!a.workoutActivityType || !a.startDate) return null;
+  const minutes = Number(a.duration) * (a.durationUnit === 's' ? 1 / 60 : a.durationUnit === 'hr' ? 60 : 1);
+  const workout = {
+    type: a.workoutActivityType,
+    start: a.startDate,
+    end: a.endDate,
+    minutes: Number.isFinite(minutes) ? minutes : undefined,
+    source: unescapeXml(a.sourceName || ''),
+  };
+  const device = parseDevice(a.device);
+  if (device) workout.device = device;
+  addTotal(workout, 'energy_kcal', a.totalEnergyBurned, a.totalEnergyBurnedUnit || 'kcal');
+  addTotal(workout, 'distance_m', a.totalDistance, a.totalDistanceUnit || 'km');
+  return workout;
+}
+
+// One <Record>: returns a sample, or null with the reason it is left out.
+function recordFrom(type, a) {
+  const source = unescapeXml(a.sourceName || '');
+  const device = parseDevice(a.device);
+  if (WANTED_TYPES.has(type)) {
+    // The nine the briefing is built on go out untouched; the server converts them.
+    return {
+      metric: type,
+      start: a.startDate,
+      end: a.endDate,
+      value: a.value,
+      unit: a.unit,
+      // Keep the device hint so Watch data wins over iPhone data when both exist.
+      source: /watch/i.test(source) || !/Watch/.test(a.device || '') ? source : `${source} (Watch)`,
+      ...(device ? { device } : {}),
+    };
+  }
+  const sample = { type, start: a.startDate, end: a.endDate, source, ...(device ? { device } : {}) };
+  if (type === MINDFUL) {
+    const minutes = (epochMs(a.endDate) - epochMs(a.startDate)) / 60000;
+    if (!(minutes > 0)) return null;
+    return { ...sample, type: 'mindful_min', value: minutes, unit: 'min' };
+  }
+  if (!type.startsWith(QUANTITY)) return null;
+  const n = Number(a.value);
+  if (a.value === '' || a.value == null || !Number.isFinite(n) || !a.startDate) return null;
+  const { value, unit } = convertUnit(type, n, a.unit);
+  return { ...sample, value, ...(unit ? { unit } : {}) };
+}
+
+// Streams through the XML and calls back with what is in it: onSample for a reading,
+// onWorkout for a session, onSkip(name) for a record that is left out. The export has
+// millions of rows; only the tag attributes are inspected, and only one workout is held.
+export async function parseExport(stream, { onSample, onWorkout, onSkip, onProgress } = {}) {
   const reader = stream.getReader();
-  const tagRe = /<(Record|Workout) ([^>]*)>/g;
+  const tagRe = /<(\/?(?:Record|Workout|WorkoutStatistics))((?:\s[^>]*)?)>/g;
   let buffer = '';
   let chars = 0;
+  let open = null; // the <Workout> whose children are being read
+
+  const closeWorkout = () => {
+    if (open) onWorkout?.(open);
+    open = null;
+  };
 
   for (;;) {
     const { value, done } = await reader.read();
@@ -137,42 +267,42 @@ export async function parseExport(stream, { onSample, onWorkout, onProgress } = 
 
     tagRe.lastIndex = 0;
     for (let m; (m = tagRe.exec(chunk)); ) {
-      if (m[1] === 'Record') {
-        const type = /^type="([^"]+)"/.exec(m[2])?.[1] ?? /\stype="([^"]+)"/.exec(m[2])?.[1];
-        if (!WANTED_TYPES.has(type)) continue;
+      const tag = m[1];
+      if (tag === 'Record') {
+        const type = /^type="([^"]+)"/.exec(m[2].trimStart())?.[1] ?? /\stype="([^"]+)"/.exec(m[2])?.[1];
+        if (!type) continue;
+        const sample = recordFrom(type, attributes(m[2]));
+        if (sample) onSample?.(sample);
+        else onSkip?.(shortName(type));
+      } else if (tag === 'Workout') {
+        closeWorkout();
+        const workout = workoutFrom(attributes(m[2]));
+        if (!workout) continue;
+        if (m[2].endsWith('/')) onWorkout?.(workout);
+        else open = workout;
+      } else if (tag === '/Workout') {
+        closeWorkout();
+      } else if (tag === 'WorkoutStatistics' && open) {
         const a = attributes(m[2]);
-        const source = unescapeXml(a.sourceName || '');
-        onSample?.({
-          metric: type,
-          start: a.startDate,
-          end: a.endDate,
-          value: a.value,
-          unit: a.unit,
-          // Keep the device hint so Watch data wins over iPhone data when both exist.
-          source: /watch/i.test(source) || !/Watch/.test(a.device || '') ? source : `${source} (Watch)`,
-        });
-      } else {
-        const a = attributes(m[2]);
-        if (!a.workoutActivityType || !a.startDate) continue;
-        const minutes = Number(a.duration) * (a.durationUnit === 's' ? 1 / 60 : a.durationUnit === 'hr' ? 60 : 1);
-        onWorkout?.({
-          type: a.workoutActivityType,
-          start: a.startDate,
-          end: a.endDate,
-          minutes: Number.isFinite(minutes) ? minutes : undefined,
-          source: unescapeXml(a.sourceName || ''),
-        });
+        if (a.type === QUANTITY + 'ActiveEnergyBurned') addTotal(open, 'energy_kcal', a.sum, a.unit);
+        else if (a.type?.startsWith(QUANTITY + 'Distance')) addTotal(open, 'distance_m', a.sum, a.unit);
       }
     }
     await onProgress?.(chars);
     if (done) break;
   }
+  closeWorkout();
 }
 
-// Parses a file and delivers the result in batches small enough to upload.
+const count = (map, key) => (map[key] = (map[key] || 0) + 1);
+
+// Parses a file and delivers the result in batches small enough to upload (the server takes
+// 200,000 items and 32 MB per request; 5,000 readings is about 2 MB).
 export async function importFile(file, { upload, onProgress, batchSize = 5000 } = {}) {
   const { stream, size } = await openExport(file);
-  const totals = { samples: 0, workouts: 0 };
+  // samples and workouts are what arrived; kinds counts samples by HealthKit type, and
+  // skipped counts what was left out (record types Hale has no place for, unreadable values).
+  const totals = { samples: 0, workouts: 0, kinds: {}, skipped: 0, skippedKinds: {} };
   let batch = { samples: [], workouts: [] };
   let pending = Promise.resolve();
   let waiting = 0;
@@ -193,11 +323,17 @@ export async function importFile(file, { upload, onProgress, batchSize = 5000 } 
     onSample(sample) {
       batch.samples.push(sample);
       totals.samples++;
+      count(totals.kinds, shortName(sample.type || sample.metric));
       if (batch.samples.length >= batchSize) queue();
     },
     onWorkout(workout) {
       batch.workouts.push(workout);
       totals.workouts++;
+      if (batch.workouts.length >= batchSize) queue();
+    },
+    onSkip(name) {
+      totals.skipped++;
+      count(totals.skippedKinds, name);
     },
     async onProgress(chars) {
       // Let the uploads catch up so memory stays flat on a phone.
