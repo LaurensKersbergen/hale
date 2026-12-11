@@ -57,10 +57,12 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
   function forgetButton(provider) {
     const button = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Forget ${provider}` }, 'Forget');
     button.addEventListener('click', async () => {
-      if (!confirm(`Delete everything ${provider} delivered? The day values are worked out again from your other sources. This cannot be undone. The connection stays: disconnect it first if it should stop sending.`)) return;
+      if (!confirm(`Delete what ${provider} delivered? Its readings, workouts, stored payloads and delivery log go. The day values are worked out again from your other sources. One thing stays: days whose detail retention has already removed keep their day values, and those may still include what ${provider} measured. This cannot be undone. The connection stays: disconnect it first if it should stop sending.`)) return;
       button.disabled = true;
       try {
-        await api('/api/sources/data', { method: 'DELETE', body: { provider } });
+        const done = await api('/api/sources/data', { method: 'DELETE', body: { provider } });
+        // The answer says for how many days at most a day value was kept as it was.
+        if (done.frozen_days) alert(done.frozen);
         await refresh(true);
       } catch (err) {
         button.disabled = false;
@@ -400,9 +402,13 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
     const rawNote = h('div', { cls: 'setting-sub', 'aria-live': 'polite' }, `Holds ${plural(s.archive.raw_payloads, 'payload')}, ${bytes(s.archive.raw_bytes)}. ${s.raw_storage === 'off' ? 'New payloads are not kept.' : 'Each delivery is kept as it arrived.'}`);
     raw.addEventListener('click', async () => {
       const turnOff = state.status.raw_storage !== 'off';
+      // A payload holds every record as it was sent, also one that was deleted at the source
+      // later. Turning this off can take the stored ones away too.
+      const remove = turnOff && s.archive.raw_payloads > 0 && confirm(`Also remove the ${plural(s.archive.raw_payloads, 'payload')} stored so far? OK removes them for good: nothing can be read again from them, and your readings stay. Cancel keeps them and only stops keeping new ones.`);
       try {
-        const res = await api('/api/raw-storage', { method: 'PUT', body: { enabled: !turnOff } });
+        const res = await api('/api/raw-storage', { method: 'PUT', body: remove ? { enabled: false, remove: true } : { enabled: !turnOff } });
         state.status.raw_storage = res.raw_storage;
+        if (remove) Object.assign(s.archive, { raw_payloads: 0, raw_bytes: 0 });
         raw.textContent = turnOff ? 'Turn on' : 'Turn off';
         rawNote.textContent = `Holds ${plural(s.archive.raw_payloads, 'payload')}, ${bytes(s.archive.raw_bytes)}. ${turnOff ? 'New payloads are not kept.' : 'Each delivery is kept as it arrived.'}`;
       } catch (err) {
@@ -583,7 +589,7 @@ export function createViews({ h, api, num, plural, ago, copyField, openDialog, s
             h('ul', { cls: 'plain' },
               h('li', {}, h('strong', {}, 'What Hale reads: '), 'three groups of data, read-only: activity and fitness, health metrics and measurements, and sleep. Of those it fetches steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. It also reads the e-mail address of your Google account, to show which account is connected.'),
               h('li', {}, h('strong', {}, 'What Hale cannot do: '), 'change or delete anything at Google or Fitbit. Hale sends Google no health data.'),
-              h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Hale uses it for your daily briefing and keeps it in your archive. The sign-in Google gives Hale is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
+              h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Hale uses it for your daily briefing and keeps it in your archive. Each fetch is also kept in its original form, like a delivery from a phone, unless Keep original payloads is turned off under Settings. The sign-in Google gives Hale is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
               h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect here under Connections. Hale asks Google to withdraw the access and forgets the sign-in. You can also remove Hale in your Google account.'),
               h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Forget under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
             ),

@@ -74,7 +74,8 @@ const app = createApp({
 // that is believed on this computer and the local network only.
 if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when they reach this server on this computer or the local network. On any other address, set PUBLIC_URL to the address people use, for example https://hale.example.com.');
 
-const scheduler = startScheduler({ people: accounts, secrets, log: (line) => logger.warn(line) });
+// Nothing is fetched for a person who is asked for consent and has not given it.
+const scheduler = startScheduler({ people: accounts, secrets, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
 // Day values that are new in this version, for readings stored before it. In slices, so the
 // server answers its health check meanwhile. One person after the other.
 accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id }).finished).catch(() => {});

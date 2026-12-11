@@ -108,7 +108,7 @@ function consentBlock(id, { admin = false } = {}) {
     ),
     h('p', {}, 'It is kept in a database file of your own until you remove it. The agents you connect can read it; nobody else who signs in here can.'),
     h('p', {}, admin
-      ? 'You can take your consent back at any time. You run this server, so that means deleting all health data under Settings, or the data folder of the server.'
+      ? 'You can take your consent back at any time. Taking it back means removing the account, and yours is the server itself: stop the server and delete its data folder. Deleting all health data under Settings removes the data, and keeps the record that you agreed.'
       : 'You can take your consent back at any time by removing your account under Settings. That deletes everything stored for you.'),
     h('p', {}, 'The details are in the ', paper('/privacy', 'privacy statement'), ' and the ', paper('/terms', 'terms'), '.'),
     h('label', { cls: 'check consent-check', for: id }, box, h('span', {}, 'I agree that Hale stores and processes my health data on this server, as the privacy statement describes.')),
@@ -271,7 +271,9 @@ function renderDataConsent() {
       const done = await api('/api/consent', { method: 'POST', body: { consent: true } });
       state.me = { ...state.me, consent: done.consent };
       askingConsent = false;
-      render();
+      // Only now does the server show anything: the page is loaded from the start, and an
+      // agent that was waiting to be approved gets its screen next.
+      await start();
     } catch (err) {
       error.textContent = err.message;
     }
@@ -608,7 +610,7 @@ function renderOnboarding() {
     return h('main', { cls: 'onboarding' },
       dots,
       h('h1', {}, 'Connect your iPhone'),
-      h('p', { cls: 'lead' }, 'The Hale app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts and the name of the device that measured it. What you do not allow there stays on your phone.'),
+      h('p', { cls: 'lead' }, 'The Hale app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts, meals, the cycle log and pregnancy when you allow those, and the name of the device that measured it. What you do not allow there stays on your phone.'),
       h('div', { cls: 'card' }, panel.el),
       h('div', { cls: 'onboarding-foot' }, skip, next),
     );
@@ -1010,7 +1012,7 @@ function renderSettings() {
       h('p', { cls: 'muted small' }, summary),
       h('ul', { cls: 'list' },
         h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Import Health export'), importState), file, h('label', { cls: 'btn btn-small', for: 'export-file' }, 'Choose file')),
-        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Delete all health data'), h('div', { cls: 'setting-sub' }, 'Removes every stored measurement from this server.')), wipe),
+        h('li', { cls: 'setting' }, h('div', { cls: 'setting-main' }, h('div', { cls: 'setting-name' }, 'Delete all health data'), h('div', { cls: 'setting-sub' }, 'Removes every stored measurement from this server. Your account, your keys and the record of your consent stay.')), wipe),
       ),
     ),
     views.profileSection(),
@@ -1058,7 +1060,15 @@ function render() {
 }
 
 async function refresh(force = false) {
-  const snapshot = await load();
+  let snapshot;
+  try {
+    snapshot = await load();
+  } catch (err) {
+    // Consent can become needed while the page is open, when the admin is no longer alone
+    // on the server. The server then shows nothing, and the page asks.
+    if (err.status === 403 && !askingConsent && (await api('/api/me').catch(() => null))?.consent?.needed) return start();
+    throw err;
+  }
   if (!force && snapshot === lastSnapshot) return;
   lastSnapshot = snapshot;
   // Never rebuild the page under an open dialog, an onboarding step or a field being edited.
@@ -1079,6 +1089,13 @@ async function start() {
     // The fragment never reaches the server; remove it from the address bar and history as well.
     history.replaceState(null, '', location.pathname);
     await api('/api/login', { method: 'POST', body: { key: decodeURIComponent(key) } }).catch(() => {});
+  }
+  // Consent for health data comes before everything else, also before an agent is approved:
+  // without it the server shows and stores nothing for this person.
+  const me = await api('/api/me').catch(() => null);
+  if (me?.consent?.needed) {
+    state.me = me;
+    return renderDataConsent();
   }
   if (consentQuery != null) return renderConsent();
   try {

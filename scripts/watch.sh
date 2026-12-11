@@ -5,7 +5,8 @@
 # Says nothing and ends with status 0 when all is well. On a problem it prints one line and
 # ends with status 1 (the server does not answer, or refuses the key) or 2 (the server
 # answers and reports something that needs attention).
-#   ALERT_URL=https://...    gets that line as a POST with a plain text body
+#   ALERT_URL=https://...    gets that line as a POST with a plain text body. The address
+#                            is handed to curl on standard input, not on its command line
 #   WATCH_TIMEOUT=20         seconds to wait for each answer
 # The line never holds the key or a health value: /api/health reports counts and times only.
 set -u
@@ -19,9 +20,19 @@ problem() {
   line="Hale at ${url:-an unknown address}: $2"
   echo "$line"
   if [ -n "$alert" ]; then
-    curl --silent --show-error --max-time "$timeout" --output /dev/null \
-      -H 'Content-Type: text/plain; charset=utf-8' --data-binary "$line" "$alert" ||
-      echo "The alert could not be sent to ALERT_URL." >&2
+    # The address of an alert service is often a secret in itself. It goes to curl as a
+    # config line on standard input, written by the shell itself, never on a command line
+    # that other users of this machine could see in the process list.
+    case "$alert" in
+      *\"* | *\\* | *'
+'*) echo "ALERT_URL holds a quote, a backslash or a line break, so the alert was not sent." >&2 ;;
+      *)
+        printf 'url = "%s"\n' "$alert" |
+          curl --silent --show-error --max-time "$timeout" --output /dev/null \
+            -H 'Content-Type: text/plain; charset=utf-8' --data-binary "$line" --config - ||
+          echo "The alert could not be sent to ALERT_URL." >&2
+        ;;
+    esac
   fi
   exit "$1"
 }

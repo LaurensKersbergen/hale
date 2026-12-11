@@ -19,49 +19,153 @@ function addressOf(href, linkFor) {
 }
 
 // One line of text: code, links, bold and emphasis. Works from left to right and escapes
-// everything it does not recognise.
-function inline(text, linkFor) {
+// everything it does not recognise. It never looks at the same stretch of text twice for the
+// same thing, so a line of a hundred thousand brackets costs no more than its length.
+//   links  false inside the text of a link: a link in a link is shown as its text
+const CODE = /`([^`]+)`/y;
+const AUTOLINK = /<(https?:\/\/[^\s<>"'`\\]+)>/iy;
+const BOLD = /\*\*([^*]+(?:\*[^*]+)*?)\*\*/y;
+const EMPHASIS = /\*([^*\s][^*]*?)\*/y;
+const SPECIAL = /[`[<*]/g;
+const ADDRESS_END = /[)\s]/g;
+
+function inline(text, linkFor, links = true) {
   let out = '';
-  let rest = text;
-  const patterns = [
-    // `code`
-    [/^`([^`]+)`/, (m) => `<code>${escape(m[1])}</code>`],
-    // [text](address)
-    [/^\[([^\]]*)\]\(([^)\s]*)\)/, (m) => {
-      const to = addressOf(m[2], linkFor);
-      const label = inline(m[1], null);
-      return to ? `<a href="${escape(to)}" rel="noopener noreferrer">${label}</a>` : label;
-    }],
-    // <https://example.com>
-    [/^<(https?:\/\/[^\s<>"'`\\]+)>/i, (m) => `<a href="${escape(m[1])}" rel="noopener noreferrer">${escape(m[1])}</a>`],
-    // **bold**
-    [/^\*\*([^*]+(?:\*[^*]+)*?)\*\*/, (m) => `<strong>${inline(m[1], linkFor)}</strong>`],
-    // *emphasis*
-    [/^\*([^*\s][^*]*?)\*/, (m) => `<em>${inline(m[1], linkFor)}</em>`],
-  ];
-  while (rest) {
-    const next = rest.search(/[`[<*]/);
-    if (next < 0) {
-      out += escape(rest);
+  let at = 0;
+  // Where the next "]" is, and where an address that starts at a given place would end.
+  // Remembered, so a long run of "[" or "](" is searched once and not once per character.
+  let close = -2;
+  let stopFrom = 0;
+  let stop = -2;
+  const sticky = (pattern) => {
+    pattern.lastIndex = at;
+    return pattern.exec(text);
+  };
+  // The first ")" or white space at or after this place, or -1.
+  const addressEnd = (from) => {
+    const known = stop !== -2 && from >= stopFrom && (stop === -1 || stop >= from);
+    if (!known) {
+      ADDRESS_END.lastIndex = from;
+      const m = ADDRESS_END.exec(text);
+      stopFrom = from;
+      stop = m ? m.index : -1;
+    }
+    return stop;
+  };
+  // [text](address) at this place: { label, address, end }, or null.
+  const linkAt = () => {
+    if (close !== -1 && close < at) close = text.indexOf(']', at);
+    if (close === -1 || text[close + 1] !== '(') return null;
+    const end = addressEnd(close + 2);
+    if (end === -1 || text[end] !== ')') return null;
+    return { label: text.slice(at + 1, close), address: text.slice(close + 2, end), end: end + 1 };
+  };
+  while (at < text.length) {
+    SPECIAL.lastIndex = at;
+    const next = SPECIAL.exec(text);
+    if (!next) {
+      out += escape(text.slice(at));
       break;
     }
-    out += escape(rest.slice(0, next));
-    rest = rest.slice(next);
-    let matched = false;
-    for (const [pattern, build] of patterns) {
-      const m = pattern.exec(rest);
-      if (!m) continue;
-      out += build(m);
-      rest = rest.slice(m[0].length);
-      matched = true;
-      break;
+    out += escape(text.slice(at, next.index));
+    at = next.index;
+    const char = text[at];
+    let m = null;
+    if (char === '`' && (m = sticky(CODE))) {
+      out += `<code>${escape(m[1])}</code>`;
+    } else if (char === '[') {
+      const link = linkAt();
+      if (link) {
+        const to = links ? addressOf(link.address, linkFor) : null;
+        const label = inline(link.label, null, false);
+        out += to ? `<a href="${escape(to)}" rel="noopener noreferrer">${label}</a>` : label;
+        at = link.end;
+        continue;
+      }
+    } else if (char === '<' && (m = sticky(AUTOLINK))) {
+      out += links ? `<a href="${escape(m[1])}" rel="noopener noreferrer">${escape(m[1])}</a>` : escape(m[1]);
+    } else if (char === '*' && (m = sticky(BOLD))) {
+      out += `<strong>${inline(m[1], linkFor, links)}</strong>`;
+    } else if (char === '*' && (m = sticky(EMPHASIS))) {
+      out += `<em>${inline(m[1], linkFor, links)}</em>`;
     }
-    if (!matched) {
-      out += escape(rest[0]);
-      rest = rest.slice(1);
+    if (m) at += m[0].length;
+    else {
+      out += escape(char);
+      at += 1;
     }
   }
   return out;
+}
+
+const isFence = (line) => /^\s*```/.test(line);
+
+// The Markdown without its comments. A comment is a note for whoever edits the file: it is
+// left out, not shown, and nothing in it counts. Inside a code block "<!--" is text like any
+// other and stays. A comment that is never closed is no comment: it is shown as text, so it
+// cannot hide the rest of the page. One pass over the text.
+export function stripComments(markdown) {
+  const lines = String(markdown).replace(/\r\n?/g, '\n').split('\n');
+  let lastCloser = -1;
+  for (let i = lines.length - 1; i >= 0 && lastCloser < 0; i--) if (lines[i].includes('-->')) lastCloser = i;
+  if (lastCloser < 0) return lines.join('\n');
+  const out = [];
+  let inFence = false;
+  let inComment = false;
+  let current = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let at = 0;
+    if (inComment) {
+      const end = line.indexOf('-->');
+      if (end < 0) continue;
+      inComment = false;
+      at = end + 3;
+    } else if (isFence(line)) {
+      inFence = !inFence;
+      out.push(line);
+      continue;
+    } else if (inFence) {
+      out.push(line);
+      continue;
+    }
+    while (at <= line.length) {
+      const start = line.indexOf('<!--', at);
+      if (start < 0) {
+        current += line.slice(at);
+        break;
+      }
+      const end = line.indexOf('-->', start + 4);
+      if (end >= 0) {
+        current += line.slice(at, start);
+        at = end + 3;
+      } else if (i < lastCloser) {
+        current += line.slice(at, start);
+        inComment = true;
+        break;
+      } else {
+        current += line.slice(at);
+        break;
+      }
+    }
+    if (!inComment) {
+      out.push(current);
+      current = '';
+    }
+  }
+  if (current) out.push(current);
+  return out.join('\n');
+}
+
+// The same text without its code blocks: what is left is what the page says in its own words.
+export function withoutCode(markdown) {
+  const out = [];
+  let inFence = false;
+  for (const line of String(markdown).split('\n')) {
+    if (isFence(line)) inFence = !inFence;
+    else if (!inFence) out.push(line);
+  }
+  return out.join('\n');
 }
 
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
@@ -72,7 +176,7 @@ const isTableRule = (line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$
 //                     pages use among themselves, or null
 export function renderMarkdown(markdown, { linkFor = null } = {}) {
   // Comments are notes for whoever edits the file. They are left out, not shown.
-  const lines = String(markdown).replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  const lines = stripComments(markdown).split('\n');
   const out = [];
   let paragraph = [];
   let list = null; // { tag, items }

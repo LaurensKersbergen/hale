@@ -430,6 +430,9 @@ export function ingest(db, body, opts = {}) {
     });
   });
 
+  // Records the source deleted must not stay behind in the write-ahead log.
+  if (removed) db.foldLog();
+
   const parts = Object.entries(received).map(([k, n]) => `${n} ${k}`);
   const left = skipped ? `${skipped} ${skipped === 1 ? 'record is' : 'records are'} for days before ${frozen}, whose detail retention has removed. Not stored: the day values of those days stay as they are.` : '';
 

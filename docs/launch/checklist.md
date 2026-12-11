@@ -27,7 +27,7 @@ Checked by reading the code on 2026-12-11.
 - [x] A source can delete only what it delivered itself.
 - [x] No outgoing requests, except to Google once Fitbit is connected (`src/providers/google-health.js`).
 - [x] No analytics, no third-party scripts, one functional cookie.
-- [x] Removed rows are overwritten in the file (`PRAGMA secure_delete`, `src/db.js`). Deleting all health data also empties the write-ahead log.
+- [x] Removed rows are overwritten in the file (`PRAGMA secure_delete`, `src/db.js`). Every removal also empties the write-ahead log, in a person's database and in `system.db`, which has `secure_delete` too.
 - [x] The copy made before an upgrade is removed after 14 days, at once when all health data is deleted, and with the account. `/api/health` reports it while it exists (`src/db.js`, `src/health.js`).
 - [x] Forgetting one source has a button: *Sources › Forget* (`public/views.js`).
 - [x] Stored payloads can be switched off under *Settings › Keep original payloads*.

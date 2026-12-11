@@ -92,6 +92,8 @@ export function* retentionSteps(db, { now = Date.now() / 1000, slice = 5000 } = 
     }
   }
   db.setSetting(LAST_RUN, { at: Math.round(now), days, before_day: beforeDay, removed });
+  // What was removed must not stay behind in the write-ahead log.
+  db.foldLog();
 }
 
 // The same, in one go. Returns what was recorded, or null when nothing is to be removed.
@@ -166,6 +168,8 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     if (heartRateDays.size) recomputeIntensity(db, heartRateDays);
     days = [...new Set([...heartRateDays, ...[...touched.values()].flatMap((set) => [...set])])].filter((day) => frozen == null || day >= frozen).length;
   });
+  // What was removed must not stay behind in the write-ahead log.
+  db.foldLog();
   const frozenDays = frozen == null ? 0 : db.get('SELECT COUNT(DISTINCT day) AS n FROM daily WHERE day < ?', frozen).n;
   return {
     ok: true,

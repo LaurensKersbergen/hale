@@ -8,12 +8,13 @@ The first version meant for a service that other people join.
 
 - You can read the privacy statement, the terms and the security page on the server itself, at `/privacy`, `/terms` and `/security`. They are linked at the foot of every page, on the sign-in and join screens, and where you approve an agent. A page that is not finished says "Draft: not final".
 - When you join a server, the screen says what will be stored and asks you to tick a box for your health data. Nobody joins without it. The server keeps when you agreed and to which version of the privacy statement, and *Settings › Session* shows it. You take your consent back by removing your account.
-- If you were on a shared server before this version, you are asked the same once, after signing in. If you run Hale for yourself alone, nothing changes.
+- If you were on a shared server before this version, you are asked the same once, after signing in. Until you agree, the server stores, fetches and shows nothing for you: your phone and your agents are told why, and the phone keeps its data and sends it once you have agreed. You can still export, back up, remove your data and remove your account. If you run Hale for yourself alone, nothing changes. If you are the admin, you are asked as soon as a second person joins.
 - Before you connect Fitbit, the page tells you what Hale reads from Google, where it is stored, and how to disconnect and delete. It goes to Google only after you choose *Continue to Google*.
 - You can remove everything one source delivered from the web page: *Sources › Forget*.
-- What you remove is overwritten in the database file, not only marked as free space. The copy the server makes before an upgrade is removed after 14 days, at once when you delete all health data, and with your account.
-- The iPhone app and the pairing screen say plainly what the app sends: every kind of data you allow on the Health permission screen. The paired app links to the privacy statement of your server and to the page where you remove your account.
-- If you run a service for others, set `HOSTED=1`. Everyone is then asked for consent, and `node hale health` tells you while the privacy statement still has open decisions.
+- What you remove is overwritten in the database file, not only marked as free space, and the log file next to it is emptied after every removal. That holds for the list of people as well: a removed name or key is in no file afterwards. The copy the server makes before an upgrade is removed 14 days after the upgrade, at once when you delete all health data, and with your account.
+- A record you delete in Apple Health leaves your readings at the next sync. The original payload it arrived in still holds it. When you turn *Keep original payloads* off, you can now remove the payloads stored so far as well.
+- The iPhone app and the pairing screen say plainly what the app sends: every kind of data you allow on the Health permission screen, and they name meals, the cycle log and pregnancy next to sleep and workouts. The paired app links to the privacy statement of your server and to the page where you remove your account.
+- If you run a service for others, set `HOSTED=1`. Everyone is then asked for consent. Nobody can join while the privacy statement is missing or still has open decisions, and `node hale health` tells you so.
 
 ## 2.5
 

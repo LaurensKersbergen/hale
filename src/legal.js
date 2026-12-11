@@ -2,7 +2,7 @@
 // They are the Markdown files in docs/, shown as simple HTML at /privacy, /terms and /security.
 import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMarkdown } from './markdown.js';
+import { renderMarkdown, stripComments, withoutCode } from './markdown.js';
 
 const DOCS_DIR = fileURLToPath(new URL('../docs/', import.meta.url));
 
@@ -19,13 +19,21 @@ const linkFor = (href) => OWN_LINKS[href.replace(/^(?:\.\/|docs\/)/, '')] || nul
 const escape = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // A sentence the owner of the service still has to write is marked like this in the files.
+// A marker inside a comment is a note for the editor and does not count: the page does not
+// show it either.
 const OPEN_DECISION = /\[DECISION\b/g;
-export const openDecisions = (markdown) => (String(markdown).match(OPEN_DECISION) || []).length;
+export const openDecisions = (markdown) => (stripComments(markdown).match(OPEN_DECISION) || []).length;
+
+// A page is a few thousand words. A file far larger than that is not one of these pages, and
+// it is not read, rendered or served.
+export const MAX_PAGE_BYTES = 512 * 1024;
 
 // The version of the privacy statement a person agrees to. It is the line "Version: ..." in
 // docs/privacy.md and nowhere else: whoever changes the statement changes that line.
+// A line like it inside a comment or a code block is not the version: neither is something
+// the page says in its own words.
 export function privacyVersionOf(markdown) {
-  return /^Version:[ \t]*(\S[^\n]{0,39}?)[ \t]*$/m.exec(String(markdown))?.[1] || 'unversioned';
+  return /^Version:[ \t]*(\S[^\n]{0,39}?)[ \t]*$/m.exec(withoutCode(stripComments(markdown)))?.[1] || 'unversioned';
 }
 
 // One page as HTML. No script and no inline style: the content security policy allows neither.
@@ -54,24 +62,29 @@ ${renderMarkdown(markdown, { linkFor })}
 `;
 }
 
-// Reads the files as they are on disk, and again when one changes.
-//   dir  where the Markdown files are (docs/ of this repository)
-export function createLegal({ dir = DOCS_DIR } = {}) {
+// Reads the files as they are on disk, and again when one changes. A page is rendered once
+// per change of its file (its time of change and size), not once per request; so are the
+// version and the count of open decisions.
+//   dir       where the Markdown files are (docs/ of this repository)
+//   maxBytes  a larger file is not read: it counts as a page that is not there
+export function createLegal({ dir = DOCS_DIR, maxBytes = MAX_PAGE_BYTES } = {}) {
   const cache = new Map();
   function read(file) {
     const path = dir.endsWith('/') ? dir + file : `${dir}/${file}`;
     let stamp;
+    let size;
     try {
       const s = statSync(path);
       stamp = `${s.mtimeMs}:${s.size}`;
+      size = s.size;
     } catch {
       cache.delete(file);
       return null;
     }
     const known = cache.get(file);
     if (known?.stamp === stamp) return known;
-    const markdown = readFileSync(path, 'utf8');
-    const entry = { stamp, markdown, html: null };
+    const markdown = size > maxBytes ? null : readFileSync(path, 'utf8');
+    const entry = { stamp, markdown, html: null, facts: null, tooLarge: markdown == null };
     cache.set(file, entry);
     return entry;
   }
@@ -80,14 +93,19 @@ export function createLegal({ dir = DOCS_DIR } = {}) {
     page(path) {
       const page = LEGAL_PAGES[path];
       const entry = page ? read(page.file) : null;
-      if (!entry) return null;
+      if (!entry || entry.tooLarge) return null;
       entry.html ??= legalHtml(entry.markdown, page.name);
       return entry.html;
     },
-    // What consent is recorded against, and whether the statement is finished.
+    // What consent is recorded against, and whether the statement is finished. open_decisions
+    // is null when there is no statement to serve: the file is missing, or too large
+    // (too_large: true).
     privacy() {
       const entry = read(LEGAL_PAGES['/privacy'].file);
-      return entry ? { version: privacyVersionOf(entry.markdown), open_decisions: openDecisions(entry.markdown) } : { version: 'unversioned', open_decisions: null };
+      if (!entry) return { version: 'unversioned', open_decisions: null };
+      if (entry.tooLarge) return { version: 'unversioned', open_decisions: null, too_large: true };
+      entry.facts ??= { version: privacyVersionOf(entry.markdown), open_decisions: openDecisions(entry.markdown) };
+      return { ...entry.facts };
     },
   };
 }

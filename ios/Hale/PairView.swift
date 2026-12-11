@@ -18,7 +18,7 @@ struct PairView: View {
             Text("Hale")
                 .font(.largeTitle.weight(.semibold))
                 .padding(.top, 20)
-            Text("Sends your Apple Health data to the Hale server you pair with: every kind you allow on the Health permission screen, with sleep and workouts. What you do not allow there stays on this iPhone.")
+            Text("Sends your Apple Health data to the Hale server you pair with: every kind you allow on the Health permission screen, with sleep, workouts, meals and, when you allow them, the cycle log and pregnancy. What you do not allow there stays on this iPhone.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 8)

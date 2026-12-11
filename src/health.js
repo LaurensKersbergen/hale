@@ -1,5 +1,5 @@
 import { statSync, statfsSync } from 'node:fs';
-import { upgradeCopy } from './db.js';
+import { UPGRADED_AT, upgradeCopy } from './db.js';
 import { listJobs } from './jobs.js';
 import { retentionConfirmed, retentionStatus, unconfirmedNote } from './retention.js';
 
@@ -69,7 +69,12 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
 
   // The copy from before an upgrade, for as long as there is one. It is not a problem: it
   // goes by itself. It is named so that nobody is surprised by a second file with their data.
-  const copy = upgradeCopy(file);
+  const copy = upgradeCopy(file, db.getSetting(UPGRADED_AT, null));
+
+  // After a removal the write-ahead log is emptied. A download that kept reading can hold
+  // that up; when it could not be done at all, that is something to know.
+  const log = db.logState();
+  if (log.failed != null) problems.push('After a removal the write-ahead log of the database could not be emptied, because something kept reading from it. Removed rows may still be in that file. It is emptied at the next removal or restart of the server.');
 
   return {
     ok: problems.length === 0,
@@ -84,6 +89,7 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
     connections,
     retention,
     jobs,
+    removal: { log_emptied: !log.pending && log.failed == null, waiting: log.pending, gave_up: log.failed },
     ...(copy ? { upgrade_copy: { bytes: copy.bytes, made: copy.made, remove_after: copy.remove_after } } : {}),
   };
 }

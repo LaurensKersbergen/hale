@@ -107,11 +107,21 @@ export function eraseData(db) {
   });
   // The copy from before an upgrade holds the readings that were just removed. It goes too.
   removeUpgradeCopy(db.path, { force: true });
-  // The write-ahead log can still hold pages from before the removal. Folding it into the
-  // file and emptying it leaves no second place where the removed readings sit.
-  try {
-    db.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch {}
+  // The write-ahead log can still hold pages from before the removal. It is emptied now, or
+  // as soon as a download that is still reading has finished (db.foldLog in db.js).
+  db.foldLog();
+}
+
+// Removes every stored payload and keeps the readings that were read from them. The delivery
+// log stays, without its pointers to the payloads. After this nothing can be replayed, and a
+// record that was deleted at the source since it was sent is in no payload any more.
+export function removeRaw(db) {
+  const removed = db.tx(() => {
+    db.run('UPDATE sync_runs SET raw_id = NULL WHERE raw_id IS NOT NULL');
+    return Number(db.run('DELETE FROM raw').changes);
+  });
+  db.foldLog();
+  return removed;
 }
 
 const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs'];

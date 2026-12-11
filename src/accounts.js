@@ -125,7 +125,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   mkdirSync(dataDir, { recursive: true });
   const systemFile = join(dataDir, 'system.db');
   const sys = new DatabaseSync(systemFile);
-  sys.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+  // secure_delete: a removed name, key hash or code is overwritten in the file, not just
+  // marked as free space.
+  sys.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;');
   sys.exec(SCHEMA);
   // A list of people from before consent was recorded gets the two columns for it.
   const userColumns = sys.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
@@ -141,6 +143,14 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   const all = (sql, ...p) => prep(sql).all(...p);
   const run = (sql, ...p) => prep(sql).run(...p);
   const seconds = (ms) => Math.floor(ms / 1000);
+  // Call this after anything is removed from the list: it folds the write-ahead log into the
+  // file and empties it, so what was removed is in neither. Nothing reads from this database
+  // across requests, so there is no reader to wait for.
+  const settle = () => {
+    try {
+      sys.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {}
+  };
 
   // Sessions of members are signed with a secret that only this server has. It is not made
   // from OWNER_KEY, so holding the admin's key is not enough to make a member's session.
@@ -219,11 +229,13 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         const row = db.get('SELECT hash FROM tokens WHERE id = ?', id);
         const done = base.revokeToken(id);
         if (row) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', row.hash, user.id);
+        settle();
         return done;
       },
       revokeAllTokens() {
         // Only the keys: what an agent got by signing in is listed here too, and ends elsewhere.
         for (const row of db.all('SELECT hash FROM tokens')) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', row.hash, user.id);
+        settle();
         return base.revokeAllTokens();
       },
       checkToken: (token) => base.checkToken(token),
@@ -234,6 +246,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         do code = randomCode(8);
         while (get('SELECT 1 AS x FROM token_index WHERE hash = ?', sha256(`pair:${code}`)));
         run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'pairing', ?)", sha256(`pair:${code}`), user.id, now + PAIRING_TTL_MS);
+        settle();
         return { code, expires_in: PAIRING_TTL_MS / 1000 };
       },
     };
@@ -246,6 +259,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       index: (hash, expires) => run("INSERT INTO token_index (hash, user_id, kind, expires) VALUES (?, ?, 'token', ?) ON CONFLICT(hash) DO NOTHING", hash, user.id, expires * 1000),
       unindex(hashes) {
         for (const hash of hashes) run('DELETE FROM token_index WHERE hash = ? AND user_id = ?', hash, user.id);
+        settle();
       },
     });
   }
@@ -395,6 +409,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const parts = value.split('.');
       run('DELETE FROM ended_sessions WHERE expires <= ?', seconds(now));
       run('INSERT INTO ended_sessions (hash, expires) VALUES (?, ?) ON CONFLICT(hash) DO NOTHING', sha256(value), Number(parts.length === 2 ? parts[0] : parts[2]));
+      settle();
       return true;
     },
 
@@ -425,7 +440,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // The phone trades a pairing code for a send key of the person who made the code.
     // The code is looked at first, so the right code always works. Wrong codes are counted
     // per address; nobody's guessing takes away a code someone else is about to use.
-    redeemPairing(code, name, now = Date.now(), client = 'unknown') {
+    //   allow(user)  false when this person may not get a send key now (no consent for health
+    //                data yet). The code is then kept, so it still works once they may.
+    redeemPairing(code, name, now = Date.now(), client = 'unknown', { allow = () => true } = {}) {
       const hash = sha256(`pair:${cleanCode(code)}`);
       const row = get("SELECT user_id, expires FROM token_index WHERE hash = ? AND kind = 'pairing'", hash);
       const user = row && now <= row.expires ? userById(row.user_id) : null;
@@ -434,7 +451,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         pairingGate.fail(client, now);
         return { error: 'invalid' };
       }
+      if (!allow(user)) return { error: 'consent' };
       run('DELETE FROM token_index WHERE hash = ?', hash);
+      settle();
       const handle = acquire(user);
       try {
         return handle.auth.createToken(cleanName(name) || 'iPhone', 'write');
@@ -521,6 +540,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const code = randomCode(INVITATION_LENGTH);
       const expires = seconds(now) + INVITATION_DAYS * 86400;
       const info = run('INSERT INTO invitations (code_hash, created, expires) VALUES (?, ?, ?)', sha256(`invite:${code}`), seconds(now), expires);
+      settle();
       return { id: Number(info.lastInsertRowid), code: code.match(/.{5}/g).join('-'), expires };
     },
 
@@ -537,7 +557,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     },
 
     deleteInvitation(id) {
-      return run('DELETE FROM invitations WHERE id = ?', Number(id)).changes > 0;
+      const done = run('DELETE FROM invitations WHERE id = ?', Number(id)).changes > 0;
+      settle();
+      return done;
     },
 
     // Joining: a valid code and a name make a new person, and the key they sign in with.
@@ -627,12 +649,15 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const code = randomCode(INVITATION_LENGTH);
       const expires = seconds(now) + RESET_HOURS * 3600;
       run('INSERT INTO key_resets (user_id, code_hash, created, expires) VALUES (?, ?, ?, ?)', user.id, sha256(`reset:${code}`), seconds(now), expires);
+      settle();
       return { id: user.id, name: user.name, code: code.match(/.{5}/g).join('-'), expires };
     },
 
     // Takes back a code that was not used yet. True when there was one.
     withdrawReset(id) {
-      return run('DELETE FROM key_resets WHERE user_id = ? AND used_at IS NULL', Number(id)).changes > 0;
+      const done = run('DELETE FROM key_resets WHERE user_id = ? AND used_at IS NULL', Number(id)).changes > 0;
+      settle();
+      return done;
     },
 
     // Trades a reset code for a new key, made here and returned once. The old key stops
@@ -703,6 +728,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       run('DELETE FROM token_index WHERE user_id = ?', user.id);
       run('DELETE FROM key_resets WHERE user_id = ?', user.id);
       run('DELETE FROM key_changes WHERE user_id = ?', user.id);
+      // The name and the hash of the key are gone from the file and from the log next to it.
+      settle();
       const file = fileOf(user);
       const entry = open.get(user.id);
       if (entry) {
