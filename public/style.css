@@ -27,7 +27,7 @@
   /* The edge of a field or a tick box: strong enough (3:1) to find the control by. */
   --field-edge: light-dark(color-mix(in oklch, var(--palette-400), var(--palette-500)), var(--palette-500));
   /* Solid red under white text, for the one button that removes for good. */
-  --danger-solid: light-dark(var(--ui-vivid-red), var(--ui-vivid-red-line-mild));
+  --danger-solid: light-dark(var(--ui-vivid-red), var(--ui-vivid-red-mild));
   --on-danger-solid: light-dark(white, var(--ui-vivid-red-on-mild));
 
   --sidebar-width: 14rem;
@@ -1248,6 +1248,18 @@ input.switch:checked::before {
   margin-left: auto;
 }
 
+@media (min-width: 48rem) {
+  .toolbar {
+    flex-wrap: nowrap;
+  }
+
+  .toolbar select {
+    flex: 0 1 auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+}
+
 /* The one picker of the Data page reads as its title. */
 select.select-title {
   height: var(--control);
@@ -1759,6 +1771,10 @@ svg.spark polyline {
   color: var(--ui-ink-2);
   font-size: 0.9375rem;
   line-height: 1.5rem;
+}
+
+.flow-lead strong {
+  color: var(--ui-ink);
 }
 
 .flow-form {
@@ -2442,6 +2458,21 @@ input.command-input:focus-visible {
   }
 }
 
+/* Four pillars side by side need room. With less, two by two. */
+@media (max-width: 58rem) {
+  .pillars {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pillar:nth-child(odd) {
+    border-left: 0;
+  }
+
+  .pillar:nth-child(n + 3) {
+    border-top: 1px solid var(--ui-line);
+  }
+}
+
 /* ------------------------------------------------------------------ phone */
 
 @media (max-width: 47.99rem) {
@@ -2461,8 +2492,7 @@ input.command-input:focus-visible {
     bottom: 0;
     left: 0;
     z-index: 20;
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    display: flex;
     padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     border-top: 1px solid var(--ui-line);
     background: var(--ui-bg);
@@ -2474,8 +2504,10 @@ input.command-input:focus-visible {
     align-items: center;
     justify-content: center;
     gap: 0.1875rem;
+    /* A longer word gets a little more room, so no label is cut short at 320px. */
+    flex: 1 1 auto;
     height: var(--tabbar-height);
-    min-width: 0;
+    padding: 0 0.125rem;
     color: var(--ui-ink-2);
     font-size: var(--text-tiny);
     font-weight: 500;
@@ -2485,9 +2517,6 @@ input.command-input:focus-visible {
   }
 
   .tab .nav-label {
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -2519,18 +2548,6 @@ input.command-input:focus-visible {
 
   .toasts {
     bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom, 0px) + var(--space-3));
-  }
-
-  .pillars {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .pillar:nth-child(odd) {
-    border-left: 0;
-  }
-
-  .pillar:nth-child(n + 3) {
-    border-top: 1px solid var(--ui-line);
   }
 
   .focus li {
