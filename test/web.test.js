@@ -80,38 +80,51 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.waitForSelector('main h1');
   };
 
-  await t.test('the attention bar names the provider that went quiet, on every page', async () => {
-    assert.match(await page.locator('.alert').innerText(), /Nothing has arrived from fitbit/);
+  await t.test('what needs attention is on Today with the provider named; elsewhere a dot on the Today link', async () => {
+    assert.match(await page.locator('.alert').innerText(), /Nothing has arrived from Fitbit/);
+    assert.equal(await page.locator('.side-link .nav-dot').count(), 0, 'no dot while Today itself is open');
     await go('settings');
-    assert.equal(await page.locator('.alert').count(), 1);
+    assert.equal(await page.locator('.alert').count(), 0);
+    assert.equal(await page.locator('.side-link .nav-dot').count(), 1);
+    assert.match(await page.locator('.side-link[href="#/"]').innerText(), /needs attention/);
   });
 
   await t.test('sources and deliveries', async () => {
     await go('sources');
-    await page.waitForSelector('.devices');
+    await page.waitForSelector('.source');
+    // Providers are shown by the name people know; the server keeps its own codes.
     const text = await page.locator('main').innerText();
-    for (const name of ['direct', 'fitbit', 'garmin', 'Apple Watch', 'Forerunner']) assert.ok(text.includes(name), name);
+    for (const name of ['iPhone', 'Fitbit', 'Garmin', 'Apple Watch', 'Forerunner']) assert.ok(text.includes(name), name);
     assert.match(await page.locator('.badge.is-warn').first().innerText(), /Quiet/);
+    // The devices of a source open from its row.
+    await page.getByRole('button', { name: /^Garmin/ }).click();
+    assert.match(await page.locator('dialog .devices').innerText(), /Forerunner/);
+    assert.equal(await page.locator('dialog').getByRole('button', { name: 'Forget Garmin' }).count(), 1);
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    await go('sources/deliveries');
     await page.waitForSelector('.run');
     assert.ok((await page.locator('.run').count()) >= 3);
     assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0, 'few deliveries: nothing more to show');
   });
 
-  await t.test('data: a chart with its table, one line per source', async () => {
+  await t.test('data: one picker, a chart with its table, one line per source on request', async () => {
     await go('data');
     await page.waitForSelector('svg.chart');
     assert.equal(await page.locator('svg.chart path.line').count(), 1);
-    await page.selectOption('select[name=source]', 'all');
+    await page.getByRole('button', { name: 'Compare sources' }).click();
     await page.waitForFunction(() => document.querySelectorAll('svg.chart path.line').length === 2);
     assert.match((await page.locator('svg.chart').getAttribute('aria-label')) || '', /Heart rate, last 30 days.*Lowest/);
-    await page.getByText('Show the values as a table').click();
-    assert.deepEqual(await page.locator('table.values thead th').allInnerTexts(), ['Day', 'fitbit', 'garmin']);
+    await page.getByText('Values as a table').click();
+    assert.deepEqual(await page.locator('table.values thead th').allInnerTexts(), ['Day', 'Fitbit', 'Garmin']);
     assert.ok((await page.locator('table.values tbody tr').count()) >= 25);
     assert.equal(await page.locator('.table-wrap').getAttribute('tabindex'), '0', 'a keyboard user can scroll the table');
     await page.getByRole('button', { name: '7 days' }).click();
     await page.waitForFunction(() => /hour/.test(document.querySelector('svg.chart')?.getAttribute('aria-label') || ''));
-    await page.getByRole('button', { name: 'Show Steps' }).click();
+    await page.selectOption('select[name=kind]', 'steps');
     await page.waitForFunction(() => /^Steps/.test(document.querySelector('svg.chart')?.getAttribute('aria-label') || ''));
+    // Steps come from one source, so there is nothing to compare.
+    assert.equal(await page.getByRole('button', { name: 'Compare sources' }).count(), 0);
   });
 
   await t.test('data: a kind without readings in the range says so', async () => {
@@ -122,19 +135,24 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.waitForFunction(() => document.querySelector('svg.chart') || document.querySelector('.chart-area .empty'));
   });
 
-  await t.test('which source counts: set a priority, then reset it', async () => {
-    await go('sources');
+  const prioritiesNow = async () => (await (await page.request.get(app.base + '/api/priorities')).json()).priorities;
+  await t.test('which source counts: set a priority, take it back with Undo, set it again, reset it', async () => {
+    await go('sources/priority');
     await page.waitForSelector('select[name=provider]');
     await page.selectOption('select[name=kind]', 'heart_rate');
     await page.selectOption('select[name=provider]', 'fitbit');
     await page.getByRole('button', { name: 'Count first' }).click();
-    await page.getByText('fitbit now counts first for heart rate').waitFor();
-    let { priorities } = await (await page.request.get(app.base + '/api/priorities')).json();
-    assert.deepEqual(priorities.map((p) => [p.metric, p.provider, p.rank]), [['heart_rate', 'fitbit', 1]]);
+    await page.locator('.toast').getByText('Fitbit now counts first for heart rate').waitFor();
+    assert.deepEqual((await prioritiesNow()).map((p) => [p.metric, p.provider, p.rank]), [['heart_rate', 'fitbit', 1]]);
+    await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
+    await page.getByText('No choices yet').waitFor();
+    assert.deepEqual(await prioritiesNow(), []);
+    await page.selectOption('select[name=kind]', 'heart_rate');
+    await page.selectOption('select[name=provider]', 'fitbit');
+    await page.getByRole('button', { name: 'Count first' }).click();
     await page.getByRole('button', { name: 'Reset Heart rate' }).click();
     await page.getByText('No choices yet').waitFor();
-    ({ priorities } = await (await page.request.get(app.base + '/api/priorities')).json());
-    assert.deepEqual(priorities, []);
+    assert.deepEqual(await prioritiesNow(), []);
   });
 
   await t.test('profile is saved', async () => {
@@ -149,26 +167,58 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
   });
 
   await t.test('keeping and leaving, and the server', async () => {
-    await go('settings');
+    await go('settings/data');
+    // What a good default covers is behind Advanced, closed until asked for.
+    assert.equal(await page.locator('select[name=retention]').isVisible(), false);
+    await page.getByText('Advanced', { exact: true }).click();
     await page.waitForSelector('select[name=retention]');
     assert.match(await page.locator('main').innerText(), /Older readings are removed once a day/);
     await page.selectOption('select[name=retention]', 'days');
     await page.fill('input[name=retention_days]', '400');
-    // Saving a number of days asks first, and says what will be removed.
-    let asked = '';
-    page.once('dialog', (d) => { asked = d.message(); d.accept(); });
+    // Saving a number of days asks first, in the page's own dialog, and says what will be removed.
     await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const asked = page.locator('dialog.is-alert');
+    assert.match(await asked.innerText(), /400 days.*removed for good/s);
+    // Cancel changes nothing, and so does Escape.
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.equal((await (await page.request.get(app.base + '/api/status')).json()).retention_days, null);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await asked.waitFor();
+    // The question starts on its title, so Enter alone removes nothing.
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), 'H2');
+    await page.keyboard.press('Escape');
+    await asked.waitFor({ state: 'detached' });
+    assert.equal((await (await page.request.get(app.base + '/api/status')).json()).retention_days, null);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await asked.getByRole('button', { name: 'Keep for this long' }).click();
     await page.getByText('Saved', { exact: true }).first().waitFor();
-    assert.match(asked, /400 days.*removed for good/s);
     const kept = await (await page.request.get(app.base + '/api/status')).json();
     assert.equal(kept.retention_days, 400);
     assert.equal(kept.retention_confirmed, true);
     assert.equal(await page.locator('a[href="/api/export"]').count(), 1);
     assert.equal(await page.locator('a[href="/api/backup"]').count(), 1);
+    // Payloads are stored, so turning this off asks what to do with them. Cancel leaves it on.
     await page.getByRole('button', { name: 'Turn off' }).click();
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.equal((await (await page.request.get(app.base + '/api/status')).json()).raw_storage, 'on');
+    await page.getByRole('button', { name: 'Turn off' }).click();
+    await asked.getByRole('button', { name: 'Stop and keep them' }).click();
     await page.getByText('New payloads are not kept').waitFor();
     assert.equal((await (await page.request.get(app.base + '/api/status')).json()).raw_storage, 'off');
+    await go('settings/server');
     assert.match(await page.locator('main').innerText(), /Version\s*\n?\s*\d+\.\d+\.\d+/);
+  });
+
+  await t.test('deleting all health data asks first and says what stays', async () => {
+    await go('settings/data');
+    await page.locator('#wipe').click();
+    const asked = page.locator('dialog.is-alert');
+    assert.match(await asked.innerText(), /Delete all health data\?[\s\S]*the record of your consent stay/);
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.ok((await (await page.request.get(app.base + '/api/status')).json()).coverage.length > 0, 'nothing was deleted');
   });
 
   await t.test('fitbit offers to connect', async () => {
@@ -225,14 +275,108 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await go('');
   });
 
-  await t.test('phone width: no sideways scrolling anywhere', async () => {
+  await t.test('the command menu goes to any page and runs the main actions', async () => {
+    await go('');
+    await page.keyboard.press('Control+k');
+    const menu = page.locator('dialog.is-command');
+    await menu.getByRole('combobox').waitFor();
+    assert.ok((await menu.getByRole('option').count()) >= 10);
+    await page.keyboard.type('conn');
+    assert.deepEqual(await menu.getByRole('option').allInnerTexts().then((all) => all.map((x) => x.split('\n')[0])), ['Connections', 'Connect an agent']);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash === '#/connections');
+    await menu.waitFor({ state: 'detached' });
+    // The same menu opens from the button in the sidebar, for whoever does not use the keys.
+    await page.locator('#open-menu').click();
+    await page.keyboard.type('pair');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Pair iPhone' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('zzzz');
+    await menu.getByText('No results').waitFor();
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+  });
+
+  await t.test('keyboard shortcuts: G then a letter goes to a page, ? lists them, and they can be turned off', async () => {
+    await go('');
+    await page.keyboard.press('g');
+    await page.keyboard.press('d');
+    await page.waitForFunction(() => location.hash === '#/data');
+    // Typing in a field is typing: no shortcut fires there.
+    await go('settings');
+    await page.locator('input[name=sleep_hours]').focus();
+    await page.keyboard.press('g');
+    await page.keyboard.press('t');
+    assert.equal(await page.evaluate(() => location.hash), '#/settings');
+    await page.locator('main').focus();
+    await page.keyboard.press('?');
+    const list = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    assert.match(await list.innerText(), /Go to Today[\s\S]*Go to Settings/);
+    await list.locator('#single-keys').uncheck();
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'detached' });
+    await page.keyboard.press('g');
+    await page.keyboard.press('d');
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => location.hash), '#/settings', 'turned off: the keys do nothing');
+    // The list is still reachable without a key, and turns them on again.
+    await page.getByRole('button', { name: /Shortcuts/ }).click();
+    await list.locator('#single-keys').check();
+    await page.keyboard.press('Escape');
+    await list.waitFor({ state: 'detached' });
+    await page.keyboard.press('g');
+    await page.keyboard.press('t');
+    await page.waitForFunction(() => location.hash === '#/');
+  });
+
+  await t.test('copying a value says so in place', async () => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await go('connections');
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    const copy = page.locator('dialog .copy');
+    await copy.click();
+    await page.locator('dialog .copy.is-done').waitFor();
+    assert.equal((await copy.innerText()).trim().split('\n')[0], 'Copied');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${app.base}/mcp`);
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+  });
+
+  await t.test('phone width: a tab bar with five places, and no sideways scrolling anywhere', async () => {
     await page.setViewportSize({ width: 375, height: 800 });
-    for (const route of ['', 'data', 'sources', 'connections', 'settings']) {
+    await go('');
+    assert.equal(await page.locator('.sidebar').isVisible(), false);
+    assert.deepEqual(await page.locator('.tabbar a').allInnerTexts().then((all) => all.map((x) => x.trim().split('\n')[0])), ['Today', 'Data', 'Sources', 'Connections', 'Settings']);
+    await page.locator('.tabbar').getByRole('link', { name: 'Data' }).click();
+    await page.waitForFunction(() => location.hash === '#/data');
+    await page.locator('.tabbar a[aria-current=page]', { hasText: 'Data' }).waitFor();
+    // Settings is a list of parts on a phone; a part opens from it and leads back.
+    await page.locator('.tabbar').getByRole('link', { name: 'Settings' }).click();
+    await page.locator('.subnav').getByRole('link', { name: 'Data' }).click();
+    await page.locator('#wipe').waitFor();
+    assert.equal(await page.locator('.subnav').isVisible(), false);
+    await page.locator('.crumb').click();
+    await page.waitForFunction(() => location.hash === '#/settings');
+    assert.equal(await page.locator('.subnav').isVisible(), true);
+    for (const route of ['', 'data', 'sources', 'sources/deliveries', 'sources/priority', 'connections', 'settings', 'settings/general', 'settings/data', 'settings/account', 'settings/server']) {
       await go(route);
       await page.waitForTimeout(600);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(width <= 375, `${route || 'today'} is ${width}px wide`);
     }
+    await page.setViewportSize({ width: 320, height: 700 });
+    for (const route of ['', 'data', 'connections', 'settings/data']) {
+      await go(route);
+      await page.waitForTimeout(400);
+      const width = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(width <= 320, `${route || 'today'} is ${width}px wide at 320`);
+    }
+    await page.setViewportSize({ width: 1100, height: 900 });
   });
 
   await t.test('the console stayed clean', () => assert.deepEqual(problems, []));
@@ -269,8 +413,8 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.match(lead, /every kind of measurement you allow on the Health permission screen/);
     assert.doesNotMatch(lead, /the few|Nothing else leaves/);
     await admin.getByRole('button', { name: 'Skip setup' }).click();
-    await admin.goto(`${base}/#/settings`);
-    await admin.getByRole('heading', { name: 'People' }).waitFor();
+    await admin.goto(`${base}/#/settings/people`);
+    await admin.getByRole('heading', { name: 'People', exact: true }).waitFor();
     await admin.locator('#invite').click();
     await admin.getByText('It works once, for 7 days').waitFor();
     const fields = await admin.locator('dialog .field-box code').allInnerTexts();
@@ -288,7 +432,12 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.equal(await member.inputValue('#join-code'), link.split('#join=')[1]);
     assert.equal(new URL(member.url()).hash, '', 'the code is taken out of the address bar');
     watch(member);
-    // The screen says what is stored, links to the papers, and says how consent is taken back.
+    // One step per screen: who they are first. The way on opens when both fields are filled.
+    assert.equal(await member.getByRole('button', { name: 'Continue' }).isDisabled(), true);
+    await member.fill('#join-name', 'Mila');
+    await member.getByRole('button', { name: 'Continue' }).click();
+    await member.waitForSelector('#join-consent');
+    // The next screen says what is stored, links to the papers, and says how consent is taken back.
     const told = await member.locator('main').innerText();
     assert.match(told, /What Hale stores for you on this server/);
     assert.match(told, /every kind you allow in Apple Health/);
@@ -297,7 +446,6 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     // The box is not ticked for them, and without it nobody joins.
     assert.equal(await member.isChecked('#join-consent'), false);
-    await member.fill('#join-name', 'Mila');
     await member.getByRole('button', { name: 'Join' }).click();
     await member.getByText('Hale stores health data only with your consent. Tick the box to agree.').waitFor();
     assert.equal(await member.getByText('Save this key now.').count(), 0);
@@ -311,13 +459,14 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     await member.check('#key-saved');
     await member.locator('#key-continue').click();
-    await member.waitForSelector('.shell');
+    // Nothing is connected yet, so the two steps of setting up come first.
+    await member.waitForSelector('.onboarding');
     // Signing out and in again with the key works too.
     await memberContext.clearCookies();
     await member.goto(base + '/');
     await member.fill('#owner-key', key);
     await member.click('button[type=submit]');
-    await member.waitForSelector('.shell');
+    await member.waitForSelector('.onboarding');
     // They agreed when they joined, so they are not asked again.
     assert.equal(await member.locator('#data-consent').count(), 0);
     const me = await (await member.request.get(`${base}/api/me`)).json();
@@ -327,9 +476,14 @@ test('several people: the admin invites, a member joins and sees only their own 
 
   await t.test('a member has no People part, and can remove their own account', async () => {
     await member.getByRole('button', { name: 'Skip setup' }).click();
-    await member.goto(`${base}/#/settings`);
+    await member.goto(`${base}/#/settings/account`);
     await member.getByText('Signed in as Mila').waitFor();
-    assert.equal(await member.getByRole('heading', { name: 'People' }).count(), 0);
+    assert.equal(await member.locator('.subnav a', { hasText: 'People' }).count(), 0);
+    await member.goto(`${base}/#/settings/people`);
+    await member.waitForSelector('main h1');
+    assert.equal(await member.getByRole('heading', { name: 'People', exact: true }).count(), 0, 'asking for the part by its address shows nothing either');
+    await member.goto(`${base}/#/settings/account`);
+    await member.getByText('Signed in as Mila').waitFor();
     assert.equal(await member.locator('#remove-account').count(), 1);
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
   });
@@ -350,21 +504,22 @@ test('several people: the admin invites, a member joins and sees only their own 
     await admin.waitForSelector('.shell');
     assert.equal(await admin.locator('#data-consent').count(), 0, 'asked once');
     // The record can be read back where the person manages their account.
-    await admin.goto(`${base}/#/settings`);
+    await admin.goto(`${base}/#/settings/account`);
     assert.match(await admin.locator('#consent-record').innerText(), /^You agreed to the storing of your health data on \w+ \d+, \d{4}, with version \S+ of the privacy statement\.$/);
   });
 
   await t.test('a lost key: the admin makes a reset code, the member trades it for a new key and sees that it was replaced', async () => {
-    await admin.reload();
-    await admin.getByText('Mila').waitFor();
-    let asked = '';
-    admin.once('dialog', (d) => {
-      asked = d.message();
-      d.accept();
-    });
+    await admin.goto(`${base}/#/settings/people`);
     await admin.getByRole('button', { name: 'Reset code for Mila' }).click();
+    const asked = admin.locator('dialog.is-alert');
+    assert.match(await asked.innerText(), /Nothing changes for them until the code is redeemed\. Whoever redeems it gets their new key/);
+    // Cancel makes no code.
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.notEqual((await (await admin.request.get(`${base}/api/admin/users`)).json()).users.find((u) => u.name === 'Mila').reset?.state, 'open');
+    await admin.getByRole('button', { name: 'Reset code for Mila' }).click();
+    await asked.getByRole('button', { name: 'Make code' }).click();
     await admin.getByText('It works once, for 24 hours, and is shown only now.').waitFor();
-    assert.match(asked, /Nothing changes for them until the code is redeemed\. Whoever redeems it gets their new key/);
     // The admin is told what the code can do in the wrong hands, their own included.
     await admin.getByText('If you redeemed it yourself, you would be signed in as Mila. They would notice').waitFor();
     const code = await admin.locator('dialog .field-box code').innerText();
@@ -398,7 +553,7 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.check('#key-saved');
     await member.locator('#key-continue').click();
     await member.waitForSelector('.shell');
-    await member.goto(`${base}/#/settings`);
+    await member.goto(`${base}/#/settings/account`);
     await member.locator('#key-replaced').getByText(/^Your key was replaced on .*\d{4} \(with a reset code from the admin\)\. If that was not you/).waitFor();
     // The notice says what to do and what to check.
     await member.locator('#key-replaced').getByText(/Change your key now and tick "Also end every agent key, send key and connected agent".*Then look at the keys and connected agents on this page/).waitFor();
@@ -427,11 +582,18 @@ test('several people: the admin invites, a member joins and sees only their own 
   });
 
   await t.test('the admin sees the new person and removes them after a confirmation', async () => {
-    await admin.goto(`${base}/#/settings`);
-    await admin.getByText('Mila').waitFor();
+    await admin.goto(`${base}/#/settings/people`);
+    await admin.getByRole('button', { name: 'Remove Mila' }).waitFor();
     assert.equal(await admin.getByText('Invitation, not used yet').count(), 0);
-    admin.once('dialog', (d) => d.accept());
+    // Removing asks first, and Cancel removes nobody.
     await admin.getByRole('button', { name: 'Remove Mila' }).click();
+    const asked = admin.locator('dialog.is-alert');
+    assert.match(await asked.innerText(), /Remove Mila\?[\s\S]*everything stored for them is deleted\. This cannot be undone\./);
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.equal((await (await admin.request.get(`${base}/api/admin/users`)).json()).users.length, 2);
+    await admin.getByRole('button', { name: 'Remove Mila' }).click();
+    await asked.getByRole('button', { name: 'Remove', exact: true }).click();
     await admin.getByText('Mila was removed.').waitFor();
     await member.reload();
     await member.waitForSelector('#owner-key');
@@ -498,41 +660,63 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal((await read()).status, 200);
 
     await page.goto(`${app.base}/#/connections`);
-    await page.getByRole('heading', { name: 'Connected agents' }).waitFor();
+    await page.getByRole('button', { name: 'Manage agents' }).click();
     const row = page.locator('#connected-agents .conn');
     assert.equal(await row.locator('.conn-name').innerText(), NAME);
     assert.match(await row.locator('.conn-meta').innerText(), /Can only read · connected \w+ \d+, \d{4} · last used just now/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
-    page.once('dialog', (d) => d.accept());
+    // Revoking asks first. Cancel leaves the agent working.
+    const asked = page.locator('dialog.is-alert');
     await row.getByRole('button', { name: /^Revoke/ }).click();
+    assert.match(await asked.innerText(), /It stops working immediately\./);
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.equal((await read()).status, 200);
+    await row.getByRole('button', { name: /^Revoke/ }).click();
+    await asked.getByRole('button', { name: 'Revoke' }).click();
     await page.getByText('No agent has signed in yet.').waitFor();
     assert.equal((await read()).status, 401);
+    await page.getByRole('button', { name: 'Close' }).click();
+    await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
-  await t.test('the plain address comes first, the link with a key is the older way, and it can be turned off', async () => {
+  await t.test('the plain address is the way to connect; a link with a key is under Advanced, and can be turned off', async () => {
     await page.getByRole('button', { name: 'Connect agent' }).click();
-    const dialog = page.locator('dialog');
+    const dialog = page.locator('dialog.is-sheet');
     assert.equal(await dialog.locator('.field-box code').first().innerText(), `${app.base}/mcp`);
-    assert.equal(await dialog.locator('#key-link').getAttribute('open'), null, 'the older way is folded away');
-    await dialog.getByText('Older way: a link with a key in it').click();
+    assert.equal(await dialog.getByRole('button', { name: 'Create agent link' }).count(), 0, 'no key is made here');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#advanced').getAttribute('open'), null, 'keys are folded away');
+    await page.locator('#advanced > summary').click();
+    await page.getByRole('button', { name: 'Agent keys' }).click();
     assert.match(await dialog.locator('#key-link').innerText(), /shows up in the request logs of whoever hosts this server/);
     await dialog.getByRole('button', { name: 'Create agent link' }).click();
     await dialog.getByText('Agent link', { exact: true }).waitFor();
     const link = await dialog.locator('.field-box code').first().innerText();
     assert.match(link, /\/mcp\/hale_r_/);
     await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
     assert.equal((await fetch(link)).status, 200);
 
-    await page.getByRole('heading', { name: 'Agent keys' }).waitFor();
+    // Turning links with a key off breaks links already given out, so it asks first.
+    const asked = page.locator('dialog.is-alert');
+    await page.locator('#key-in-link').waitFor();
     await page.uncheck('#key-in-link');
+    assert.match(await asked.innerText(), /links you gave out before stop working/);
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await asked.waitFor({ state: 'detached' });
+    assert.equal(await page.isChecked('#key-in-link'), true);
+    assert.equal((await fetch(link)).status, 200);
+    await page.uncheck('#key-in-link');
+    await asked.getByRole('button', { name: 'Turn off' }).click();
     await page.getByText('Saved', { exact: true }).waitFor();
     assert.equal((await fetch(link)).status, 403);
-    await page.getByRole('button', { name: 'Connect agent' }).click();
-    await page.locator('dialog').getByText('Older way: a link with a key in it').click();
-    assert.match(await page.locator('dialog #key-link').innerText(), /Links with a key in them are turned off/);
-    await page.locator('dialog').getByRole('button', { name: 'Create agent link' }).click();
-    await page.locator('dialog').getByText('Authorization header', { exact: true }).waitFor();
-    assert.equal(await page.locator('dialog').getByText('Agent link', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Agent keys' }).click();
+    assert.match(await dialog.locator('#key-link').innerText(), /Links with a key in them are turned off/);
+    await dialog.getByRole('button', { name: 'Create agent link' }).click();
+    await dialog.getByText('Authorization header', { exact: true }).waitFor();
+    assert.equal(await dialog.getByText('Agent link', { exact: true }).count(), 0);
   });
 
   await t.test('a request that cannot be shown says so and connects nothing', async () => {
