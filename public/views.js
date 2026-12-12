@@ -194,7 +194,8 @@ function providersPart() {
     return h('li', { cls: 'row row-link source' },
       h('button', { cls: 'row-press', type: 'button', 'aria-label': `${name}, ${text}. Show devices`, onclick: open },
         h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, name), h('span', { cls: 'row-sub' }, `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`)),
-        badge(kind, text),
+        // The row says it in a word; the sheet has the whole sentence.
+        badge(kind, text.split(':')[0]),
         h('span', { cls: 'row-chevron' }, icon('chevron')),
       ),
     );
