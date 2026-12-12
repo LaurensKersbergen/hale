@@ -2579,9 +2579,6 @@ input.command-input:focus-visible {
     min-width: 55%;
   }
 
-  .row-press {
-    flex-wrap: wrap;
-  }
 
   /* Settings: the list of parts is its own screen, and a part opens from it. */
   .settings {
