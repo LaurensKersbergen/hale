@@ -1,0 +1,175 @@
+# Design
+
+How the web page of Hale looks and behaves, and why. Read this before adding a screen.
+There is no build step and no dependency. The content security policy allows no inline
+style and nothing from another server.
+
+The aim: minimal, exact, fast. A screen has one purpose and at most one prominent button.
+What a person does not need right now is not shown. It is reachable, one step away.
+
+## Files
+
+| File | Holds |
+| --- | --- |
+| `public/tokens.css` | The tokens of the shared kit, copied as they are. Never edit it here. |
+| `public/brand.css` | Hale's own values: grey hue, accent, sidebar, corner radius, font. **Change the brand here and nowhere else.** |
+| `public/style.css` | Every component, built from the tokens. |
+| `public/ui.js` | Elements (`h`), icons, buttons that show progress, copy, dialogs, toasts, command menu, shortcuts. |
+| `public/core.js` | State, the one `api`, formatters, names, the page frame, rows. |
+| `public/app.js` | Sign-in and the other flows, the shell, Today. |
+| `public/connect.js`, `views.js`, `settings.js` | Connections; Data, Sources, Fitbit, People; Settings. |
+| `public/fonts/` | The brand font and its licence. Served by this server. |
+
+## Tokens
+
+The tokens come from the shared kit. To take a newer version, copy the kit's `tokens.css`
+over ours. Rules in `style.css` use tokens only: no raw colour, no pixel radius.
+
+| Group | Tokens | Use |
+| --- | --- | --- |
+| Surfaces | `--ui-bg`, `--ui-surface`, `--ui-popover`, `--ui-fill`, `--ui-sidebar` | page, lists and fields, dialogs and toasts, wells, sidebar |
+| States | `--ui-hover`, `--ui-selected`, `--ui-scrim` | hover, the open row, behind a dialog |
+| Text | `--ui-ink`, `--ui-ink-2` | two tiers. `--ui-ink-3` is too light for text and is not used for it |
+| Lines | `--ui-line`, `--ui-line-2` | hairlines between rows and around lists |
+| Buttons | `--ui-strong`, `--ui-on-strong`, `--ui-raised`, `--ui-shadow-control` | the filled button is near black (near white in dark); the plain button is raised |
+| Accent | `--ui-accent`, `--ui-on-accent` | links, focus, the switch, a ticked box. Never a large fill |
+| Status | `--ui-danger`, `--ui-warn`, `--ui-success` with `-tint` | only for their meaning |
+| Kinds | `--ui-vivid-*` | chart lines after the first two |
+| Shape | `--ui-radius-control`, `-card`, `-small`, `-inner`, `-tiny` | all from `--brand-radius` |
+| Motion | `--ui-duration-fast` 120ms, `-base` 180ms, `-slow` 260ms, `--ui-ease` | never a number of milliseconds in a rule |
+
+`style.css` adds a few values of its own at the top: control heights (40px, 32px), text sizes
+(14px, 13px), one spacing scale (`--space-1` to `--space-7`), `--field-edge` (the border of a
+field or tick box, at 3:1) and `--danger-solid`. Under `prefers-contrast: more` it steps up
+second-tier text and every line.
+
+Light and dark are equals and follow the system. There is no switch of our own.
+
+**Type**: the brand font, a variable file, preloaded, `font-display: swap`. Sizes are in rem.
+Weights 400, 500, 600. Numbers that change or line up use tabular figures. Keys and codes
+use the system monospace.
+
+**Contrast** is measured on the rendered pages, not guessed: text at least 4.5:1, field
+borders, marks and chart lines at least 3:1, in light, dark and both with more contrast.
+Measure again after changing a colour.
+
+## Navigation
+
+- **Wide screen**: a slim sidebar with the five places, a search button that opens the
+  command menu, and the list of shortcuts.
+- **Phone** (under 768px): a tab bar fixed at the bottom with the same five places, icon and
+  one word, clear of the home indicator. Never hidden, never more than five.
+- **Page bar**: the title, and at most a status or one action. Then one column of content.
+- **Parts of a page** are addresses: `#/sources/deliveries`, `#/settings/data`. On a phone
+  Settings is a list and a part opens from it. On a wide screen the list stays beside it.
+- **Attention**: what the server's health check found shows on Today only. Every other page
+  shows a dot on the Today link, with words for a screen reader.
+
+Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text colour.
+
+## Components
+
+- **Buttons** `.btn`: raised by default, `.btn-primary` filled, `.btn-quiet` no surface,
+  `.btn-quiet-danger` for a row that removes, `.btn-danger` only inside a question.
+  `.btn-small` in rows. `busy(button, work)` shows a turning ring inside the button and
+  blocks a second press.
+- **Fields**: `textField(label, input, error)`. A visible label, the error under the field.
+- **Lists** `.list` of `row(main, ...controls)`: one bordered group, hairlines between rows,
+  the control at the end. A row that opens something is one button (`.row-press`).
+- **Marks** `.status`, `.badge`: a shape and a word. Full dot is good, ring is attention,
+  square is bad. Colour is never the only cue.
+- **Advanced** `more(label, ...body)`: a closed `details` that names what it holds.
+- **Parts** `.segmented`: links for parts of a page, buttons for a range.
+- **Copy** `copyButton`, `copyField`: says "Copied" in place for a moment.
+- **Skeleton** `lazy(load, build)`: grey rows while a part loads, then the content, or the
+  error with "Try again". Never a blank area, never the word "Loading" alone.
+- **Empty state** `.empty`: one line about what goes here, and one button for the next step.
+- **Chart**: one line per source, each with its own dash. The newest value is the headline;
+  under the pointer it becomes the value there. The same values are in a table on request.
+
+Names of kinds of readings come from `metricName`, names of sources from `providerName`,
+both in `core.js`. The server keeps its own codes; only the page's display is mapped.
+
+## Flows
+
+Sign in, join, consent, save your key, a lost key, approving an agent, first setup: one
+step per screen, a narrow column, a mark of progress when there is more than one step.
+Focus lands on the first field. Enter submits. The button that moves on wakes up when the
+step is complete (`gate`). One exception: the consent screens keep their button awake and
+say what is missing, because a sleeping button cannot explain itself.
+
+Pairing a phone: on a phone "Open in the Hale app" leads and the code is for another
+device. On a wide screen the code leads.
+
+## Dialogs
+
+Everything that opens over the page is `openDialog`, the platform's own `<dialog>`: focus
+stays inside, Escape closes, the page behind does not scroll.
+
+- **Sheet** (default): detail and short forms. Centred on a wide screen, from the bottom on
+  a phone. Has a Close button; a press outside closes it.
+- **Question** `ask`, `confirmAction`: before something that cannot be taken back or that
+  breaks something given out. The title says what happens. The buttons name the action
+  ("Revoke", "Delete all"). Cancel is always there and is never the default. A question
+  that removes starts with focus on its title, so Enter alone removes nothing.
+- No `confirm()`, `alert()` or `prompt()` anywhere.
+
+## Toasts
+
+`toast(text, { undo, error })`, at the bottom, above the tab bar on a phone.
+
+- For the result of an action: "Mila was removed.", "Fitbit disconnected".
+- **Undo** only where the change can really be put back (which source counts).
+- A plain toast leaves after 4 seconds, one with Undo after 8. An error stays until dismissed.
+- A field that saves by itself says "Saved" beside itself instead (`savedMark`, `flash`).
+- An error that belongs to a field is shown under the field, never as a toast.
+
+## Keyboard
+
+All shortcuts are listed in one place: `?`, or "Shortcuts" in the sidebar.
+
+| Keys | Does |
+| --- | --- |
+| Ctrl or Cmd with K | the command menu: every page and part, pair a phone, connect an agent, export, sign out |
+| `?` | the list of shortcuts |
+| `G` then `T` `D` `S` `C` `,` | Today, Data, Sources, Connections, Settings |
+| Esc | closes a dialog |
+
+Keys with one letter do nothing while someone types or a dialog is open, and can be turned
+off in the list. Everything a key does can also be done with a visible control.
+
+## Motion
+
+Short and for a reason: a dialog or sheet arriving, a toast, a page the person asked for,
+the numbers of Today settling the first time, a chart drawing in once. Nothing moves on a
+redraw because data changed, on typing, or on things done all day. All of it is off under
+`prefers-reduced-motion`. Nothing blocks input while it plays.
+
+## What never appears
+
+1. A paragraph that explains a screen. A label, a value, a control. Help comes at the
+   moment it is needed: in the question, under the field, behind "Advanced".
+2. A second filled button in a view.
+3. A banner on every page.
+4. A raw code, id or field name where a person's word exists.
+5. A setting that a good default makes unnecessary, outside "Advanced".
+6. A native dialog. A blank loading area. A sound. A gradient for show.
+7. A colour, radius, duration or shadow that is not a token.
+8. A hover style outside `@media (hover: hover)`. `outline: none` on a control.
+9. A target under 44px on a touch screen, or field text under 16px there.
+10. Sideways scrolling, from 320px up.
+11. `innerHTML`, inline style, a font or script from elsewhere.
+
+Never cut: consent and privacy text and its links, warnings that prevent losing data or a
+key, and the question before something is removed. Legal wording inside consent blocks
+stays word for word, and consent stays required.
+
+## Writing
+
+Sentence case. Short labels. A button says what happens. An error says what went wrong and
+what to do, beside the field. Address the reader as "you". No exclamation marks.
+
+## Checks before a change ships
+
+`npm test` with the browser tests. Look at the screen at 320, 390, 768 and 1280px, in light
+and dark. Tab through it: every stop shows a ring. Measure contrast after a colour change.

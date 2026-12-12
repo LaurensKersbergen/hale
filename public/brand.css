@@ -1,0 +1,34 @@
+/*
+ * The brand: the only file that gives Hale its own look. Every colour, radius and shadow in
+ * tokens.css (copied from the shared kit) is derived from these values, in light and dark.
+ */
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* The greys: their hue (0 to 360) and how coloured they are (0 = pure grey). A trace of blue. */
+  --brand-neutral-hue: 275;
+  --brand-neutral-chroma: 0.004;
+
+  /* Accent for links, focus rings and the switch: the blue of the mark, a step darker so white
+     text on it stays above 4.5:1. Dark mode uses the lighter one. */
+  --brand-accent: oklch(0.52 0.16 275);
+  --brand-accent-dark: oklch(0.76 0.11 275);
+  --brand-on-accent: oklch(0.99 0 0);
+
+  /* The sidebar's background and its hovered or current row, in light mode. */
+  --brand-sidebar: #fafafb;
+  --brand-sidebar-hover: #eeeef1;
+
+  /* Corners of buttons and inputs. Cards and dialogs get 1.5 times this, small parts 0.75. */
+  --brand-radius: 0.5rem;
+
+  /* The font is a file of this server (public/fonts), so the page asks nobody else for it. */
+  --brand-font: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --brand-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}

@@ -64,7 +64,15 @@ const STATIC = {
   '/qr.js': ['qr.js', 'text/javascript; charset=utf-8'],
   '/chart.js': ['chart.js', 'text/javascript; charset=utf-8'],
   '/views.js': ['views.js', 'text/javascript; charset=utf-8'],
+  '/ui.js': ['ui.js', 'text/javascript; charset=utf-8'],
+  '/core.js': ['core.js', 'text/javascript; charset=utf-8'],
+  '/connect.js': ['connect.js', 'text/javascript; charset=utf-8'],
+  '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
+  '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
+  '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  // The brand font, kept on this server so the page asks nobody else for anything.
+  '/fonts/Geist-Variable.woff2': ['fonts/Geist-Variable.woff2', 'font/woff2'],
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
 const SECURITY_HEADERS = {
@@ -348,6 +356,11 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
 
     if (method === 'GET' && STATIC[path]) {
       const [file, type] = STATIC[path];
+      if (type === 'font/woff2') {
+        // A font is bytes, not text, and does not change between versions of the page.
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' });
+        return res.end(readFileSync(PUBLIC_DIR + file));
+      }
       return send(res, 200, readFileSync(PUBLIC_DIR + file, 'utf8'), { 'Content-Type': type, 'Cache-Control': 'no-cache' });
     }
     // For the host's health check: says the server is up and which version it is, nothing more.

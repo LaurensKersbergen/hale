@@ -49,12 +49,14 @@ export function legalHtml(markdown, name) {
 <meta name="color-scheme" content="light dark">
 <title>${escape(title)} · Hale</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <main class="doc">
 <p class="doc-nav"><a href="/">Hale</a> · ${nav}</p>
-${draft ? '<p class="notice doc-draft" role="note"><strong>Draft: not final.</strong> Parts of this page are still open. They are marked [DECISION].</p>' : ''}
+${draft ? '<p class="notice is-warn doc-draft" role="note"><strong>Draft: not final.</strong> Parts of this page are still open. They are marked [DECISION].</p>' : ''}
 ${renderMarkdown(markdown, { linkFor })}
 </main>
 </body>
