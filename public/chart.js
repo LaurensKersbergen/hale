@@ -24,8 +24,12 @@ function niceTicks(min, max, count = 4) {
 
 const short = (n) => (Math.abs(n) >= 10000 ? `${Math.round(n / 1000)}k` : Number(n.toFixed(Math.abs(n) < 10 ? 1 : 0)).toLocaleString('en-US'));
 
+let clips = 0;
+
 // series: [{ name, points: [{ t, v }] }] with v null for a gap. Returns an <svg> element.
-export function lineChart(h, { series, width, height = 240, bucket, label }) {
+//   animate  the lines are drawn in from the left, once
+//   onPoint  called with the index of the row under the pointer, or null when it leaves
+export function lineChart(h, { series, width, height = 240, bucket, label, animate = false, onPoint }) {
   const pad = { l: 44, r: 12, t: 12, b: 26 };
   const all = series.flatMap((s) => s.points.filter((p) => p.v != null));
   const ts = all.map((p) => p.t);
@@ -75,5 +79,37 @@ export function lineChart(h, { series, width, height = 240, bucket, label }) {
     return [h('path', { cls: `line ${cls}`, d }), dots];
   });
 
-  return h('svg', { cls: 'chart', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': label }, grid, axis, lines);
+  // The lines sit behind a window that opens from the left when the chart is first shown.
+  const clip = `chart-clip-${++clips}`;
+  const reveal = animate && h('defs', {}, h('clipPath', { id: clip }, h('rect', { cls: 'reveal', x: 0, y: 0, width, height })));
+  const cursor = h('line', { cls: 'cursor', y1: pad.t, y2: height - pad.b, x1: 0, x2: 0, visibility: 'hidden' });
+  const svg = h('svg', { cls: 'chart', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': label }, reveal, grid, axis, cursor, h('g', animate ? { 'clip-path': `url(#${clip})` } : {}, lines));
+
+  // The value under the pointer: the nearest row, marked with a line. The table has the same
+  // values for anyone without a pointer.
+  if (onPoint) {
+    const times = (series[0]?.points || []).map((p) => p.t);
+    let at = null;
+    const move = (e) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((e.clientX - box.left) / box.width) * width;
+      let best = 0;
+      for (let i = 1; i < times.length; i++) if (Math.abs(x(times[i]) - px) < Math.abs(x(times[best]) - px)) best = i;
+      if (best === at) return;
+      at = best;
+      cursor.setAttribute('x1', f(x(times[best])));
+      cursor.setAttribute('x2', f(x(times[best])));
+      cursor.setAttribute('visibility', 'visible');
+      onPoint(best);
+    };
+    const leave = () => {
+      at = null;
+      cursor.setAttribute('visibility', 'hidden');
+      onPoint(null);
+    };
+    svg.addEventListener('pointermove', move);
+    svg.addEventListener('pointerdown', move);
+    svg.addEventListener('pointerleave', leave);
+  }
+  return svg;
 }

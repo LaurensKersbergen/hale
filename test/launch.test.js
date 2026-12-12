@@ -176,7 +176,7 @@ test('/privacy, /terms and /security are served by the server itself, to anyone'
       assert.match(res.headers.get('content-security-policy'), /default-src 'self'; script-src 'self'; style-src 'self'/);
       assert.ok(res.text.includes(`<h1>${title}</h1>`), path);
       assert.doesNotMatch(res.text, /<script|<style|\sstyle=|\son[a-z]+=/i);
-      for (const href of hrefsIn(res.text)) assert.match(href, /^(https?:\/\/|\/(privacy|terms|security|icon\.svg|style\.css)?$)/, `${path}: ${href}`);
+      for (const href of hrefsIn(res.text)) assert.match(href, /^(https?:\/\/|\/(privacy|terms|security|icon\.svg|style\.css|brand\.css|tokens\.css)?$)/, `${path}: ${href}`);
       // The banner is there for exactly as long as the owner has decisions left in the file.
       const open = openDecisions(readFileSync(new URL(file, DOCS), 'utf8'));
       assert.equal(res.text.includes('Draft: not final'), open > 0, path);
@@ -924,7 +924,7 @@ test('the texts people decide on say what is sent and what stays', () => {
   // Forgetting a source says what stays, before and after.
   const views = read('public/views.js');
   assert.match(views, /days whose detail retention has already removed keep their day values/);
-  assert.match(views, /if \(done\.frozen_days\) alert\(done\.frozen\)/);
+  assert.match(views, /if \(done\.frozen_days\) await tell\('Some day values stayed', done\.frozen\)/);
   // Deleting all health data is not withdrawing consent, and no text says it is.
   const page = read('public/app.js');
   assert.doesNotMatch(page, /that means deleting all health data/);
