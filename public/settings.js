@@ -199,9 +199,11 @@ function accountPart() {
   const out = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   out.addEventListener('click', () => busy(out, signOut));
   return [
+    // A replaced key is said where it cannot be missed: it may not have been the member.
+    isMember && replaced && h('p', { cls: 'notice is-warn', id: 'key-replaced' }, replaced),
     h('ul', { cls: 'list' },
       row([rowName(isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), agreed && h('div', { cls: 'row-sub', id: 'consent-record' }, agreed)], out),
-      isMember && row([rowName('Key'), h('div', { cls: 'row-sub', id: 'key-replaced' }, replaced || 'Replace the key you sign in with.')], h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key', onclick: openChangeKey }, 'Change')),
+      isMember && row([rowName('Key'), rowSub('Replace the key you sign in with.')], h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key', onclick: openChangeKey }, 'Change')),
     ),
     isMember && h('ul', { cls: 'list list-end' }, row([rowName('Remove my account'), rowSub('Deletes everything stored for you on this server. This is also how you take back your consent.')], h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', id: 'remove-account', onclick: openRemoveAccount }, 'Remove'))),
   ];

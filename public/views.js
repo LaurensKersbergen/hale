@@ -266,7 +266,7 @@ function priorityPart() {
       const contested = shared.find((t) => t.providers.length > 1);
       if (contested) kind.value = contested.code;
       fill();
-      const submit = h('button', { cls: 'btn', type: 'submit' }, 'Count first');
+      const submit = h('button', { cls: 'btn btn-small', type: 'submit' }, 'Count first');
       const form = h('form', { cls: 'controls' },
         h('label', { cls: 'control', for: 'priority-kind' }, h('span', { cls: 'field-label' }, 'Kind'), kind),
         h('label', { cls: 'control', for: 'priority-provider' }, h('span', { cls: 'field-label' }, 'Source'), who),
