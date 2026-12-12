@@ -2,16 +2,18 @@
 
 Your four longevity pillars (sleep, cardio, strength and recovery) in every AI agent you use, from a server that is yours.
 
-Hale is one small server with one database file. Measurements come in from your iPhone or any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
+Hale is one small server with one database file per person. Measurements come in from your iPhone, from Fitbit or from any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
 
-Underneath the briefing sits an archive. Everything a source sends is kept, with the device that measured it, in a format you can take out in one command. The briefing reads nine of those metrics; the rest is there for the day you want it, or for the next device you wear.
+Underneath the briefing sits an archive. Everything a source sends is kept, with the device that measured it, in a format you can take out in one command. The briefing reads a few of those readings; the rest is there for the day you want it, or for the next device you wear. An agent can ask for any of it.
 
 The name is an old English word for healthy and strong, said mostly of people who stay that way as they age.
 
 It comes down to two connections:
 
-- **An agent** reads your pillars, read-only. Give Claude, ChatGPT, Grok or your own bot the MCP address of your server and approve it on the web page.
-- **A send link** lets a source deliver measurements, write-only. The iPhone app gets its own by scanning a code.
+- **An agent** reads, and only reads. Give Claude, ChatGPT, Grok or your own bot the MCP address of your server and approve it on the web page.
+- **A source** delivers measurements, and only delivers. The iPhone app pairs by scanning a code, Fitbit is fetched every hour, and anything else can use a send link.
+
+One server can hold several people, each with a key and a database file of their own. [Several people on one server](#several-people-on-one-server) says what the admin can and cannot do.
 
 ![The daily view: focus for today and the four pillars](docs/today.png)
 
@@ -41,7 +43,7 @@ Press *Connect agent*, copy the MCP address and paste it where your agent asks f
 
 An agent that cannot sign in gets a link with a key in it instead: the older way, under the same button.
 
-![One link for every agent](docs/agent-link.png)
+![One address for every agent](docs/agent-link.png)
 
 That is the whole setup. Two things decide how far it reaches:
 
