@@ -49,6 +49,8 @@ export function legalHtml(markdown, name) {
 <meta name="color-scheme" content="light dark">
 <title>${escape(title)} · Hale</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/brand.css">
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
