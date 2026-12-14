@@ -1,0 +1,22 @@
+{
+  "colours": {
+    "milk": "#F7F3EE",
+    "ink": "#251D2B",
+    "card": "#FFFDF9",
+    "dusk": "#A5B0E6",
+    "icon-mid": "#CFACE7",
+    "rose": "#E58A6E",
+    "straw": "#F3D2A2",
+    "apricot": "#FFA583",
+    "ember": "#9E4028",
+    "night": "#191520",
+    "night-card": "#2D2738"
+  },
+  "sha256": {
+    "scripts/render-shore.py": "966480726b3c4bfdf4103026c95fbd96ade5b6d5c55d35b2ce5e7575c2c2ad31",
+    "assets/shore-dawn.webp": "92ab680ade03d2cd5a095dfb9b20be02bd1debbaba7b1cfa2e35bfa3554eb115",
+    "assets/shore-dawn-portrait.webp": "2c348dfdcc1032ed46cfc26f586f0592e046174baffae78bb2bd432b74ccb002",
+    "assets/shore-night.webp": "f2a24bd1c1cf8acedf240a82669b5df31c722b048369e922c5785ac855cd4d4a",
+    "assets/shore-night-portrait.webp": "5399219981339d31652ab052f94e91bb96ce356f1949b1fa4bdc91ae5f796ef2"
+  }
+}

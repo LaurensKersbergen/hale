@@ -1,0 +1,347 @@
+{
+  "note": "Hand-written source for everything that is not a token: the name, the status of each decision, the mark's numbers, the voice and the product notes. scripts/build.mjs fills the placeholders in double curly brackets from tokens/tokens.json and writes brand.json, AGENTS.md and index.html. Edit here, then run: node scripts/build.mjs && node scripts/check.mjs",
+  "kit": {
+    "version": "0.3.0",
+    "date": "2026-12-14",
+    "dateWords": "14 December 2026"
+  },
+  "name": {
+    "value": "Basie",
+    "status": "settled",
+    "writing": "Write Basie with a capital B. Reserve lowercase for filenames and technical identifiers. “Hey Basie” is a greeting, not the brand name.",
+    "say": "BAY-see",
+    "origin": "Basie is a nickname for your personal baseline.",
+    "product": "Basie is the chosen brand name. The product and repository are still called Hale. Do not rename them without explicit permission.",
+    "check": {
+      "date": "14 December 2026",
+      "verdict": "Name chosen. Trademark clearance remains open. No domain, account or package name has been reserved.",
+      "findings": [
+        { "topic": "Names nearby", "text": "Check confusion with Basis in health and wearables. The heybasis.com address displayed clinical software. Count Basie also makes an unqualified search noisy." },
+        { "topic": "App listings", "text": "The iPhone title search did not return an exact match in the US, Netherlands or Brazil. Search results are partial, local and time-sensitive." },
+        { "topic": "Domains", "text": "Registry lookups returned not found for heybasie.com and basie.health on the date above. This does not establish availability, a right to use them or ownership." },
+        { "topic": "Software", "text": "Unrelated software projects already use Basie. Do not assume a repository, handle or package namespace is available." }
+      ],
+      "file": "reference/name-check.md"
+    }
+  },
+  "idea": {
+    "status": "settled",
+    "feel": ["warm", "soft", "calm", "editorial"],
+    "lines": [
+      "Basie turns your health data into a morning briefing on a server you run.",
+      "It compares sleep, cardio and strength with your goals, and recovery with your own baseline. You and the AI tools you authorise can read the same brief.",
+      "Write like someone leaving a note by the kettle. A little wit in the hello, plain language for the numbers."
+    ],
+    "line": { "text": "Your body left you a note.", "emphasis": "a note.", "status": "provisional" },
+    "intro": ["A morning briefing on sleep, training and recovery.", "Read it yourself or ask an AI tool you’ve connected."],
+    "pillars": ["Sleep", "Cardio", "Strength", "Recovery"]
+  },
+  "statusLevels": [
+    { "id": "settled", "label": "Settled", "meaning": "The owner has approved these choices." },
+    { "id": "provisional", "label": "Provisional", "meaning": "Use these proposals for mockups. They still need approval." },
+    { "id": "open", "label": "Open", "meaning": "Check with the owner before proceeding." }
+  ],
+  "decisions": [
+    { "id": "name", "label": "Name", "status": "settled", "value": "Basie (BAY-see). A nickname for your personal baseline. Use a capital B." },
+    { "id": "feel", "label": "Feel", "status": "settled", "value": "Warm, soft, calm, editorial." },
+    { "id": "mark", "label": "Mark", "status": "settled", "value": "One line, four petals. The original 5b regular is preserved in assets/mark-master.svg." },
+    { "id": "colours", "label": "Colours", "status": "settled", "value": "Dawn: rose {{hex.rose}}, straw {{hex.straw}}, dusk {{hex.dusk}}, milk {{hex.milk}}, ink {{hex.ink}}. Original text rose {{hex.rose-text}} retained for existing work." },
+    { "id": "body-type", "label": "Body typeface", "status": "settled", "value": "Geist for body text, interface and numbers." },
+    { "id": "mark-display", "label": "Regular", "status": "provisional", "value": "More open petals, stroke {{mark.stroke}} on {{mark.grid}}. Use at 24px and above." },
+    { "id": "mark-small", "label": "Compact", "status": "provisional", "value": "Use the compact cut at 16–23px and the supplied favicon for browser tabs." },
+    { "id": "headline-type", "label": "Headline", "status": "provisional", "value": "{{headline.name}} {{headline.weight}}, with one phrase in true italic for display. Alternatives: {{headline.others}}." },
+    { "id": "line", "label": "Line", "status": "provisional", "value": "{{line}}" },
+    { "id": "hero", "label": "Illustration", "status": "provisional", "value": "Daybreak greets the reader. Dayglass is a separate glass study for editorial covers. Neither replaces the logo." },
+    { "id": "wordmark", "label": "Wordmark", "status": "provisional", "value": "Five custom letters with a rising crossbar on the e. Use the supplied lettering, never a typeset substitute." },
+    { "id": "voice", "label": "Personality", "status": "provisional", "value": "Let the welcome be playful. Keep measurements, permissions and errors factual. Use the plain lockup for integrations." },
+    { "id": "app-icon", "label": "App icons", "status": "provisional", "value": "Ink on Dawn, milk on Night. Use square exports for the app and rounded SVGs for previews." },
+    { "id": "supporting", "label": "Light", "status": "provisional", "value": "Ember {{hex.ember}} for interactive details on milk and warm cards. Use the accent-text role." },
+    { "id": "dark-colours", "label": "Night", "status": "provisional", "value": "Night {{hex.night}}, plum cards {{hex.night-card}}, milk type and apricot {{hex.apricot}} details." },
+    { "id": "usage", "label": "Usage", "status": "provisional", "value": "Spacing, motion, type sizes, sample components, pillar symbols and writing guidance beyond the product rules." },
+    { "id": "product-mapping", "label": "Hale", "status": "provisional", "value": "tokens/brand.css is an unapplied proposal for public/brand.css." },
+    { "id": "real-use", "label": "Real use", "status": "open", "value": "Test on physical phones and on actual product screens, including increased contrast." },
+    { "id": "clearance", "label": "Clearance", "status": "open", "value": "Get professional trademark clearance before spending money on the name." }
+  ],
+  "mark": {
+    "status": "provisional",
+    "description": "Four petals for sleep, cardio, strength and recovery. One unbroken line to connect them.",
+    "formula": "z(t) = s * (e^(i*t) + a * e^(-3*i*t)), t from 0 to 2*pi, then rotated and moved to the centre",
+    "a": 1.92,
+    "grid": 64,
+    "centre": [32, 32],
+    "outerRadius": 31,
+    "stroke": 2.55,
+    "master": { "status": "settled", "a": 2.1, "outerRadius": 27, "stroke": 2.4, "file": "assets/mark-master.svg" },
+    "compact": { "status": "provisional", "a": 1.81, "outerRadius": 34, "stroke": 4.8, "minSizePx": 16, "maxSizePx": 23 },
+    "rotateDeg": 45,
+    "radiusRule": "The centre line reaches outerRadius - stroke / 2, so the outside of the line always reaches outerRadius. s = (outerRadius - stroke / 2) / (1 + a).",
+    "line": "No fill. Round joins. One even stroke.",
+    "segments": 48,
+    "colours": ["ink on light", "milk on dark", "white on sufficiently dark photos"],
+    "usage": {
+      "status": "provisional",
+      "clearSpace": 0.25,
+      "clearSpaceText": "Keep a quarter of the mark's height free on every side. The height is that of the file's box (64 units), not of the drawn line.",
+      "minSizePx": 24,
+      "minSizeText": "Regular from 24px. Use compact at 16–23px. Measure the file's box, not the ink. Never use either cut below 16px.",
+      "donts": [
+        { "id": "fill", "text": "Do not fill it.", "short": "no fill" },
+        { "id": "stretch", "text": "Do not stretch it.", "short": "no stretching" },
+        { "id": "rotate", "text": "Do not turn it.", "short": "no turning" },
+        { "id": "weight", "text": "Do not change the line weight.", "short": "no custom weights; use the right cut" },
+        { "id": "colour", "text": "Do not colour it rose, straw or dusk.", "short": "no rose, straw or dusk" },
+        { "id": "effect", "text": "No shadow, glow, outline or gradient on the line.", "short": "no shadow, glow, outline or gradient" }
+      ]
+    }
+  },
+  "wordmark": {
+    "status": "provisional",
+    "text": "Basie",
+    "source": "src/wordmark.json",
+    "note": "The e tilts up at the end of the word. The dot above the i has a lower, flatter curve, like a sun on the horizon. Keep all five outlines and the dot together."
+  },
+  "lockup": {
+    "status": "provisional",
+    "gap": 6,
+    "top": 3.5,
+    "minWidthPx": 96,
+    "note": "The word sits slightly high to balance the capital against the flower. Below 96px wide, use the mark alone."
+  },
+  "attribution": {
+    "status": "provisional",
+    "source": "src/credit.json",
+    "minWidthPx": 192
+  },
+  "appIcon": {
+    "status": "provisional",
+    "stroke": 3.15,
+    "markScale": 0.84,
+    "light": "ink",
+    "dark": "milk",
+    "cornerPct": 22.5,
+    "note": "Dawn and Night share one centred path, stroke and scale. Only the colours change. The PNGs and square SVGs have no transparency. Let the system round the corners. Rounded SVGs are for previews only."
+  },
+  "favicon": {
+    "status": "provisional",
+    "markScale": 0.88,
+    "cornerPct": 22.5,
+    "note": "The compact mark in milk on an ink tile. For browser tabs only."
+  },
+  "artwork": {
+    "name": "Dayglass",
+    "status": "provisional",
+    "use": "A single loop of tinted glass for covers and introductions. Keep the logo flat, still and separate. Never animate automatically. Offer still views for reduced motion.",
+    "pigments": ["rose", "straw", "dusk", "icon-mid"],
+    "print": "assets/dayglass.png",
+    "poster": "assets/dayglass.webp",
+    "animation": "assets/dayglass-turn.webp",
+    "frames": "assets/dayglass-frames.webp",
+    "columns": 9,
+    "rows": 9,
+    "frameSize": 448,
+    "travelFraction": 0.035,
+    "duration": "motion.turn"
+  },
+  "character": {
+    "name": "Daybreak",
+    "status": "provisional",
+    "source": "src/daybreak.mjs",
+    "origin": "The dot of the i meets a baseline. The line is also the horizon and the edge of a note.",
+    "use": "Let the dot peek over a personal note or a welcome. Leave it off logos, app icons, charts, results, errors, permissions and partner lockups.",
+    "motion": "On a click or tap to open the sample note, the face rises once. The line and hands stay put. Never vary the height or expression with the readings. No loops, sound or autoplay. Keyboard and reduced motion show the still immediately.",
+    "duration": "motion.rise",
+    "states": [
+      { "id": "dawn", "title": "Dawn", "use": "An invitation to open the morning note." },
+      { "id": "hello", "title": "Hello", "use": "A wink when the reader opens the sample. Never a response to a measurement." },
+      { "id": "night", "title": "Night", "use": "Closed eyes for the night theme, independent of sleep data." }
+    ]
+  },
+  "type": {
+    "bodyNote": "Geist is the product's own font (public/fonts/Geist-Variable.woff2 there is the same file as fonts/Geist-Variable.woff2 here). Weights 400, 500 and 600. Numbers that change or line up use tabular figures (font-variant-numeric: tabular-nums).",
+    "headlineUse": "Use the serif for one large line, headings and card titles. In the display line, set one short phrase in the real italic. Keep other headings upright. Labels, buttons, body text, tables and aligned numbers use Geist. A number in a title stays with the words.",
+    "browsers": "tokens/tokens.css uses light-dark() and color-mix(): Chrome 123, Safari 17.5, Firefox 120 or newer. There is no fallback for older browsers. The product's own tokens.css uses the same two functions.",
+    "switch": "Set headline.$extends in tokens/tokens.json to one of the face references. Rebuild the kit, render the PNGs and refresh the archive. The live tester does not change the default."
+  },
+  "colourRules": {
+    "accentOnLight": {
+      "may": [
+        "A nonessential patch behind ink type.",
+        "The app icon gradient and editorial illustration."
+      ],
+      "mayNot": [
+        "Text of any size.",
+        "Icons, chart lines and field borders.",
+        "Focus rings.",
+        "Anything that is the only way to read a value or a state."
+      ],
+      "instead": "Use the accent-text role for accent text, icons, data and focus rings. It resolves to Ember {{hex.ember}} by day and Apricot {{hex.apricot}} at night."
+    },
+    "never": [
+      "Straw and dusk are never text. They may sit behind ink text (a tag: ink on straw measures {{ratio.inkOnStraw}}:1). The colour alone never carries meaning; the words do.",
+      "Reserve gradients for app tiles and editorial artwork. Never decorate a product screen with a gradient.",
+      "No colour that is not a token."
+    ]
+  },
+  "contrast": {
+    "textMinimum": 4.5,
+    "graphicMinimum": 3,
+    "method": "WCAG 2 contrast ratio in sRGB. See-through colours are first laid over their background. Ratios are cut to two decimals, never rounded up.",
+    "pairs": [
+      { "fg": "role.light.text", "bg": "role.light.bg", "kind": "text", "use": "Text on the page, light" },
+      { "fg": "role.light.text", "bg": "role.light.surface", "kind": "text", "use": "Text on a card, light" },
+      { "fg": "role.light.text-muted", "bg": "role.light.bg", "kind": "text", "use": "Muted text on the page, light" },
+      { "fg": "role.light.text-muted", "bg": "role.light.surface", "kind": "text", "use": "Muted text on a card, light" },
+      { "fg": "role.light.accent-text", "bg": "role.light.bg", "kind": "text", "use": "Accent text on the page, light" },
+      { "fg": "role.light.accent-text", "bg": "role.light.surface", "kind": "text", "use": "Accent text on a card, light" },
+      { "fg": "role.dark.text", "bg": "role.dark.bg", "kind": "text", "use": "Text on the page, dark" },
+      { "fg": "role.dark.text", "bg": "role.dark.surface", "kind": "text", "use": "Text on a card, dark" },
+      { "fg": "role.dark.text-muted", "bg": "role.dark.bg", "kind": "text", "use": "Muted text on the page, dark" },
+      { "fg": "role.dark.text-muted", "bg": "role.dark.surface", "kind": "text", "use": "Muted text on a card, dark" },
+      { "fg": "role.dark.accent-text", "bg": "role.dark.bg", "kind": "text", "use": "Accent text on the page, dark" },
+      { "fg": "role.dark.accent-text", "bg": "role.dark.surface", "kind": "text", "use": "Accent text on a card, dark" },
+      { "fg": "color.ink", "bg": "color.straw", "kind": "text", "use": "Ink on a straw tag" },
+      { "fg": "color.milk", "bg": "color.ember", "kind": "text", "use": "Milk on Ember (proposed accent button)" },
+      { "fg": "color.ink", "bg": "color.apricot", "kind": "text", "use": "Ink on apricot" },
+      { "fg": "role.light.accent-text", "bg": "role.light.bg", "kind": "graphic", "use": "Accent icons, lines and focus rings, light" },
+      { "fg": "role.dark.accent-text", "bg": "role.dark.bg", "kind": "graphic", "use": "Accent icons, lines and focus rings, dark" },
+      { "fg": "color.rose", "bg": "role.light.bg", "kind": "decoration", "use": "Plain rose on milk: too pale for text or icons" },
+      { "fg": "color.rose", "bg": "role.light.surface", "kind": "decoration", "use": "Rose on a warm card: illustration only" },
+      { "fg": "color.straw", "bg": "role.light.bg", "kind": "decoration", "use": "Straw on milk: never text" },
+      { "fg": "color.dusk", "bg": "role.light.bg", "kind": "decoration", "use": "Dusk on milk: never text" },
+      { "fg": "color.ink", "bg": "color.dusk", "kind": "graphic", "use": "Dawn icon: ink on dusk" },
+      { "fg": "color.ink", "bg": "color.icon-mid", "kind": "graphic", "use": "Dawn icon: ink on orchid" },
+      { "fg": "color.ink", "bg": "color.straw", "kind": "graphic", "use": "Dawn icon: ink on straw" },
+      { "fg": "color.ink", "bg": "color.rose", "kind": "graphic", "use": "Dawn icon: ink on rose" },
+      { "fg": "color.milk", "bg": "color.night-card", "kind": "graphic", "use": "Night icon: milk on plum" },
+      { "fg": "color.milk", "bg": "color.night", "kind": "graphic", "use": "Night icon: milk on night" },
+      { "fg": "color.milk", "bg": "color.ink", "kind": "graphic", "use": "Night icon and favicon: milk on ink" }
+    ]
+  },
+  "voice": {
+    "status": "provisional",
+    "principle": "Play with the delivery, never with the result.",
+    "greeting": "Hey Basie, how did I sleep?",
+    "partner": {
+      "label": "Powered by Basie",
+      "action": "Connect to Basie",
+      "description": "Read the morning briefing from your own server over MCP.",
+      "permission": "Allow [tool name] to read your briefing and query your health archive?",
+      "scope": "An authorised AI tool can read the briefing and request more data from your archive. It can’t change your records. Data it reads may reach its provider.",
+      "revoke": "Revoke access to stop future reads. This won’t erase copies already shared.",
+      "use": "Use attribution only for a real integration. For a connection prompt, replace [tool name] with the requesting app’s name and show its return address."
+    },
+    "statusNote": "Rules marked \"product\" are quoted from the product's docs/design.md and already hold there. Rules marked \"kit\" follow from the settled feel and the provisional line; the owner has not reviewed them.",
+    "rules": [
+      { "source": "product", "text": "Sentence case. Short labels." },
+      { "source": "product", "text": "A button says what happens." },
+      { "source": "product", "text": "An error says what went wrong and what to do." },
+      { "source": "product", "text": "Address the reader as \"you\"." },
+      { "source": "product", "text": "No exclamation marks." },
+      { "source": "kit", "text": "Welcome someone as if you left them a note by the kettle. One hello is enough. No praise for asking or pretending to know how the reader feels." },
+      { "source": "kit", "text": "Use a question a reader would actually ask. Answer it in the first sentence. If a reading is missing, say so. Missing is not zero." },
+      { "source": "kit", "text": "Use target for sleep, cardio and strength. Baseline means the person’s own history, as in the 60-day recovery comparison. Do not infer a trend from a single number." },
+      { "source": "kit", "text": "Describe MCP access as read-only, not briefing-only. A connected tool may send data to its provider. Do not promise that data never leaves the server." },
+      { "source": "kit", "text": "Say the one thing to do, with its number: \"Lights out by 22:39 tonight\"." },
+      { "source": "kit", "text": "Leave labels and card titles unpunctuated. End sentences with a full stop or a question mark." },
+      { "source": "kit", "text": "Compare with the person's own baseline or target. Never give a score, a grade or a rank." },
+      { "source": "kit", "text": "Write numbers as the product's briefing does: 6h34, 7h, 22:39 (24-hour clock), 56 ms." },
+      { "source": "kit", "text": "Plain, calm words. Not: optimise, unlock, supercharge, journey, hack, crush." },
+      { "source": "kit", "text": "No emoji." },
+      { "source": "kit", "text": "No medical promises: the product does not diagnose, treat or cure." },
+      { "source": "kit", "text": "Never invent a number, a quote, a customer or a claim. Use the demo content in this kit as it is written, or real data. Do not work out new numbers from it." }
+    ],
+    "examples": [
+      { "good": "Lights out by 22:39 tonight", "bad": "Time to crush your sleep goals!", "why": "One thing to do, with its number. No hype, no exclamation mark." },
+      { "good": "7-night average 6h34 vs 7h", "bad": "Sleep score: 72/100 (Fair)", "why": "Compare with the reader’s own target." },
+      { "good": "Recovery: HRV 56 ms", "bad": "Your recovery is poor.", "why": "A measurement, not a verdict." },
+      { "good": "Connect to Basie", "bad": "Get Started Now!", "why": "Name the action on the button." },
+      { "good": "Could not reach your server. Check the address and try again.", "bad": "Oops! Something went wrong.", "why": "Explain what failed and how to fix it." },
+      { "good": "You run the server. Tools you authorise can read your health data.", "bad": "Nothing ever leaves your device.", "why": "Explain who can read what." },
+      { "good": "Morning. Your note’s here.", "bad": "Rise and grind, superstar!", "why": "A hello, before the figures." },
+      { "good": "No sleep reading came in last night.", "bad": "Looks like you pulled an all-nighter.", "why": "If data is missing, leave the story open." },
+      { "good": "Powered by Basie", "bad": "Your brilliant health sidekick at work.", "why": "A quiet credit for a partner page." }
+    ]
+  },
+  "demo": {
+    "note": "Illustration only. Use these exact values and units for sample copy, not live readings or personal advice. Only Sleep has an action. The other three are supporting rows. Do not derive extra numbers, scores or diagnoses.",
+    "comparison": "7h is the sleep goal in this sample. The 7-night average tells you how you’re doing against that goal. For recovery, Basie looks back at your own 60-day baseline instead.",
+    "focus": { "pillar": "Sleep", "title": "Lights out by 22:39 tonight", "sub": "7-night average 6h34 vs 7h", "value": 394, "max": 420, "unit": "minutes" },
+    "rows": [
+      { "pillar": "Cardio", "text": "117 of 150 min", "value": 117, "max": 150 },
+      { "pillar": "Strength", "text": "1 of 2 days", "value": 1, "max": 2 },
+      { "pillar": "Recovery", "text": "HRV 56 ms", "value": null, "max": null }
+    ]
+  },
+  "product": {
+    "name": "Hale",
+    "repository": "https://github.com/LaurensKersbergen/hale",
+    "readAt": "main at commit b342fe8, read on 13 December 2026",
+    "status": "provisional",
+    "how": "The product takes its whole look from one file, public/brand.css. public/tokens.css derives every other colour from it and is copied from a shared kit.",
+    "neverEdit": [
+      { "file": "public/tokens.css", "why": "Its own header says: \"Copied from the shared kit. Do not edit here: change the kit, then copy the file again.\"" }
+    ],
+    "rules": [
+      { "quote": "Change the brand here and nowhere else.", "about": "public/brand.css" },
+      { "quote": "The content security policy allows no inline style and nothing from another server.", "about": "No style attributes, no fonts or scripts from a CDN." },
+      { "quote": "Accent | --ui-accent, --ui-on-accent | links, focus, the switch, a ticked box. Never a large fill", "about": "The accent stays small." },
+      { "quote": "Light and dark are equals and follow the system. There is no switch of our own.", "about": "Design and check both." },
+      { "quote": "Sizes are in rem. Weights 400, 500, 600. Numbers that change or line up use tabular figures. Keys and codes use the system monospace.", "about": "Type." },
+      { "quote": "Contrast is measured on the rendered pages, not guessed: text at least 4.5:1, field borders, marks and chart lines at least 3:1, in light, dark and both with more contrast. Measure again after changing a colour.", "about": "Any colour change means measuring again in the product." },
+      { "quote": "A colour, radius, duration or shadow that is not a token.", "about": "From the list of what never appears." },
+      { "quote": "A native dialog. A blank loading area. A sound. A gradient for show.", "about": "From the list of what never appears." },
+      { "quote": "innerHTML, inline style, a font or script from elsewhere.", "about": "From the list of what never appears." },
+      { "quote": "Sentence case. Short labels. A button says what happens. An error says what went wrong and what to do, beside the field. Address the reader as \"you\". No exclamation marks.", "about": "Writing." }
+    ],
+    "brandVariables": [
+      { "variable": "--brand-neutral-hue", "today": "275", "proposal": "hue", "comment": "The greys take the hue of ink." },
+      { "variable": "--brand-neutral-chroma", "today": "0.004", "proposal": "chroma", "comment": "How coloured the greys are (0 = pure grey)." },
+      { "variable": "--brand-accent", "today": "oklch(0.52 0.16 275)", "proposal": "color.ember", "comment": "Links, focus rings and the switch in light mode: Ember." },
+      { "variable": "--brand-accent-dark", "today": "oklch(0.76 0.11 275)", "proposal": "color.apricot", "comment": "The same in dark mode: Apricot." },
+      { "variable": "--brand-on-accent", "today": "oklch(0.99 0 0)", "proposal": "color.milk", "comment": "Text on the accent in light mode: milk." },
+      { "variable": "--brand-sidebar", "today": "#fafafb", "proposal": "color.milk", "comment": "The sidebar in light mode: milk, the one place the product takes a free colour." },
+      { "variable": "--brand-sidebar-hover", "today": "#eeeef1", "proposal": "sidebar-hover", "comment": "Its hovered or current row: ink laid thinly over milk." },
+      { "variable": "--brand-radius", "today": "0.5rem", "proposal": "unchanged", "comment": "Corners: left as the product has them." },
+      { "variable": "--brand-font", "today": "\"Geist\", ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif", "proposal": "font.body", "comment": "The font: Geist, as today." },
+      { "variable": "--brand-font-mono", "today": "ui-monospace, \"SF Mono\", \"Cascadia Mono\", Menlo, Consolas, monospace", "proposal": "font.mono", "comment": "Keys and codes: the system monospace, as today." }
+    ],
+    "fontFace": "@font-face {\n  font-family: \"Geist\";\n  src: url(\"/fonts/Geist-Variable.woff2\") format(\"woff2\");\n  font-weight: 100 900;\n  font-style: normal;\n  font-display: swap;\n}",
+    "neutral": {
+      "chroma": 0.012,
+      "sidebarHoverAlpha": 0.06,
+      "note": "The product makes all its greys from one hue and one chroma. The proposal takes the hue of ink, so text and the dark theme lean to ink, and sets the light sidebar to milk."
+    },
+    "limits": [
+      "The product cannot show milk and ink exactly. Its page background, cards and text come from one neutral hue and chroma at fixed lightness steps. Only the sidebar (--brand-sidebar) takes a free colour.",
+      "One hue has to serve warm milk and purple-black ink. The proposal picks the hue of ink. The owner has not decided this.",
+      "The product has no variable for a headline font: brand.css has only --brand-font and --brand-font-mono. Serif headlines there mean a new variable, a new font file and new rules in public/style.css. That is a product change: ask the owner first.",
+      "The product's corner radius (--brand-radius) is left as it is. The {{radius.card}} card corner in this kit is for brand pages.",
+      "In dark, the product does not use --brand-on-accent: its tokens.css puts its darkest grey on the accent. Never put milk on apricot.",
+      "Nothing in the proposal was measured on the product's rendered pages, or with more contrast, which docs/design.md requires after a colour change."
+    ],
+    "tried": "Version 0.1.0 was tried on a test page that loaded the product tokens, not the product itself. That result does not apply to the revised accents. The contrast numbers here cover the kit only.",
+    "icon": "public/icon.svg is the product's icon (a rounded tile, viewBox 0 0 48 48). assets/favicon.svg is the proposed replacement; it uses viewBox 0 0 64 64.",
+    "steps": [
+      "Ask the owner before changing the product's look. Everything below is a proposal.",
+      "In public/brand.css, set the ten variables to the values in tokens/brand.css. Change nothing else in that file.",
+      "Do not touch public/tokens.css.",
+      "Measure contrast on the rendered pages at 320, 390, 768 and 1280px, in light, in dark, and in both with more contrast, as docs/design.md asks. The kit has no values of its own for more contrast: the product's public/style.css handles that mode.",
+      "Only if the owner asks: replace public/icon.svg with assets/favicon.svg, and rename Hale to Basie."
+    ]
+  },
+  "notCovered": [
+    { "task": "A screen in the product", "text": "Use the product's own components and --ui-* tokens. See docs/design.md and the product notes. No new controls or decorative glass." },
+    { "task": "Native iPhone code", "text": "The bundled WOFF2 files are for the web. Obtain TTF or OTF files from the font makers. Native point sizes and tinted icon treatments are open." },
+    { "task": "Publication", "text": "Do not rename Hale, submit an app, purchase a domain or publish the brand without explicit approval." }
+  ],
+  "waiting": [
+    "The headline typeface: {{headline.name}} is in use; the alternatives are {{headline.others}}.",
+    "The line: \"{{line}}\"",
+    "The two optical cuts, original lettering, Daybreak, Dayglass and the voice examples.",
+    "Dawn and Night app icons, foreground accents, night surfaces and pillar symbols."
+  ],
+  "open": [
+    "Anything on a real phone or inside the product.",
+    "The trademark attorney's clearance search for the name."
+  ]
+}

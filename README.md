@@ -448,6 +448,12 @@ ios/Hale/            the iPhone app (SwiftUI, HealthKit)
 ios/Checks/          runs the app's sync code without an iPhone
 ```
 
+### Basie brand kit
+
+The [Basie brand kit](docs/basie-brand-kit/) is separate from the running app. Open `docs/basie-brand-kit/index.html` locally to try the guide, or [download the design assets](docs/basie-brand-kit/downloads/basie-assets.zip?raw=true).
+
+For Codex or Claude, share the whole folder and start with [AGENTS.md](docs/basie-brand-kit/AGENTS.md). To check the kit and make a shareable `docs/basie-brand-kit.zip`, run `python3 docs/basie-brand-kit/scripts/package.py` from the repository root (Python 3.9+ and Node.js 22+).
+
 ## What has and has not been verified
 
 Verified:
