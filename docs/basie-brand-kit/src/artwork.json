@@ -1,0 +1,24 @@
+{
+  "a": 1.92,
+  "pigments": [
+    "#E58A6E",
+    "#F3D2A2",
+    "#A5B0E6",
+    "#CFACE7"
+  ],
+  "durationMs": 1600,
+  "atlas": [
+    9,
+    9,
+    448
+  ],
+  "travelFraction": 0.035,
+  "sha256": {
+    "scripts/glass.cpp": "2397fa37d392063debeebf547e2e3b86d486bba500dab7d7012c0872920b2c59",
+    "scripts/render-glass.py": "5985f7482799009480f0afeea57cf5fc1d2deb19d55b6a8ee17cb94144991a32",
+    "assets/dayglass.png": "5e25a929825a9d38dc47fd29c8b1dee507387517721a9ff765c8b809b8a2b7e7",
+    "assets/dayglass.webp": "9fd55d601fb584d3691193c4e20f9d50151c057d3c51d6fed77b342194c3fc47",
+    "assets/dayglass-frames.webp": "d849b99d7d10d8d71ec049752ca5655d00f4197d633440eb06a8d94e71b8587e",
+    "assets/dayglass-turn.webp": "dc791e99122252382ca9d80ba242401fddf41b4a2b0476fbe5298634b4541fab"
+  }
+}

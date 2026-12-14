@@ -1,0 +1,483 @@
+/*
+ * A few classes built only on the tokens in tokens/tokens.css. Copy this file; it holds no colour
+ * and no font name of its own. Load tokens/fonts.css and tokens/tokens.css before it.
+ * Provisional. The briefing and cover are specimens, not product styles.
+ * Every class here is listed in AGENTS.md; scripts/check.mjs fails if one is missing there.
+ */
+
+/* The page: milk and ink in light, night and milk in dark. Put it on <body>. */
+.basie-page {
+  margin: 0;
+  background: var(--basie-bg);
+  color: var(--basie-text);
+  font-family: var(--basie-font-body);
+  font-size: var(--basie-body-size);
+  line-height: var(--basie-body-leading);
+  font-optical-sizing: auto;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Headlines: the one large line, section headings, card titles. Nothing else. */
+.basie-display,
+.basie-heading,
+.basie-title {
+  margin: 0;
+  font-family: var(--basie-font-headline);
+  font-weight: var(--basie-headline-weight);
+  font-variation-settings: var(--basie-headline-variation);
+  text-wrap: balance;
+}
+
+.basie-display {
+  font-size: clamp(2rem, 10.75vw, var(--basie-display-size));
+  letter-spacing: var(--basie-display-tracking);
+  word-spacing: var(--basie-display-word-spacing);
+  line-height: var(--basie-display-leading);
+  font-variation-settings: var(--basie-display-variation);
+}
+
+.basie-display em {
+  font-style: italic;
+  font-weight: inherit;
+  font-variation-settings: inherit;
+}
+
+.basie-heading {
+  font-size: clamp(1.75rem, 6vw, var(--basie-heading-size));
+  letter-spacing: var(--basie-heading-tracking);
+  line-height: var(--basie-heading-leading);
+}
+
+.basie-title {
+  font-size: var(--basie-title-size);
+  letter-spacing: var(--basie-title-tracking);
+  line-height: var(--basie-title-leading);
+}
+
+/* Text in Geist. */
+.basie-small {
+  margin: 0;
+  font-size: var(--basie-small-size);
+  line-height: var(--basie-small-leading);
+}
+
+.basie-label {
+  margin: 0;
+  font-size: var(--basie-label-size);
+  font-weight: var(--basie-label-weight);
+  line-height: var(--basie-label-leading);
+  color: var(--basie-accent-text);
+}
+
+.basie-muted {
+  color: var(--basie-text-muted);
+}
+
+/* Numbers that change or line up. */
+.basie-num {
+  font-family: var(--basie-font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.basie-link {
+  color: var(--basie-accent-text);
+  text-decoration-thickness: 0.0625rem;
+  text-underline-offset: 0.2em;
+}
+
+.basie-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--basie-space-tight);
+  width: fit-content;
+  box-sizing: border-box;
+  min-height: 2.625rem;
+  padding: 0.625rem 1rem;
+  border: 0.0625rem solid transparent;
+  border-radius: 0.75rem;
+  background: var(--basie-text);
+  color: var(--basie-bg);
+  font: 500 var(--basie-small-size)/1.35 var(--basie-font-body);
+  letter-spacing: -0.012em;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .basie-button:hover {
+    background: color-mix(in srgb, var(--basie-text) 91%, var(--basie-bg));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .basie-column .basie-button:not(:focus-visible),
+  .basie-glass > span {
+    transition: transform var(--basie-motion-touch) cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .basie-column .basie-button:active:not(:focus-visible) { transform: scale(0.97); }
+  .basie-glass:active:not(:focus-visible) > span { transform: scale(0.98); transition-duration: 100ms; }
+}
+
+.basie-page :focus-visible {
+  outline: 0.125rem solid var(--basie-accent-text);
+  outline-offset: 0.125rem;
+}
+
+/* A card: a label, a title, a supporting line and, if there is a value, a bar. */
+.basie-card {
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--basie-space-inset);
+  background: var(--basie-surface);
+  border: 0.0625rem solid var(--basie-line);
+  border-radius: var(--basie-radius-card);
+}
+
+.basie-card > * + * {
+  margin-top: 0.25rem;
+}
+
+/* Keep the value in text. Paint the track only once, including in WebKit. */
+.basie-bar {
+  display: block;
+  width: 100%;
+  height: 0.25rem;
+  margin-top: 0.875rem;
+  border: 0;
+  border-radius: var(--basie-radius-pill);
+  background: var(--basie-track);
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.basie-bar::-webkit-progress-bar {
+  background: transparent;
+  border-radius: var(--basie-radius-pill);
+}
+
+.basie-bar::-webkit-progress-value {
+  background: var(--basie-accent-text);
+  border-radius: var(--basie-radius-pill);
+}
+
+.basie-bar::-moz-progress-bar {
+  background: var(--basie-accent-text);
+  border-radius: var(--basie-radius-pill);
+}
+
+/* Rows in a card: a name on the left, its number on the right. */
+.basie-rows {
+  padding-block: 0.375rem;
+  margin-bottom: 0;
+  list-style: none;
+}
+
+.basie-rows:not(.basie-card) { padding: 0; }
+
+.basie-rows > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--basie-space-row);
+  margin: 0;
+  padding-block: var(--basie-space-row);
+}
+
+.basie-rows > li + li {
+  border-top: 0.0625rem solid var(--basie-line);
+}
+
+.basie-briefing .basie-rows > li:last-child {
+  padding-bottom: 0;
+}
+
+.basie-pillar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+}
+
+.basie-pillar svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+
+.basie-briefing {
+  container-type: inline-size;
+  width: 100%;
+  font-size: var(--basie-small-size);
+  line-height: var(--basie-small-leading);
+  letter-spacing: -0.01em;
+}
+
+.basie-briefing header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+  margin-bottom: 1.5rem;
+}
+
+.basie-briefing .basie-mark {
+  width: 1.625rem;
+  height: 1.625rem;
+  flex: none;
+}
+
+.basie-briefing .basie-label {
+  display: flex;
+  margin-inline-start: auto;
+}
+
+.basie-briefing .basie-title {
+  font-size: clamp(var(--basie-title-size), 9.5cqi, 2rem);
+  max-width: 8em;
+  margin: 0 0 1.25rem;
+  line-height: 1.09;
+  letter-spacing: -0.035em;
+}
+
+.basie-briefing .basie-small {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.125rem 0.5rem;
+}
+
+.basie-briefing .basie-num {
+  font-weight: 500;
+  color: var(--basie-text);
+  text-align: end;
+}
+
+.basie-briefing .basie-bar {
+  margin-top: 0.5625rem;
+  height: 0.1875rem;
+}
+
+.basie-briefing .basie-rows { margin-top: 1.25rem; }
+.basie-briefing li .basie-pillar { font-weight: 400; }
+.basie-briefing li svg { color: var(--basie-text-muted); }
+
+/* The note and the partner page are two readings of one sample. */
+.basie-note,
+.basie-integration {
+  box-sizing: border-box;
+  font-size: 1rem;
+  line-height: 1.5;
+  letter-spacing: -0.013em;
+  text-wrap: pretty;
+}
+
+.basie-note {
+  min-width: 0;
+  padding: clamp(1.125rem, 5.5vw, 2rem);
+  border-radius: var(--basie-radius-card);
+  background: var(--basie-surface);
+  color: var(--basie-text);
+  box-shadow: inset 0 0 0 0.0625rem var(--basie-line);
+}
+
+:is(.basie-note, .basie-integration) p { margin: 0; }
+.basie-note .basie-title { font-size: clamp(1.625rem, 6.4vw, 2rem); }
+.basie-note .answer { margin: 0.75rem 0; }
+.basie-note .basie-num { font-weight: 550; }
+.basie-note .tonight {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1.375rem;
+  color: var(--basie-accent-text);
+  font-size: var(--basie-small-size);
+  font-weight: 500;
+}
+.basie-note .tonight svg { flex: none; }
+.note-horizon {
+  display: grid;
+  overflow: clip;
+  width: 8.75rem;
+  margin: 0.875rem auto 1.375rem;
+}
+.note-horizon :is(img, svg) { width: 100%; height: auto; }
+.by-night { display: none; }
+:root[data-theme="dark"] .by-day { display: none; }
+:root[data-theme="dark"] .by-night { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .by-day { display: none; }
+  :root:not([data-theme]) .by-night { display: block; }
+}
+
+.basie-excerpt {
+  margin: 0.625rem 0;
+  padding: 0.875rem;
+  border-radius: 0.625rem;
+  color: var(--basie-text);
+  background-color: color-mix(in srgb, var(--basie-text) 7%, transparent);
+  font: 400 var(--basie-label-size)/1.7 var(--basie-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: wrap;
+}
+
+.basie-integration {
+  width: min(100% - 2.5rem, 35rem);
+  margin-inline: auto;
+  padding-block: clamp(1.25rem, 5vw, 4rem);
+  overflow-wrap: anywhere;
+}
+.basie-integration header, .basie-integration footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.basie-integration header { margin-bottom: clamp(2.5rem, 9vw, 4rem); }
+.basie-integration footer { padding-top: 1.75rem; }
+.basie-integration .lockup { width: 7.25rem; }
+.basie-integration .credit { width: 12rem; }
+.basie-integration header + h1 { margin-bottom: 0.75rem; }
+.basie-integration code { font: 400 0.9em var(--basie-font-mono); }
+.basie-integration section { margin-top: 1.75rem; }
+.basie-integration section > p { margin-top: 0.75rem; }
+.basie-integration details { margin-top: 1.125rem; }
+
+:is(.basie-note, .basie-integration) details {
+  border-block-start: 0.0625rem solid var(--basie-track);
+  border-block-end: 0;
+  font-size: var(--basie-small-size);
+  padding-block-end: 0;
+}
+:is(.basie-note, .basie-integration) summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  list-style: none;
+  gap: 0.75rem;
+  padding: 0.875rem 0;
+  cursor: pointer;
+  font-weight: 500;
+}
+:is(.basie-note, .basie-integration) summary::-webkit-details-marker { display: none; }
+:is(.basie-note, .basie-integration) summary::after {
+  content: "";
+  width: 0.42rem;
+  height: 0.42rem;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 0.1rem 0.1rem 0;
+  transform: translate(-0.1875rem, -0.125rem) rotate(45deg);
+}
+:is(.basie-note, .basie-integration) details[open] summary::after {
+  transform: translate(-0.1875rem, 0.125rem) rotate(225deg);
+}
+:is(.basie-note, .basie-integration) details p { margin-bottom: 0.75rem; }
+
+/* From examples/headline.html. Interactive only after the script is available. */
+.basie-glass {
+  display: block;
+  position: relative;
+  appearance: none;
+  padding: 0;
+  width: min(13rem, 100%);
+  aspect-ratio: 1;
+  border-radius: var(--basie-radius-card);
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 1;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.basie-glass:enabled { cursor: grab; }
+.basie-glass:active { cursor: grabbing; }
+
+/* Both sources share one square. Changing views never sizes the button. */
+.basie-glass > span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: 100%;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+
+.basie-glass img,
+.basie-glass canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.basie-glass img[hidden],
+.basie-glass canvas[hidden] {
+  display: none;
+}
+
+/* The mark inline in HTML (the <svg> of assets/mark-current.svg): it takes the text colour. Not under 1.5rem. */
+.basie-mark {
+  display: block;
+  width: 2rem;
+  height: 2rem;
+  color: var(--basie-text);
+}
+
+/* A narrow column, the width of a phone, for cards. is-wide is for a headline and its text. */
+.basie-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--basie-space-row);
+  max-width: 26rem;
+  margin-inline: auto;
+  padding: 2rem 1.25rem;
+}
+
+.basie-column.is-wide {
+  gap: var(--basie-space-inset);
+  max-width: 48rem;
+  padding-block: 4rem;
+  justify-items: center;
+  text-align: center;
+}
+
+.basie-column.is-wide p {
+  margin: 0;
+  max-width: 28rem;
+  text-wrap: pretty;
+}
+
+@media (max-width: 24rem) {
+  .basie-column.is-wide p br { display: none; }
+}
+
+@media (max-width: 26rem) {
+  .basie-card { padding: 1.25rem; }
+  .basie-rows > li { flex-wrap: wrap; gap: var(--basie-space-tight); }
+}
+
+@media (prefers-contrast: more) {
+  .basie-page { --basie-text-muted: var(--basie-text); --basie-line: var(--basie-text-muted); }
+  .basie-card, .basie-bar, .basie-excerpt { outline: 0.0625rem solid var(--basie-text); }
+}
+
+@media (forced-colors: active) {
+  .basie-button { border-color: ButtonText; }
+  .basie-bar { appearance: auto; }
+  .basie-excerpt { outline: 0.0625rem solid CanvasText; }
+  .note-horizon svg { forced-color-adjust: none; }
+}

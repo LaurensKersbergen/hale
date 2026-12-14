@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300"><title>Basie · Daybreak · Night</title><defs>
+  <clipPath id="above"><path d="M0 0H500V220H0Z"/></clipPath>
+  <radialGradient id="sky" cx=".34" cy=".04" r=".88">
+    <stop stop-color="#F7F3EE"/>
+    <stop offset=".54" stop-color="#CFACE7"/>
+    <stop offset="1" stop-color="#A5B0E6"/>
+  </radialGradient>
+  <radialGradient id="cheek">
+    <stop stop-color="#E58A6E" stop-opacity=".51"/>
+    <stop offset="1" stop-color="#E58A6E" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="palm" x2=".26" y2="1">
+    <stop stop-color="#F7F3EE"/>
+    <stop offset=".68" stop-color="#A5B0E6"/>
+    <stop offset="1" stop-color="#CFACE7"/>
+  </linearGradient>
+  <filter id="tooth" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch" seed="19"/>
+    <feColorMatrix values="1.8 0 0 0 -.32  1.8 0 0 0 -.32  1.8 0 0 0 -.32  0 0 0 0 .12"/>
+    <feComposite in2="SourceGraphic" operator="in"/>
+    <feBlend in2="SourceGraphic" mode="multiply"/>
+  </filter>
+  </defs>
+    <g clip-path="url(#above)">
+    <g class="peek">
+      <path d="M0 -16Q1.6 -2 12 0Q1 1 0 16Q-2 1.7 -12 0Q-1 -2 0 -16Z" transform="translate(87 153) scale(0.95)" fill="#F3D2A2"/><path d="M0 -16Q1.6 -2 12 0Q1 1 0 16Q-2 1.7 -12 0Q-1 -2 0 -16Z" transform="translate(121 92) scale(0.52)" fill="#F3D2A2"/><path d="M0 -16Q1.6 -2 12 0Q1 1 0 16Q-2 1.7 -12 0Q-1 -2 0 -16Z" transform="translate(170 56) scale(0.83)" fill="#F3D2A2"/><path d="M0 -16Q1.6 -2 12 0Q1 1 0 16Q-2 1.7 -12 0Q-1 -2 0 -16Z" transform="translate(314 37) scale(0.62)" fill="#F3D2A2"/><path d="M0 -16Q1.6 -2 12 0Q1 1 0 16Q-2 1.7 -12 0Q-1 -2 0 -16Z" transform="translate(396 93) scale(1.2)" fill="#F3D2A2"/><path d="M0 -16Q1.6 -2 12 0Q1 1 0 16Q-2 1.7 -12 0Q-1 -2 0 -16Z" transform="translate(427 156) scale(0.52)" fill="#F3D2A2"/>
+      <g filter="url(#tooth)">
+        <path d="M1 51.7C1 24.4 23.1 1.5 52.8 1.5C80.6 1.5 99 18.8 99 42.1C99 70.6 77.3 88.5 46.8 88.5C20.3 88.5 1 76.3 1 51.7Z" transform="translate(125 76) scale(2.5)" fill="url(#sky)"/>
+      </g>
+      <g transform="translate(245 159) rotate(6)">
+    <g fill="url(#cheek)">
+      <ellipse cx="-56" cy="19" rx="27" ry="16"/><ellipse cx="58" cy="17" rx="29" ry="17"/>
+    </g>
+    <g stroke="#251D2B" stroke-width="6.5" stroke-linecap="round" fill="none">
+      <path d="M-14 -3C-11 8 6 13 13 -4" transform="translate(-33 0)" />
+      <path d="M-14 -3C-11 8 6 13 13 -4" transform="translate(34 0)" />
+      <path d="M-11 19C-4 27 6 27 12 18"/>
+    </g>
+    <path d="M-64 15l-4 6m11 -6 -4 7m11 -6 -3 6M52 15l-4 6m12 -7 -4 7m11 -7 -4 6"
+      stroke="#251D2B" stroke-opacity=".58" stroke-width="2.3" stroke-linecap="round"/>
+  </g>
+    </g>
+  </g>
+    <path fill="#F7F3EE" d="M33 220Q99 216 243 218T465 218C477 218 478 222 464 223Q328 226 254 224T34 224C23 224 22 221 33 220Z"/>
+    <path fill="#A5B0E6" d="M218 241Q254 238 287 242C294 244 289 247 279 247L217 246Q207 244 218 241ZM143 255Q177 251 218 254C230 258 213 259 209 259L145 259Q136 258 143 255ZM266 262Q303 258 338 261C346 262 349 266 335 266L270 267Q257 264 266 262ZM209 276Q237 273 258 275C266 276 261 280 254 280H208Q197 278 209 276Z"/>
+    <g transform="translate(171 221) scale(1 1) rotate(-6)">
+      <path d="M-30 0C-29 -16 -20 -26 2 -25C21 -24 30 -13 30 1
+  C30 15 17 16 12 8C9 22 -10 21 -12 8C-20 19 -32 12 -30 0Z" transform="translate(0 3)" fill="#251D2B" opacity=".11"/>
+      <path d="M-30 0C-29 -16 -20 -26 2 -25C21 -24 30 -13 30 1
+  C30 15 17 16 12 8C9 22 -10 21 -12 8C-20 19 -32 12 -30 0Z" fill="url(#palm)" stroke="#251D2B" stroke-width="3.6" stroke-linejoin="round"/>
+      <path d="M-12 8Q-13.2 4 -12.8 -3M12 8Q11 3.5 11.5 -4" stroke="#251D2B" stroke-linecap="round" stroke-width="3.4" fill="none"/>
+    </g>
+    <g transform="translate(329 221) scale(-1 1) rotate(-6)">
+      <path d="M-30 0C-29 -16 -20 -26 2 -25C21 -24 30 -13 30 1
+  C30 15 17 16 12 8C9 22 -10 21 -12 8C-20 19 -32 12 -30 0Z" transform="translate(0 3)" fill="#251D2B" opacity=".11"/>
+      <path d="M-30 0C-29 -16 -20 -26 2 -25C21 -24 30 -13 30 1
+  C30 15 17 16 12 8C9 22 -10 21 -12 8C-20 19 -32 12 -30 0Z" fill="url(#palm)" stroke="#251D2B" stroke-width="3.6" stroke-linejoin="round"/>
+      <path d="M-12 8Q-13.2 4 -12.8 -3M12 8Q11 3.5 11.5 -4" stroke="#251D2B" stroke-linecap="round" stroke-width="3.4" fill="none"/>
+    </g></svg>

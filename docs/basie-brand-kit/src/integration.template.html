@@ -1,0 +1,21 @@
+<main class="basie-integration">
+  <header>{{html.lockup}}<span class="basie-small basie-muted">Integration example</span></header>
+  <h1 class="basie-heading">{{S.voice.partner.action}}</h1>
+  <p>{{S.voice.partner.description}} Start with <code>get_longevity_briefing</code>.</p>
+  <section aria-label="Illustrative briefing excerpt">
+    <p class="basie-label">Sample excerpt · not a live response</p>
+    {{html.excerpt}}
+    <a class="basie-link basie-small" href="morning.html">Read the same numbers in a morning note</a>
+  </section>
+  <section>
+    <h2 class="basie-title">Before you connect</h2>
+    <p>{{S.voice.partner.scope}}</p>
+    <p>{{S.voice.partner.revoke}}</p>
+    <details>
+      <summary>Permission copy for a partner app</summary>
+      <p>{{S.voice.partner.permission}}</p>
+      <p class="basie-muted">{{S.voice.partner.use}}</p>
+    </details>
+  </section>
+  <footer>{{html.credit}}<span class="basie-small basie-muted">Example only. Nothing is connected.</span></footer>
+</main>
