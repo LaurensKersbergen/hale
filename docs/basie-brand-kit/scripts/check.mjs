@@ -8,8 +8,8 @@
 //   2. colours are consistent (hex and components agree; colours made of others match their recipe)
 //   3. contrast, worked out again from the token values, is high enough: text 4.5:1, icons and lines 3:1
 //   4. every file named in AGENTS.md, brand.json and index.html exists; PNG files have the right size
-//   5. no generated file is out of date, and the wording of each decision is the same everywhere
-//   6. the mark files follow the formula
+//   5. generated files, decisions and all three readings of the sample agree
+//   6. the lens, cutouts, lettering, films and stills share a single identity
 //   7. the proposal for the product uses exactly the product's variable names
 //   8. pages and stylesheets keep the rules: no hex colour, no inline style, nothing from another server
 //   9. AGENTS.md names every class of examples/basie.css and every variable of tokens/tokens.css,
@@ -19,8 +19,10 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual as equal } from 'node:util';
+import { compare } from '../examples/review.mjs';
 import {
-  ROOT, read, readJson, loadTokens, over, rgbToHex, hexToRgb, pairRatio, markError, decodePng, gradientAt, esc,
+  ROOT, read, readJson, loadTokens, over, rgbToHex, hexToRgb, pairRatio, lensDistance, decodePng, gradientAt, esc,
   samplePath, contrast, floor2, fingerprints, exportPaths,
 } from './lib.mjs';
 
@@ -36,7 +38,7 @@ const dOf = (rel) => (has(rel) ? read(rel).match(/<path d="([^"]+)"/)?.[1] : nul
 section('1. JSON and tokens');
 const json = {};
 for (const rel of ['tokens/tokens.json', 'src/brand.source.json', 'src/wordmark.json', 'src/credit.json', 'src/symbols.json', 'brand.json',
-  'src/artwork.json', 'src/shore.json', 'src/exports.json', 'src/bundle.json']) {
+  'examples/record.json', 'src/artwork.json', 'src/exports.json', 'src/bundle.json']) {
   try { json[rel] = readJson(rel); ok(`${rel} is valid JSON`); } catch (e) { fail(`${rel}: ${e.message}`); }
 }
 if (!json['tokens/tokens.json'] || !json['src/brand.source.json']) { console.log('\nStopped: a source file cannot be read.'); process.exit(1); }
@@ -105,8 +107,9 @@ for (const mode of ['light', 'dark']) {
   const r = floor2(contrast(rgb(`role.${mode}.accent-text`), painted));
   test(r >= src.contrast.graphicMinimum, `${mode} progress on its actual track: ${r}:1`);
 }
-if (brand) for (const [mode, g] of [['light', brand.appIcon.gradient], ['dark', brand.appIcon.nightGradient]]) {
-  const line = hexToRgb(T.value(`color.${brand.appIcon[mode]}`).hex);
+if (brand) {
+  const g = brand.appIcon.lensGradient;
+  const line = hexToRgb(T.value('color.ink').hex);
   let minimum = Infinity;
   for (let i = 0; i <= 1000; i++) {
     const t = i / 1000;
@@ -114,7 +117,7 @@ if (brand) for (const [mode, g] of [['light', brand.appIcon.gradient], ['dark', 
     const y = Math.cos(g.angleDeg * Math.PI / 180) > 0 ? 1 - t : t;
     minimum = Math.min(minimum, contrast(line, gradientAt(g.stops, g.angleDeg, x, y)));
   }
-  test(minimum >= src.contrast.graphicMinimum, `${mode} app mark: ${floor2(minimum)}:1 minimum over 1,001 gradient samples`);
+  test(minimum >= src.contrast.graphicMinimum, `ink trace on the shared lens: ${floor2(minimum)}:1 minimum over 1,001 gradient samples`);
 }
 
 /* 4. Files */
@@ -150,7 +153,7 @@ for (const page of pages) {
   for (const [, names] of source.matchAll(/(?:data-copy-from|aria-controls|aria-describedby|aria-labelledby)="([^"]+)"/g)) {
     for (const id of names.split(/\s+/)) if (!ids.includes(id)) missing.add(`${page}#${id}`);
   }
-  for (const [, url] of source.matchAll(/(?:href|src|data-frames)="([^"#]+)(?:#[^"]*)?"/g)) {
+  for (const [, url] of source.matchAll(/(?:href|src|poster|data-dawn|data-night)="([^"#]+)(?:#[^"]*)?"/g)) {
     if (/^[a-z]+:/i.test(url)) continue;
     const [path, query] = url.split('?');
     if (query !== revision) outdated.push(`${page}: ${url}`);
@@ -165,6 +168,7 @@ test(!outdated.length, 'guide and example resources use this release’s cache k
 if (missing.size) for (const m of missing) fail(`missing: ${m}`);
 else ok(`all files are there: ${brand?.files?.length ?? 0} listed in brand.json, ${named.size} named in AGENTS.md, and every link in ${pages.join(', ')}`);
 
+const tileCentres = new Map();
 for (const { path: rel, width: size, height, transparent } of brand?.exportsPng ?? []) {
   if (!has(rel)) continue;
   let png;
@@ -179,17 +183,29 @@ for (const { path: rel, width: size, height, transparent } of brand?.exportsPng 
       if (alpha === 255) painted++;
     }
     test(!clipped && painted > size * height * 0.04, `${rel}: opaque drawing on clear, unclipped edges`);
+    if (rel.startsWith('assets/mark-')) {
+      test(png.at(size / 2, height / 2)[3] === 0, `${rel}: the opening is transparent, not painted`);
+    }
     continue;
   }
   if (!rel.startsWith('assets/app-icon-')) continue;
   // The whole icon must be in the picture: its edges must show the gradient where the tokens put it.
   const night = rel.includes('-night-');
   const g = night ? brand.appIcon.nightGradient : brand.appIcon.gradient;
-  const fg = hexToRgb(T.value(`color.${brand.appIcon[night ? 'dark' : 'light']}`).hex);
-  const tile = dOf(`assets/app-icon${night ? '-night' : ''}-square.svg`);
-  if (!tile) { fail(`missing curve for ${rel}`); continue; }
-  const line = samplePath(tile, 2).map((point) => point.map((v) => Math.round(size * (0.5 + (v / brand.mark.grid - 0.5) * brand.appIcon.markScale))));
-  test(line.every(([x, y]) => png.at(x, y).every((v, k) => Math.abs(v - fg[k]) < 4)), `${rel}: foreground follows the curve`);
+  // Sample the centre, crest, trough and both caps in lens coordinates.
+  const radius = size * brand.mark.outerRadius * brand.appIcon.markScale / brand.mark.grid;
+  const at = v => Math.floor(size / 2 + v * radius);
+  const ink = hexToRgb(T.value('color.ink').hex);
+  const points = [[0, 0], [-.147, -.189], [.147, .189], [-.45, 0], [.45, 0]];
+  test(points.every(([x, y]) => equal(png.at(at(x), at(y)), ink)), `${rel}: ink follows the centre of the trace`);
+  const rows = [];
+  for (let y = at(-.3); y <= at(.3); y++) {
+    rows.push(png.pixels.subarray((y * size + at(-.56)) * 3, (y * size + at(.56)) * 3));
+  }
+  const centre = Buffer.concat(rows);
+  if (tileCentres.has(size)) {
+    test(centre.equals(tileCentres.get(size)), `Dawn and Night: pixel-identical trace at ${size}px`);
+  } else tileCentres.set(size, centre);
   const off = [[0.5, 0.02], [0.03, 0.5], [0.97, 0.5], [0.5, 0.98], [0.04, 0.04], [0.96, 0.96]].filter(([x, y]) => {
     const want = gradientAt(g.stops, g.angleDeg, x, y), got = png.at(Math.round(x * (size - 1)), Math.round(y * (size - 1)));
     return want.some((c, k) => Math.abs(c - got[k]) > 6);
@@ -215,25 +231,46 @@ if (brand) {
     !/always lowercase|in lowercase even|working name/i.test(agents), 'the brief uses the chosen spelling and status');
 }
 
-if (has('examples/card.html')) {
-  const card = read('examples/card.html'), demo = src.demo;
-  const words = [demo.focus.pillar, demo.focus.title, demo.focus.sub, ...demo.rows.flatMap((r) => [r.pillar, r.text])];
-  const gone = words.filter((w) => !card.includes(w));
-  test(!gone.length, 'examples/card.html shows the demo content of src/brand.source.json', `examples/card.html lacks the demo content: ${gone.join(', ')}`);
-}
-{
-  const { focus, rows } = src.demo;
+if (brand && json[src.demo.source]) {
+  const { nights } = json[src.demo.source];
+  const expected = { last: 372, average: 408, recorded: 5, missing: 2, difference: -36, unit: 'minutes' };
+  test(equal(compare(nights), expected) && equal(brand.demo.result, expected),
+    'the standalone script and brand.json reproduce the vision’s sleep comparison');
+  const amended = minutes => nights.map((night, i) => i === 0 ? { ...night, asleepMinutes: minutes } : night);
+  const empty = nights.map(() => ({ asleepMinutes: null }));
+  test(compare(empty).average === null && compare(empty).difference === null &&
+    compare([...nights.slice(0, 7), empty[7]]).difference === null && compare(amended(0)).recorded === 5 &&
+    compare(amended(401)).average === 409 && nights[0].asleepMinutes === 396,
+  'the example distinguishes gaps from zero, withholds an unknown difference and reflects a corrected night');
+
+  const coverage = '5 of 7 nights recorded · 2 missing';
+  const excerpt = `<pre class="basie-excerpt">Last night: 6h12\nPrevious week: 6h48 on average\n${coverage}</pre>`;
   const { greeting, partner } = src.voice;
-  const excerpt = esc([`${focus.pillar}: ${focus.sub}`, focus.title, ...rows.map((r) => `${r.pillar}: ${r.text}`)].join('\n'));
-  for (const file of ['index.html', 'examples/morning.html', 'examples/integration.html']) {
-    const text = has(file) ? read(file) : '';
-    test(text.includes(`<pre class="basie-excerpt">${excerpt}</pre>`) && text.includes(esc(partner.scope)) && text.includes(esc(partner.revoke)),
-      `${file}: same illustrative figures, archive access and revocation limits`);
-    if (file === 'examples/integration.html') {
-      test(text.includes(esc(partner.label)) && text.includes(esc(partner.permission)) && !/daybreak-|note-horizon|letter-(dawn|night)/i.test(text),
-        'partner page has the credit and permission, with no character');
-    } else {
-      test(text.includes(esc(greeting)) && text.includes(esc(src.demo.comparison)), `${file}: reader question and basis for comparison`);
+  const textAt = file => has(file) ? read(file) : '';
+  const index = textAt('index.html');
+  test(agents.includes(src.positioning.source) && [src.positioning.today, src.positioning.direction].every(s =>
+    agents.includes(s) && index.includes(esc(s))), 'the guide and brief distinguish the current product from the vision');
+  for (const file of ['index.html', 'examples/card.html']) {
+    const text = textAt(file);
+    test(['6h12', '6h48', '36 min less', coverage].every(s => text.includes(s)), `${file}: correct comparison and coverage`);
+  }
+  for (const { id, example } of src.positioning.audiences) {
+    const text = textAt(example);
+    test(index.includes(`href="${example}?${revision}"`) && text.includes(excerpt),
+      `${example}: reachable from the guide and shows the same record`);
+    if (id !== 'builders') {
+      test(text.includes(esc(partner.scope)) && text.includes(esc(partner.revoke)), `${example}: actual read scope and limits of revocation`);
+    }
+    if (id === 'people') {
+      test(text.includes(esc(greeting)) && text.includes(esc(src.demo.comparison)), 'personal example explains the comparison');
+    } else if (id === 'builders') {
+      test((text.match(/<progress /g) ?? []).length === 6 && (text.match(/>Missing</g) ?? []).length === 2 &&
+        ['Watch A', 'Watch B', '2040 ÷ 5 = 408', '372 − 408 = -36', 'record.json', 'review.mjs'].every(s => text.includes(s)),
+      'the chart preserves the change of watch, leaves two gaps and gives the arithmetic and source files');
+    } else if (id === 'teams') {
+      test([partner.label, partner.permission, ...Object.values(partner.proposal)].every(s => text.includes(esc(s))) &&
+        !/<(?:video|form|button)\b|assets\/throughline/.test(text),
+      'the team example names the recipient, purpose, limits and concept status without live controls or glass');
     }
   }
 }
@@ -241,37 +278,33 @@ if (has('examples/card.html')) {
 /* 6. The mark */
 section('6. The mark');
 const d = dOf('assets/mark-ink.svg');
-if (!d) fail('assets/mark-ink.svg has no path');
+if (!brand || !d) fail('the mark needs both brand.json and assets/mark-ink.svg');
 else {
-  const err = markError(src.mark, d);
-  test(err < 0.02, `the line is within ${err.toFixed(4)} of the formula, on a grid of ${src.mark.grid}`, `the line is ${err.toFixed(4)} away from the formula`);
-  const same = ['mark-milk', 'mark-white', 'mark-current', 'lockup-ink', 'lockup-milk', 'lockup-current'].filter((n) => dOf(`assets/${n}.svg`) !== d);
-  test(!same.length, 'all regular mark and lockup files draw the same line', `these files draw another line: ${same.join(', ')}`);
+  const m = brand.mark;
+  const lens = samplePath(m.lens);
+  const err = Math.max(...lens.map(p => Math.abs(lensDistance(src.mark, p))));
+  test(err < 0.02 && lens.every(pt => pt.every(x => x > 0 && x < m.grid)),
+    `unclipped lens within ${err.toFixed(5)} grid units of the glass formula`);
+  const regular = ['mark-master', 'mark-ink', 'mark-milk', 'mark-white', 'mark-current', 'lockup-ink', 'lockup-milk', 'lockup-current'];
+  const compact = ['mark-compact-ink', 'mark-compact-current', 'mark-compact-milk'];
+  for (const [name, cut, files] of [['regular', m, regular], ['compact', m.compact, compact]]) {
+    const inset = Math.min(...samplePath(cut.trace).map(p => -lensDistance(src.mark, p)));
+    test(inset > 0 && cut.lens === m.lens && cut.path === m.lens + cut.trace &&
+      files.every(n => dOf(`assets/${n}.svg`) === cut.path && read(`assets/${n}.svg`).includes('fill-rule="evenodd"')),
+    `${name}: transparent opening stays inside the shared silhouette by at least ${floor2(inset)} units`);
+  }
   const tiles = ['app-icon', 'app-icon-night', 'app-icon-square', 'app-icon-night-square'];
   const shapes = tiles.map((name) => {
     const svg = read(`assets/${name}.svg`);
-    const path = svg.match(/<path [^>]+>/)?.[0];
-    return path && svg.match(/viewBox="[^"]+"/)?.[0] + path.replace(/ stroke="[^"]+"/, '');
+    return svg.match(/<g transform="translate[^]*<\/g>/)?.[0];
   });
-  test(shapes[0] && new Set(shapes).size === 1, 'Dawn and Night previews and exports share the exact mark path, scale, weight and position');
-  const cuts = [
-    ['original', src.mark.master, src.mark.master.file],
-    ['regular', src.mark, 'assets/mark-ink.svg'],
-    ['compact', src.mark.compact, 'assets/mark-compact-ink.svg'],
-  ];
-  for (const [name, data, file] of cuts) {
-    const cut = { ...src.mark, ...data };
-    const path = dOf(file);
-    if (!path) { fail(`${file} has no path`); continue; }
-    const points = samplePath(path);
-    const min = Math.min(...points.flat()) - cut.stroke / 2;
-    const max = Math.max(...points.flat()) + cut.stroke / 2;
-    test(min > 0 && max < cut.grid && markError(cut, path) < 0.02, `${name}: ${(max - min).toFixed(2)} ink units on ${cut.grid}, no clipping`);
-  }
-  const small = dOf('assets/mark-compact-ink.svg');
-  test(small && ['assets/mark-compact-current.svg', 'assets/mark-compact-milk.svg', 'assets/favicon.svg'].every((p) => dOf(p) === small),
-    'the compact files and favicon share a cut');
-  const width = src.mark.compact.stroke * src.mark.compact.minSizePx / src.mark.grid;
+  const scale = src.appIcon.markScale;
+  const offset = +(m.grid * (1 - scale) / 2).toFixed(2);
+  test(new Set(shapes).size === 1 && [m.lens, m.trace, `translate(${offset} ${offset}) scale(${scale})`].every(s => shapes[0]?.includes(s)),
+    'Dawn and Night previews and exports share the exact lens, trace, scale and position');
+  const favicon = read('assets/favicon.svg');
+  test([m.lens, m.compact.trace].every(path => favicon.includes(`d="${path}"`)), 'the favicon uses the compact opening');
+  const width = 2 * Math.abs(m.compact.halfTrace[0][1]) * m.outerRadius * m.compact.minSizePx / m.grid;
   test(width >= 1 && width * src.favicon.markScale >= 1, `smallest mark: ${width.toFixed(2)}px line, favicon: ${(width * src.favicon.markScale).toFixed(2)}px`);
   const word = json['src/wordmark.json'];
   const letters = Object.values(word?.letters ?? {});
@@ -281,13 +314,20 @@ else {
       const svg = has(file) ? read(file) : '';
       return letters.every((path) => svg.includes(path)) && svg.includes(`d="${word.dot.path}" transform="${word.dot.place}"`) &&
         (asset === 'wordmark' || svg.includes(d)) && (asset !== 'powered-by-basie' || svg.includes(json['src/credit.json']?.path));
-    })), 'wordmarks, lockups and credits use the original outlines, dot placement and flower');
-  const poses = brand?.character?.states ?? [];
-  test(poses.length === src.character.states.length && poses.every(({files}) =>
-    [files.svg, files.letter].filter(Boolean).every((file) => has(file) && read(file).includes(word?.dot.path))) &&
-    brand?.character?.durationMs === T.value(src.character.duration).value,
-    'Daybreak and the envelopes share the dot of the i; the greeting uses the motion token');
-  test(src.idea.pillars.every((label) => has(`assets/pillar-${label.toLowerCase()}.svg`)), 'one vector for each pillar');
+    })), 'wordmarks, lockups and credits share the original outlines, dot placement and lens');
+  const { artwork, character } = brand;
+  test(artwork.name === character.name && character.durationMs === T.value(src.artwork.duration).value &&
+    character.states.map(s => s.id).join() === 'watch,phone,app,record' &&
+    character.states.every(({ atMs, files }, i, all) => atMs > (all[i - 1]?.atMs ?? 0) && atMs < character.durationMs &&
+      has(files.dawn) && has(files.night)), 'Throughline has four ordered stops in both themes, within the film duration');
+  for (const file of ['index.html', 'examples/headline.html']) {
+    const text = read(file);
+    test(/<video muted playsinline preload="none" aria-hidden="true" hidden>/.test(text) &&
+      !/<video[^>]*\b(?:autoplay|loop|src)\b/.test(text) && text.includes(esc(character.alt)) &&
+      [artwork.dawn, artwork.night].every(({ poster, film }) => text.includes(poster) && text.includes(film)),
+    `${file}: static by default, descriptive text, playback by request and both local films`);
+  }
+  test(Object.keys(brand.symbols.paths).every(key => has(`assets/pillar-${key}.svg`)), 'one vector for each labelled symbol');
   const svgs = readdirSync(join(ROOT, 'assets')).filter((f) => f.endsWith('.svg'));
   const bad = svgs.filter((f) => { const s = read(`assets/${f}`); return !/viewBox="/.test(s) || /style=|<style|<script|href=/.test(s); });
   test(!bad.length, `${svgs.length} SVG files: each has a viewBox, and no styles, scripts or links`, `not clean: ${bad.join(', ')}`);
@@ -360,19 +400,20 @@ function verifyReceipt(name, command, inputs) {
 }
 if (brand) {
   const a = brand.artwork;
-  const glass = json['src/artwork.json'];
-  test(glass?.a === src.mark.a && glass.durationMs === a.durationMs && (a.columns * a.rows) % 2 === 1 &&
-    a.travelFraction > 0 && glass.travelFraction === a.travelFraction &&
-    a.pigments.every((n, i) => glass.pigments[i] === T.value(`color.${n}`).hex) &&
-    [a.columns, a.rows, a.frameSize].every((v, i) => glass.atlas[i] === v),
-  'the sculpture matches the regular curve, pigments, travel and motion token', 'Dayglass inputs changed. Run python3 scripts/render-glass.py');
-  const shore = json['src/shore.json'];
-  test(shore && Object.entries(shore.colours).every(([n, value]) => T.value(`color.${n}`).hex === value),
-    'shoreline colours match the palette', 'Shore inputs changed. Run python3 scripts/render-shore.py');
-  verifyReceipt('artwork', 'python3 scripts/render-glass.py', ['scripts/render-glass.py', 'scripts/glass.cpp', a.print, a.poster, a.animation, a.frames]);
-  verifyReceipt('shore', 'python3 scripts/render-shore.py', ['scripts/render-shore.py', ...a.backgrounds]);
+  const art = json['src/artwork.json'];
+  const { lobe, notch, halfTrace } = src.mark;
+  const stills = Object.fromEntries(src.character.states.map(({ id, atMs }) => [id, atMs]));
+  const colours = Object.fromEntries(a.pigments.map(n => [n, T.value(`color.${n}`).hex]));
+  test(equal(art?.shape, { lobe, notch, halfTrace }) && art.durationMs === a.durationMs && art.fps === a.fps &&
+    equal(art.stills, stills) && equal(art.colours, colours),
+    'the films and stills use the regular lens, trace, pigments and timing', 'Art inputs changed. Run python3 scripts/render-throughline.py');
+  const files = brand.files.map(f => f.path);
+  verifyReceipt('artwork', 'python3 scripts/render-throughline.py', ['scripts/render-throughline.py', 'scripts/throughline.cpp',
+    'assets/wordmark-ink.png', 'assets/wordmark-milk.png', ...files.filter(p => p.startsWith('assets/throughline'))]);
   verifyReceipt('exports', 'node scripts/render-png.mjs', exportPaths(brand));
-  verifyReceipt('bundle', 'python3 scripts/package.py --assets', ['downloads/basie-assets.zip', 'assets/basie.ase', 'scripts/package.py', 'tokens/tokens.json']);
+  verifyReceipt('bundle', 'python3 scripts/package.py --assets', ['downloads/basie-assets.zip', 'scripts/package.py', 'src/brand.source.json',
+    'tokens/tokens.json', 'tokens/fonts.css', 'tokens/tokens.css',
+    ...files.filter(p => /^(assets|fonts)\//.test(p) && p !== brand.mark.master.file)]);
 }
 test(has('CLAUDE.md') && read('CLAUDE.md').includes('@AGENTS.md'), 'Claude and Codex start from the same brief');
 

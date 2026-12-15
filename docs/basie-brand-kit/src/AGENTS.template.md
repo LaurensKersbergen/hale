@@ -2,18 +2,24 @@
 
 {{GEN}} Paths are relative to this folder. Start here; look up only the detail you need.
 
-{{S.idea.lines.0}} {{S.idea.lines.1}}
+**{{S.idea.lines.0}}** {{S.idea.lines.1}}
 
 **Boundary.** {{name.product}} No purchases, registrations or public release. Treat provisional choices as defaults for mockups, not owner approval. Ask before resolving open questions.
 
 ## Pick a starting point
 
-- Personal: open `examples/morning.html` for the note, `examples/card.html` for the numbers alone, or `examples/headline.html` for an introduction. Partner: start with `examples/integration.html`. These are offline examples with no user data or connected tools.
+{{md.audiences}}
+- Brand page: `examples/headline.html`. Number treatment in both themes: `examples/card.html`. All examples are offline. No account or health connection required.
 - Load `tokens/fonts.css`, `tokens/tokens.css`, then `examples/basie.css`. Keep relative dependencies and versioned URLs together. `index.html` is the guide, not a product template.
-- For exact values, read only the relevant keys of `brand.json`: `roles`, `type`, `mark`, `wordmark`, `lockup`, `attribution`, `character`, `artwork`, `demo`, `voice.partner` or `files`. See `reference/spec.md` for details.
-- Covers: `assets/share.png` for the note and `assets/share-glass.png` for a quieter alternative (1200 × 630). Preview `examples/cover.html` and `examples/glass-cover.html`. `downloads/basie-assets.zip` is a design export only. Give coding agents the **whole kit**.
-- For a design tool: import `assets/basie.ase` for the eleven visible sRGB swatches. Check Decisions below before describing any export as final.
+- For exact values, read only the relevant keys of `brand.json`: `positioning`, `roles`, `type`, `mark`, `wordmark`, `lockup`, `attribution`, `character`, `artwork`, `demo`, `voice.partner` or `files`. See `reference/spec.md` for details.
+- Covers: `assets/share.png` for Dawn and `assets/share-glass.png` for Night (1200 × 630). Preview `examples/cover.html` and `examples/glass-cover.html`. Import `assets/basie.ase` for sRGB swatches. `downloads/basie-assets.zip` is for design only. Give coding agents the **whole kit**.
 - Inside {{product.name}}: follow its docs/design.md and --ui-* components. Never edit `public/tokens.css`. Only propose changes to `public/brand.css` unless explicitly asked to apply them. Do not add an ornamental gradient, a theme switch, a new font or a large accent fill to the product.
+
+## Vision versus product
+
+- [Product vision]({{S.positioning.source}}). {{S.positioning.today}}
+- {{S.positioning.direction}} {{S.positioning.avoid}}
+{{md.principles}}
 
 ## Identity
 
@@ -21,15 +27,14 @@
 - **M2** Use `assets/lockup-ink.svg` or `assets/lockup-milk.svg` at {{S.lockup.minWidthPx}}px wide or more. Separate lettering: `assets/wordmark-ink.svg`, `assets/wordmark-milk.svg`. Never retype the lettering.
 - Partner credit: `assets/powered-by-basie-ink.svg` or `assets/powered-by-basie-milk.svg` at {{S.attribution.minWidthPx}}px or wider. {{S.voice.partner.use}}
 - Logo alone: `assets/mark-ink.svg` on light, `assets/mark-milk.svg` on dark, from {{usage.minSizePx}}px. For {{mark.compact.minSizePx}}–{{mark.compact.maxSizePx}}px use `assets/mark-compact-ink.svg` or `assets/mark-compact-milk.svg`. Never smaller. Use `assets/favicon.svg` in tabs. Inline `*-current.svg` to inherit colour; an external image will not inherit it.
-- Clear space: a quarter of the file box height on each side. {{md.donts}}. Use `assets/pillar-*.svg` with visible labels, never as a logo.
-- Dawn and Night app icons use identical mark geometry. Only the colours change. Keep the square exports for the app and the rounded ones for previews.
+- The flat lens has an actual cutout. Preserve `fill-rule="evenodd"` when inlining. Clear space: a quarter of the file box height on each side. {{md.donts}}. Use `assets/pillar-*.svg` with visible labels, never as a logo.
+- Dawn and Night app icons use identical mark geometry. Only the background changes. Keep the square exports for the app and the rounded ones for previews.
 
-## Character
+## Throughline
 
-- **{{S.voice.principle}}** {{S.character.origin}} {{S.character.use}} Never move or replace the dot in the actual wordmark.
-- Invite: `assets/letter-dawn.svg` or `assets/letter-night.svg`. Poses: `assets/daybreak-dawn.svg` for a welcome, `assets/daybreak-hello.svg` for the opened note, `assets/daybreak-night.svg` for the night theme. Use the matching PNGs if required.
-- {{S.character.motion}} Use `--basie-motion-rise` for this gesture only.
-- Dayglass is a separate editorial illustration. Use `assets/dayglass.webp` for web, `assets/dayglass.png` for print. Copy the button and `examples/dayglass.js` from the headline example. Keep poster and canvas in one square. Turn on request only. Offer stills for keyboard and reduced motion. Never put glass or `assets/shore-*.webp` behind product text.
+- **{{S.character.origin}}** {{S.character.use}}
+- {{S.artwork.use}} For the lens without lettering use `{{art.lens}}`. The display masters are `{{art.dawn.print}}` and `{{art.night.print}}`.
+- Pair `{{art.dawn.poster}}` with `{{art.dawn.film}}` or `{{art.night.poster}}` with `{{art.night.film}}`. Copy `examples/throughline.js` with the player. {{S.character.motion}} The four stops are in `brand.json` → `character.states`. Alt: “{{S.character.alt}}”
 
 ## Web
 
@@ -47,12 +52,12 @@ Named paints for art and native exports only: {{md.colourList}}. Read values fro
 
 ## Copy
 
-- {{S.idea.lines.2}} The cover line is “{{line}}” Start a personal example with a real question: “{{S.voice.greeting}}” Answer it immediately. Give one useful next step.
-- Sleep, cardio and strength have goals. Recovery uses the reader’s 60-day baseline. Missing data is not zero. Say “{{S.voice.examples.7.good}}” Never infer mood or a trend from a single measurement.
+- {{S.idea.lines.2}} Cover line: “{{line}}” Personal question: “{{S.voice.greeting}}”
+- Missing data is not zero. Say “{{S.voice.examples.1.good}}” Never infer mood, a trend or a cause from one comparison.
 - Sentence case. Say “you”. Labels have no full stop; sentences do. A button names its action. An error explains what happened and how to fix it.
-- Connection action: “{{S.voice.partner.action}}”. {{S.voice.partner.scope}} {{S.voice.partner.revoke}} Never promise the data stays on the server or that access is limited to the briefing.
-- **N9** No scores, grades, rankings, medical promises, emoji, exclamation marks or hype. Never invent a person, result, claim, target or time. Use actual data or the exact demo below, clearly marked sample. Do not calculate extra values.
-- {{demo.pillar}}: “{{demo.title}}” · {{demo.sub}}. {{md.demoRows}}. Keep 24-hour time and the given units. See `examples/copy.md` for counterexamples.
+- Proposed action: “{{S.voice.partner.action}}”. Today: {{S.voice.partner.scope}} {{S.voice.partner.revoke}} Never promise summary-only access in a real prompt.
+- **N9** No scores, grades, rankings, medical promises, emoji, exclamation marks or hype. Use only invented data in the kit. {{demo.note}}
+- {{answer}} {{demo.coverage}}. Run `node examples/review.mjs` to reproduce this from `examples/record.json`. See `examples/copy.md` for counterexamples.
 
 ## Decisions
 

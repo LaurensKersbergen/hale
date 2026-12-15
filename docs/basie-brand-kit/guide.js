@@ -2,7 +2,6 @@
 (() => {
   const one = (selector) => document.querySelector(selector);
   const root = document.documentElement;
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   document.addEventListener('pointerdown', () => { root.dataset.pointer = ''; }, true);
   document.addEventListener('keydown', () => { delete root.dataset.pointer; }, true);
 
@@ -10,7 +9,7 @@
   const masthead = one('.masthead');
   const toggle = one('.index-toggle');
   const nav = one('#chapters');
-  const compact = matchMedia('(max-width: 50rem)');
+  const compact = matchMedia('(max-width: 58rem)');
   const links = Array.from(nav.querySelectorAll('a'));
   const chapters = links.map(link => one(link.hash));
   function setMenu(open) {
@@ -48,34 +47,6 @@
   }
   addEventListener('scroll', markChapter, { passive: true });
   new ResizeObserver(markChapter).observe(one('main'));
-
-  // One link for the invitation and its envelope. The same note is a normal
-  // page when opened in another tab or when the browser has no modal support.
-  const letter = one('#read-sample');
-  const note = one('#morning');
-  if (typeof note.showModal === 'function') {
-    letter.setAttribute('aria-haspopup', 'dialog');
-    letter.setAttribute('aria-controls', note.id);
-    letter.addEventListener('click', event => {
-      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      if (note.open) return;
-      for (const item of note.querySelectorAll('details')) item.open = false;
-      note.toggleAttribute('data-rise', event.detail > 0 && !reduce.matches);
-      note.showModal();
-      note.scrollTop = 0;
-    });
-    one('#close-note').addEventListener('click', () => note.close());
-    let onBackdrop = false;
-    note.addEventListener('pointerdown', event => { onBackdrop = event.target === note; });
-    note.addEventListener('click', event => {
-      if (onBackdrop && event.target === note) note.close();
-    });
-    note.addEventListener('animationend', event => {
-      if (event.animationName === 'sunrise') note.removeAttribute('data-rise');
-    });
-    reduce.addEventListener('change', () => note.removeAttribute('data-rise'));
-  }
 
   // One initial hover delay for the whole palette. Moving between colours is immediate.
   const hover = matchMedia('(hover: hover) and (pointer: fine)');
@@ -165,37 +136,6 @@
     });
   }
 
-  // Preview the whole guide together. No persistent override in the kit or product.
-  const dark = matchMedia('(prefers-color-scheme: dark)');
-  const options = document.querySelectorAll('[data-scene]');
-  function setScene(theme) {
-    root.dataset.theme = theme;
-    for (const control of options) control.setAttribute('aria-pressed', String(control.dataset.scene === theme));
-  }
-  const sync = () => setScene(dark.matches ? 'dark' : 'light');
-  sync();
-  dark.addEventListener('change', sync);
-  for (const control of options) {
-    control.addEventListener('click', () => setScene(control.dataset.scene));
-    control.addEventListener('keydown', event => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-      event.preventDefault();
-      const next = options[control === options[0] ? 1 : 0];
-      setScene(next.dataset.scene);
-      next.focus();
-    });
-  }
-  one('.switch').hidden = false;
-  const glass = one('.basie-glass');
-  function updateHint() {
-    const keys = glass.matches(':focus-visible');
-    one('.turn-hint span').textContent = keys ? 'Use arrow keys' : reduce.matches ? 'Tap for stills' : 'Drag to turn';
-  }
-  updateHint();
-  reduce.addEventListener('change', updateHint);
-  glass.addEventListener('focus', updateHint);
-  glass.addEventListener('blur', updateHint);
-
   const invert = one('#invert');
   const signatureLink = one('#signature-link');
   const milkLink = signatureLink.getAttribute('href');
@@ -208,24 +148,10 @@
   });
 
   const trace = one('#trace');
-  const path = one('.proof-mark path');
   const drawing = one('.drafting');
-  function configureTrace() {
-    trace.hidden = reduce.matches || !path.animate;
-    drawing.classList.remove('tracing');
-    path.getAnimations?.().forEach((a) => a.cancel());
-  }
-  reduce.addEventListener('change', configureTrace);
-  configureTrace();
+  trace.hidden = false;
   trace.addEventListener('click', () => {
-    configureTrace();
-    if (trace.hidden) return;
-    drawing.classList.add('tracing');
-    const animation = path.animate([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], {
-      duration: parseFloat(getComputedStyle(path).getPropertyValue('--basie-motion-turn')),
-      easing: 'cubic-bezier(.4,0,.2,1)',
-    });
-    animation.onfinish = () => drawing.classList.remove('tracing');
+    trace.setAttribute('aria-pressed', String(drawing.classList.toggle('tracing')));
   });
 
   const sample = one('#specimen');

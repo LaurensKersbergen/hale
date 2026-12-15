@@ -22,16 +22,18 @@
   --basie-rose: #E58A6E; /* settled. Warm detail in artwork and swatches. Not a foreground on light paper. */
   --basie-rose-text: #B25134; /* settled. Original text rose. Kept for existing artwork. For new work use the accent-text role. */
   --basie-ember: #9E4028; /* PROVISIONAL. Ember. Deep rose for links, controls, chart lines and focus on milk or card. */
-  --basie-straw: #F3D2A2; /* settled. The second warm tone. A patch or a tag behind ink text, and the icon gradient. Never text, and never the only sign of a state or a value. */
+  --basie-straw: #F3D2A2; /* settled. Warm light in the lens. A patch or a tag behind ink text. Never text or a state by itself. */
   --basie-dusk: #A5B0E6; /* settled. The cool counter-tone. A patch or a tag behind ink text, and the icon gradient. Never text, and never the only sign of a state or a value. */
   --basie-milk: #F7F3EE; /* settled. The paper: the light background, and text on dark. */
-  --basie-ink: #251D2B; /* settled. Text on light paper, the line on the Dawn app tile, and solid buttons. */
+  --basie-ink: #251D2B; /* settled. Text on light paper, the line in the app tiles, and solid buttons. */
   --basie-white: #FFFFFF; /* PROVISIONAL. A white knockout for dark pictures or print only. Check the background first. */
   --basie-card: #FFFDF9; /* PROVISIONAL. Warm highlights and raised paper. */
   --basie-night: #191520; /* PROVISIONAL. Aubergine with a little blue, for night backgrounds. */
   --basie-night-card: #2D2738; /* PROVISIONAL. Plum. Lifted surfaces after dark. */
   --basie-apricot: #FFA583; /* PROVISIONAL. Apricot. Warm foreground for links, controls, chart lines and focus after dark. */
-  --basie-icon-mid: #CFACE7; /* PROVISIONAL. Orchid. The transition between sky and sun in the tile and glass study. */
+  --basie-icon-mid: #CFACE7; /* PROVISIONAL. Orchid. Light reflected in the lower edge of the lens. */
+  --basie-sun: #FFB041; /* PROVISIONAL. Sun. The amber core of the lens. Artwork only. */
+  --basie-coral: #FA4054; /* PROVISIONAL. Coral. Warmth below the line. Artwork only, never a status colour. */
 
   /* Roles: what each colour does, in light and in dark. */
   --basie-bg: light-dark(var(--basie-milk), var(--basie-night)); /* Settled in light, PROVISIONAL in dark. Page background. */
@@ -50,11 +52,11 @@
   /* The headline typeface: PROVISIONAL (Fraunces). Switch it in tokens/tokens.json ("headline"), not here. */
   --basie-font-headline: "Fraunces", Georgia, serif;
   --basie-headline-weight: 380;
-  --basie-headline-variation: "SOFT" 66, "WONK" 0;
-  --basie-display-variation: "SOFT" 55, "WONK" 1, "opsz" 106;
-  --basie-display-word-spacing: 0.035em;
+  --basie-headline-variation: "SOFT" 36, "WONK" 0;
+  --basie-display-variation: "SOFT" 32, "WONK" 0, "opsz" 84;
+  --basie-display-word-spacing: 0.04em;
   --basie-display-size: 5.3125rem;
-  --basie-display-tracking: -0.032em;
+  --basie-display-tracking: -0.03em;
   --basie-display-leading: 1.035;
   --basie-heading-size: 2.875rem;
   --basie-heading-tracking: -0.027em;
@@ -78,8 +80,7 @@
   --basie-space-inset: 1.5rem;
   --basie-space-section: 4.5rem;
   --basie-motion-touch: 160ms;
-  --basie-motion-rise: 280ms;
-  --basie-motion-turn: 1600ms;
+  --basie-motion-film: 9000ms;
   --basie-radius-card: 1.375rem;
   --basie-radius-pill: 999px;
 }
@@ -107,11 +108,11 @@
 [data-headline="fraunces"] {
   --basie-font-headline: "Fraunces", Georgia, serif;
   --basie-headline-weight: 380;
-  --basie-headline-variation: "SOFT" 66, "WONK" 0;
-  --basie-display-variation: "SOFT" 55, "WONK" 1, "opsz" 106;
-  --basie-display-word-spacing: 0.035em;
+  --basie-headline-variation: "SOFT" 36, "WONK" 0;
+  --basie-display-variation: "SOFT" 32, "WONK" 0, "opsz" 84;
+  --basie-display-word-spacing: 0.04em;
   --basie-display-size: 5.3125rem;
-  --basie-display-tracking: -0.032em;
+  --basie-display-tracking: -0.03em;
   --basie-display-leading: 1.035;
   --basie-heading-size: 2.875rem;
   --basie-heading-tracking: -0.027em;

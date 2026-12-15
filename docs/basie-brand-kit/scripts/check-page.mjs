@@ -83,9 +83,11 @@ function checkFile(path) {
     }
     for (const m of words.matchAll(/!/g)) problems.push([m.index, 'N9: an exclamation mark']);
     for (const m of words.matchAll(/\p{Extended_Pictographic}/gu)) problems.push([m.index, `N9: an emoji (${m[0]})`]);
-    // M2: an inline mark must draw the kit's line.
+    // M2: keep both the silhouette and its transparent opening.
     for (const m of text.matchAll(/<svg\b[^>]*class="[^"]*\bbasie-mark\b[^"]*"[^>]*>[\s\S]*?<\/svg>/g)) {
-      if (!markPaths.some((d) => m[0].includes(d))) problems.push([m.index, 'M2: use the regular or compact cut from assets/']);
+      if (!markPaths.some((d) => m[0].includes(`d="${d}"`)) || !m[0].includes('fill-rule="evenodd"')) {
+        problems.push([m.index, 'M2: use the regular or compact cut from assets/ with its even-odd fill']);
+      }
     }
     if (/<html[\s>]/.test(text) && !/tokens\.css/.test(text)) warnings.push([0, 'M13: this page does not load tokens/tokens.css']);
   }
