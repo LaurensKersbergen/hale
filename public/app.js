@@ -44,18 +44,18 @@ const go = (hash) => (location.hash === hash ? render(true) : (location.hash = h
 
 // ------------------------------------------------- the papers, and consent
 
-const CONSENT_MISSING = 'Hale stores health data only with your consent. Tick the box to agree.';
+const CONSENT_MISSING = 'Olna stores health data only with your consent. Tick the box to agree.';
 
 // What a person is told before they agree, and the box they tick. Never ticked for them.
 //   admin  the person runs this server, so there is no account of theirs to remove
 function consentBlock(id, { admin = false } = {}) {
   const box = h('input', { type: 'checkbox', id });
   const el = h('div', { cls: 'consent-data' },
-    h('p', {}, h('strong', {}, 'What Hale stores for you on this server')),
+    h('p', {}, h('strong', {}, 'What Olna stores for you on this server')),
     h('ul', { cls: 'plain consent-facts' },
       h('li', {}, 'The health data your sources send: from the iPhone app every kind you allow in Apple Health, with sleep and workouts, and what you connect or upload yourself. When you allow them, that includes kinds that say a lot about a person, such as the cycle log, pregnancy, blood glucose and blood pressure.'),
       h('li', {}, 'With each reading: the time, the unit and the device or app that measured it. A device name can hold a first name.'),
-      h('li', {}, 'Day values Hale works out from it, a log of deliveries, and your settings.'),
+      h('li', {}, 'Day values Olna works out from it, a log of deliveries, and your settings.'),
       h('li', {}, 'Your name, when you agreed here and to which version of the privacy statement. Keys are kept as hashes.'),
     ),
     h('p', {}, 'It is kept in a database file of your own until you remove it. The agents you connect can read it; nobody else who signs in here can.'),
@@ -63,7 +63,7 @@ function consentBlock(id, { admin = false } = {}) {
       ? 'You can take your consent back at any time. Taking it back means removing the account, and yours is the server itself: stop the server and delete its data folder. Deleting all health data under Settings removes the data, and keeps the record that you agreed.'
       : 'You can take your consent back at any time by removing your account under Settings. That deletes everything stored for you.'),
     h('p', {}, 'The details are in the ', paper('/privacy', 'privacy statement'), ' and the ', paper('/terms', 'terms'), '.'),
-    h('label', { cls: 'check consent-check', for: id }, box, h('span', {}, 'I agree that Hale stores and processes my health data on this server, as the privacy statement describes.')),
+    h('label', { cls: 'check consent-check', for: id }, box, h('span', {}, 'I agree that Olna stores and processes my health data on this server, as the privacy statement describes.')),
   );
   return { el, box };
 }
@@ -114,13 +114,13 @@ function renderLogin(message) {
   join.addEventListener('click', () => renderJoin(''));
   const lost = h('button', { cls: 'link', type: 'button', id: 'show-reset' }, 'Lost key');
   lost.addEventListener('click', () => renderReset());
-  flow({ title: 'Sign in to Hale' },
+  flow({ title: 'Sign in to Olna' },
     consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.'),
     form,
     h('p', { cls: 'flow-links' }, join, lost),
     h('details', { cls: 'more flow-help' },
       h('summary', {}, 'Where to find your key'),
-      h('p', { cls: 'hint more-body' }, 'If you run this server, the sign-in link is shown in the terminal where Hale started. The key is also saved in ', h('code', {}, 'data/owner-key'), '. If someone invited you, your key was shown once when you joined.'),
+      h('p', { cls: 'hint more-body' }, 'If you run this server, the sign-in link is shown in the terminal where Olna started. The key is also saved in ', h('code', {}, 'data/owner-key'), '. If someone invited you, your key was shown once when you joined.'),
     ),
     legalLinks(),
   );
@@ -187,7 +187,7 @@ function renderJoin(code, { name = '', message = '' } = {}) {
   gate(next, codeInput, nameInput);
   const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
   back.addEventListener('click', () => renderLogin(''));
-  flow({ title: 'Join Hale', step: 1, of: 3 }, form, h('p', { cls: 'flow-links' }, back), legalLinks());
+  flow({ title: 'Join Olna', step: 1, of: 3 }, form, h('p', { cls: 'flow-links' }, back), legalLinks());
   (code && !message ? nameInput : codeInput).focus();
 }
 
@@ -255,7 +255,7 @@ function renderDataConsent() {
     renderLogin('');
   });
   flow({ title: 'Your health data on this server', wide: true },
-    h('p', { cls: 'flow-lead' }, admin ? 'More than you now use this server, or it is run as a service. Hale asks everyone, once, to agree to the storing of their health data. That includes you.' : 'Hale now asks everyone, once, to agree to the storing of their health data. Nobody else who signs in here can read yours. Whoever runs the server itself could still read its disk.'),
+    h('p', { cls: 'flow-lead' }, admin ? 'More than you now use this server, or it is run as a service. Olna asks everyone, once, to agree to the storing of their health data. That includes you.' : 'Olna now asks everyone, once, to agree to the storing of their health data. Nobody else who signs in here can read yours. Whoever runs the server itself could still read its disk.'),
     form,
     legalLinks(),
   );
@@ -341,7 +341,7 @@ async function renderConsent() {
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person),
     ),
     h('p', { cls: 'notice is-warn' }, info.loopback
-      ? 'This app runs on the computer your browser is on, and Hale cannot check which app it is. The name above is what it says about itself. Approve only if you started this yourself a moment ago.'
+      ? 'This app runs on the computer your browser is on, and Olna cannot check which app it is. The name above is what it says about itself. Approve only if you started this yourself a moment ago.'
       : 'The name above is what the app says about itself. Approve only if you started this yourself and the address above belongs to that app.'),
     error,
     h('div', { cls: 'flow-actions' }, refuse, approve),
@@ -376,7 +376,7 @@ function renderOnboarding() {
     return h('main', { cls: 'flow flow-wide onboarding' },
       mark, dots,
       h('h1', {}, 'Connect your iPhone'),
-      h('p', { cls: 'flow-lead lead' }, 'The Hale app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts, meals, the cycle log and pregnancy when you allow those, and the name of the device that measured it. What you do not allow there stays on your phone.'),
+      h('p', { cls: 'flow-lead lead' }, 'The Olna app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts, meals, the cycle log and pregnancy when you allow those, and the name of the device that measured it. What you do not allow there stays on your phone.'),
       panel.el,
       h('div', { cls: 'flow-actions' }, skip, next),
     );
@@ -544,7 +544,7 @@ function renderToday() {
 
   return page(`today${first ? ' is-first' : ''}`, head,
     attention(),
-    behind && h('p', { cls: 'notice is-warn' }, `No data since ${asOf}. Open Hale on your iPhone to sync.`),
+    behind && h('p', { cls: 'notice is-warn' }, `No data since ${asOf}. Open Olna on your iPhone to sync.`),
     !behind && focus.length > 0 && h('section', { cls: 'focus-block' }, h('h2', { cls: 'eyebrow' }, 'Focus'), h('ol', { cls: 'focus' }, focus)),
     h('section', {}, h('h2', { cls: 'eyebrow' }, behind ? `Pillars on ${asOf}` : 'Pillars'), h('ul', { cls: 'pillars' }, cells)),
     h('p', { cls: 'page-foot-action' }, h('button', { cls: 'btn btn-quiet btn-small', type: 'button', id: 'agent-view', onclick: openAgentView }, icon('agent', 14), 'What your agent sees')),
@@ -612,7 +612,7 @@ function render(entering = false) {
     return;
   }
   const { page: current, part } = route();
-  document.title = `${PAGE_TITLES[current]} · Hale`;
+  document.title = `${PAGE_TITLES[current]} · Olna`;
   const needs = problems().length > 0;
   const link = (cls, [id, label, glyph]) =>
     h('a', { href: hashOf(id), cls, 'aria-current': current === id ? 'page' : null },
@@ -626,7 +626,7 @@ function render(entering = false) {
     h('div', { cls: 'shell' },
       h('button', { cls: 'btn skip-link', type: 'button', onclick: () => root.querySelector('main')?.focus() }, 'Skip to content'),
       h('aside', { cls: 'sidebar' },
-        h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 20, height: 20 }), 'Hale'),
+        h('a', { cls: 'brand', href: '#/' }, h('img', { src: '/icon.svg', alt: '', width: 20, height: 20 }), 'Olna'),
         h('button', { cls: 'side-search', type: 'button', id: 'open-menu', onclick: openMenu }, icon('search'), h('span', {}, 'Search'), kbd(MOD, 'K')),
         h('nav', { cls: 'side-nav', 'aria-label': 'Main' }, NAV.map((item) => link('side-link', item))),
         h('button', { cls: 'side-link side-foot', type: 'button', onclick: openShortcuts }, h('span', { cls: 'nav-icon' }, icon('keyboard', 18)), h('span', { cls: 'nav-label' }, 'Shortcuts'), kbd('?')),

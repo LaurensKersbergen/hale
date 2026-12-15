@@ -44,7 +44,7 @@ const REQUESTS_PER_MINUTE = 6000;
 const OAUTH_PER_MINUTE = { discovery: 120, authorize: 60, token: 60, register: 10, document: 10 };
 const KEY_LINKS_OFF = 'Links with a key in them are turned off here.';
 // What a person, their phone or their agent is told while consent for health data is missing.
-const CONSENT_FIRST = 'Hale stores and shows health data only with consent, and this person has not given it yet. Open Hale in a browser, sign in and agree. Until then nothing is stored, fetched or shown. A device that sends keeps its data and can send it again afterwards.';
+const CONSENT_FIRST = 'Olna stores and shows health data only with consent, and this person has not given it yet. Open Olna in a browser, sign in and agree. Until then nothing is stored, fetched or shown. A device that sends keeps its data and can send it again afterwards.';
 // What stays open without consent: seeing who you are, giving consent, taking your data out,
 // removing things (data, keys, connections, the account), and running the server. Signing in
 // and out need no check at all. A person can always take their data out and leave.
@@ -509,7 +509,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
       if (result.error === 'name') throw new HttpError(400, 'Give a name of 1 to 40 characters.');
       if (result.error === 'reserved') throw new HttpError(409, 'That name is kept for the admin of this server. Choose another name.');
-      if (result.error === 'consent') throw new HttpError(400, 'Hale stores health data only with your consent. Tick the box to agree, or do not join.');
+      if (result.error === 'consent') throw new HttpError(400, 'Olna stores health data only with your consent. Tick the box to agree, or do not join.');
       if (result.error) throw new HttpError(401, 'This invitation code is wrong, used or has expired.');
       logger.info('a person joined', { people: people.serverSummary().people });
       return send(res, 201, { ok: true, name: result.user.name, key: result.key });
@@ -608,7 +608,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       // shows them. Taking it back is removing the account, so there is no call for that.
       if (method === 'POST' && path === '/api/consent') {
         const { consent } = await readJson(req, MAX_BODY_SIGNED_OUT);
-        if (consent !== true) throw new HttpError(400, 'Hale stores health data only with your consent. Tick the box to agree.');
+        if (consent !== true) throw new HttpError(400, 'Olna stores health data only with your consent. Tick the box to agree.');
         if (!people.consentOf(user)) people.recordConsent(user, legal.privacy().version);
         return send(res, 200, { ok: true, consent: consentState(user) });
       }

@@ -1,6 +1,6 @@
 # An example, not an active workflow. To use it, copy it to .github/workflows/watch.yml in a
 # repository of your own and set, under Settings > Secrets and variables > Actions:
-#   variable  HALE_URL    the public address of your Hale server
+#   variable  HALE_URL    the public address of your Olna server
 #   secret    ALERT_URL   optional: where the one-line report is posted
 #
 # It runs scripts/watch.sh, which asks /healthz and fails the run when the server does not
@@ -10,7 +10,7 @@
 # included, and a secret stored at GitHub is one more place it can leak from. Run the check
 # with the key from a machine of your own (docs/launch/monitoring.md). If you add it here
 # anyway, add it as a secret and pass it in "env" like ALERT_URL.
-name: Watch Hale
+name: Watch Olna
 
 on:
   schedule:
@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   watch:
-    name: Is Hale up?
+    name: Is Olna up?
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

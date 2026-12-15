@@ -20,9 +20,9 @@ On a server started with `HOSTED=1` the report also says so while the privacy st
 Nothing, when all is well. One line on a problem:
 
 ```
-Hale at https://hale.example.com: no answer from /healthz within 20 seconds.
-Hale at https://hale.example.com: the server is up, but it refused OWNER_KEY.
-Hale at https://hale.example.com: The disk is 91% full. Free up space or grow the volume before it stops accepting data.
+Olna at https://hale.example.com: no answer from /healthz within 20 seconds.
+Olna at https://hale.example.com: the server is up, but it refused OWNER_KEY.
+Olna at https://hale.example.com: The disk is 91% full. Free up space or grow the volume before it stops accepting data.
 ```
 
 | Exit status | Meaning |

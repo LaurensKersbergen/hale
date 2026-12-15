@@ -1,13 +1,13 @@
 # Google: what is needed before Fitbit works for more than test users
 
-Hale reads Fitbit data through the Google Health API. This page says what Google asks before an app that uses that API may serve the public. Google's pages were read on 2026-12-11. Each claim has its source. The last section lists what could not be confirmed.
+Olna reads Fitbit data through the Google Health API. This page says what Google asks before an app that uses that API may serve the public. Google's pages were read on 2026-12-11. Each claim has its source. The last section lists what could not be confirmed.
 
 ## Why this matters for the hosted service only
 
 - **A server you run for yourself** uses a Google Cloud project of your own, with yourself as the only user. [`docs/fitbit.md`](../fitbit.md) describes that. Google lists personal use among the cases that do not need restricted-scope verification. <https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification>
 - **The hosted service** has one OAuth client, the operator's, and every person who connects Fitbit signs in through it. That is a public app in Google's terms, and the rules below apply.
 
-## What Hale asks Google for
+## What Olna asks Google for
 
 From `src/providers/google-health.js`:
 
@@ -18,7 +18,7 @@ From `src/providers/google-health.js`:
 | `https://www.googleapis.com/auth/googlehealth.health_metrics_and_measurements.readonly` | Heart rate, HRV, SpO2, breathing rate, weight, body fat. |
 | `https://www.googleapis.com/auth/googlehealth.sleep.readonly` | Sleep. |
 
-All read-only. Hale writes nothing to Google.
+All read-only. Olna writes nothing to Google.
 
 ## What Google says
 
@@ -52,16 +52,16 @@ It must be in the product itself, shown in normal use and not tucked into a menu
 
 **6. The Google Health API data policy.** <https://developers.google.com/health/policies/health-api-developer-user-data-policy>
 
-| Rule | Where Hale stands |
+| Rule | Where Olna stands |
 | --- | --- |
 | Use the data only for features the person sees. No selling, no transfer to advertisers or data brokers, no use for ads, no use for credit decisions. | Met in code. `docs/privacy.md` says so. |
 | Transfers to others only to provide those features with the person's consent, for security, or because the law requires it. | Agents read through access the person sets up per agent. Say this in the scope reasons and show it in the video. |
 | People at the operator may read a person's data only with that person's explicit consent, for security, or because the law requires it. | A decision in `docs/privacy.md`: when the operator may open a person's file. It must fit this rule. |
 | The privacy policy names who receives data, how it is stored and secured, and what happens to it when an account is removed. It carries a statement that the use of the data follows Google's Limited Use requirements. | `docs/privacy.md` covers the first part. [DECISION: add the Limited Use statement to the published privacy policy once Fitbit is offered on the hosted service] |
 | Help text that tells people how to manage and delete their data. Honour requests to delete. | Removal of the account (*Settings › Remove my account*) and of one source (*Sources › Forget*) are in the product. The screen before Google says both. |
-| Encrypt user data at rest and in transit. Encrypt OAuth tokens at rest. | Tokens: yes, sealed with AES-256-GCM. Transit: yes, with HTTPS in front. **Data at rest: Hale does not encrypt the database file itself.** This rule can only be met by an encrypted disk at the host. See `docs/security.md`. Expect the assessor to ask. |
+| Encrypt user data at rest and in transit. Encrypt OAuth tokens at rest. | Tokens: yes, sealed with AES-256-GCM. Transit: yes, with HTTPS in front. **Data at rest: Olna does not encrypt the database file itself.** This rule can only be met by an encrypted disk at the host. See `docs/security.md`. Expect the assessor to ask. |
 | Report a known or suspected breach to Google promptly, and before any public statement. | Add to the breach procedure. The page gives the address security@google.com. |
-| Not for use with a product that may be a medical device, when the device uses the data for its regulated function. Not for safety-critical use. | `docs/terms.md` says Hale is not a medical device. |
+| Not for use with a product that may be a medical device, when the device uses the data for its regulated function. Not for safety-critical use. | `docs/terms.md` says Olna is not a medical device. |
 
 The general policy for all Google APIs applies as well. <https://developers.google.com/terms/api-services-user-data-policy>
 
@@ -88,7 +88,7 @@ For (b) and (c):
 
 ## What the code still needs for a public Fitbit connection
 
-- A disclosure step before the person is sent to Google, as in part 5. Done on the web page: *Connections › Connect Fitbit* first shows what Hale reads, where it is stored and how to disconnect and delete, and goes to Google only after *Continue to Google*. Its wording follows the scopes in `src/providers/google-health.js`. Not covered: the link that `node hale connect fitbit` prints goes to Google without that screen. On the hosted service, tell people to connect from the web page.
+- A disclosure step before the person is sent to Google, as in part 5. Done on the web page: *Connections › Connect Fitbit* first shows what Olna reads, where it is stored and how to disconnect and delete, and goes to Google only after *Continue to Google*. Its wording follows the scopes in `src/providers/google-health.js`. Not covered: the link that `node hale connect fitbit` prints goes to Google without that screen. On the hosted service, tell people to connect from the web page.
 - The redirect address `https://<address>/api/providers/google-health/callback` on the verified domain.
 - Encryption at rest, through the host's disk.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set once per server, so all people on a hosted server share the operator's client. That is what makes verification necessary.
@@ -97,8 +97,8 @@ The Fitbit code has never been run against Google's servers. The repository says
 
 ## Not confirmed
 
-- **Which of Hale's three health scopes Google classes as restricted, and which as sensitive.** Google's page says "most" Health API scopes are restricted. The list of scopes does not label them. The Cloud console shows the class of each scope when you add it. <https://developers.google.com/health/scopes>
-- **Which CASA tier applies to Hale**, and so which cost and duration. Google's page names tiers 2 and 3 without saying how an app is placed.
+- **Which of Olna's three health scopes Google classes as restricted, and which as sensitive.** Google's page says "most" Health API scopes are restricted. The list of scopes does not label them. The Cloud console shows the class of each scope when you add it. <https://developers.google.com/health/scopes>
+- **Which CASA tier applies to Olna**, and so which cost and duration. Google's page names tiers 2 and 3 without saying how an app is placed.
 - **How the 100 users are counted** (ever connected, or connected now), and whether the limit resets.
 - **Whether an encrypted disk at the host satisfies "encrypt user data at rest"** in the assessor's eyes.
 - **Whether read access for AI agents fits Google's transfer rule.** The policy allows a transfer that provides a feature the person asked for. A general AI assistant is not named anywhere in it. Raise it in the verification request; do not assume.

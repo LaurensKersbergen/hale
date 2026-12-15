@@ -73,7 +73,7 @@ export const TOOLS = [
     name: 'get_sleep',
     title: 'Nights of sleep',
     description:
-      'One row per night: minutes asleep, deep, REM and awake, onset and wake (local time) as Hale works them out from the stage readings, nap_min for sleep in the daytime (part of the total as well), plus what a provider reported for that night and whether that report is final (it may still change when final is no). Default last 7 nights.',
+      'One row per night: minutes asleep, deep, REM and awake, onset and wake (local time) as Olna works them out from the stage readings, nap_min for sleep in the daytime (part of the total as well), plus what a provider reported for that night and whether that report is final (it may still change when final is no). Default last 7 nights.',
     inputSchema: { type: 'object', properties: { days: RANGE.days, end: RANGE.end, from: RANGE.from, to: RANGE.to }, additionalProperties: false },
     annotations: READ_ONLY,
   },
@@ -170,7 +170,7 @@ function handleMessage(db, msg) {
       return reply({
         protocolVersion: PROTOCOL_VERSIONS.includes(wanted) ? wanted : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'hale', title: 'Hale (Apple Health)', version: '1.0.0' },
+        serverInfo: { name: 'hale', title: 'Olna (Apple Health)', version: '1.0.0' },
         instructions: INSTRUCTIONS,
       });
     }

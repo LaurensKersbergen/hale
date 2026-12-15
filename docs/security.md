@@ -1,12 +1,12 @@
 # Security
 
-**Hale 3.0 stores your health history on the server you pair with.** The iPhone app sends the Apple Health categories you allow. It doesn’t keep a second archive on your phone. You can run the server yourself and use the briefing without connecting any AI application.
+**Olna 3.0 stores your health history on the server you pair with.** The iPhone app sends the Apple Health categories you allow. It doesn’t keep a second archive on your phone. You can run the server yourself and use the briefing without connecting any AI application.
 
-Hale separates people’s accounts, but the server can read the contents of each database. HTTPS protects data on its way to the server. Encrypting the disk protects it when it’s offline. Neither keeps an operator with access to the running server from reading your data.
+Olna separates people’s accounts, but the server can read the contents of each database. HTTPS protects data on its way to the server. Encrypting the disk protects it when it’s offline. Neither keeps an operator with access to the running server from reading your data.
 
 ## What an assistant can read
 
-An assistant gets read-only access to the data available through Hale’s tools. That includes individual measurements and events such as meals and cycle entries, even if they don’t appear in the briefing. Hale limits the size of individual responses. It doesn’t restrict a connection to one question, date range or category.
+An assistant gets read-only access to the data available through Olna’s tools. That includes individual measurements and events such as meals and cycle entries, even if they don’t appear in the briefing. Olna limits the size of individual responses. It doesn’t restrict a connection to one question, date range or category.
 
 The iPhone pairing code authorises a device to send data. It doesn’t approve an assistant. You approve each assistant separately. That permission can outlast the chat because the assistant can renew its access. A separate agent key can also remain active. Neither is suitable for sharing one result with a relative or a care professional.
 
@@ -41,11 +41,11 @@ Fixes go into the newest release. [DECISION: whether older versions get fixes]
 
 ## What is not encrypted
 
-Be clear about this before you trust Hale with your data.
+Be clear about this before you trust Olna with your data.
 
 - **The database file at rest.** Readings, stored payloads, the delivery log, settings and the address of a connected Google account are plain SQLite. Payloads are compressed, not encrypted. Anyone who can read the disk can read them. That includes the operator and the host. Encrypt the disk if you run a server yourself. For the hosted service: [DECISION: whether the host encrypts the disk at rest, with a link to where the host says so].
 - **The owner key and the master key.** They are plain values, in the host's variables or in the files `owner-key` and `master-key` in the data folder (readable by the service user only). When the master key file sits next to the database, a copy of the whole data folder holds both the sealed credentials and the key that opens them. Keep the master key in a variable at the host to keep them apart.
-- **Removed data, in backups.** In the database file itself a removed row is overwritten with zeros (`PRAGMA secure_delete`), so it cannot be read back from free space in the file. After every removal the server also empties the write-ahead log next to the file, in a person's own database and in the list of people. A download that is still running holds that up until it is done; if it cannot be done within ten minutes, the health report says so. Removed data does stay in older backups until those are replaced. It also stays in the copy made before an upgrade (`hale.db.before-upgrade`) for 14 days: the server removes that copy 14 days after the upgrade, at once when a person deletes all health data, and with the account when a person is removed. What the disk or the file system below SQLite keeps of overwritten blocks is outside Hale.
+- **Removed data, in backups.** In the database file itself a removed row is overwritten with zeros (`PRAGMA secure_delete`), so it cannot be read back from free space in the file. After every removal the server also empties the write-ahead log next to the file, in a person's own database and in the list of people. A download that is still running holds that up until it is done; if it cannot be done within ten minutes, the health report says so. Removed data does stay in older backups until those are replaced. It also stays in the copy made before an upgrade (`hale.db.before-upgrade`) for 14 days: the server removes that copy 14 days after the upgrade, at once when a person deletes all health data, and with the account when a person is removed. What the disk or the file system below SQLite keeps of overwritten blocks is outside Olna.
 - **Traffic, unless HTTPS is in front.** The server speaks plain HTTP and expects the host or a proxy to add HTTPS. The iPhone app uses HTTPS for every address outside a home network.
 - **Downloads and backups:** A compressed export is still readable. A database downloaded from the web page or with `node hale backup` is a plain SQLite file. Protect these copies separately, even if the server’s disk is encrypted.
 
@@ -63,7 +63,7 @@ These rules apply to the current server:
 - **A source can only delete what it delivered itself.**
 - **The web page** refuses requests that come from another site and loads no scripts, styles or frames from elsewhere (Content-Security-Policy).
 - **The server process** gives up root rights at start, and creates its files readable by its own user only.
-- **Logs:** Hale’s request log omits health readings and masks keys in paths. Hosting providers and proxies can keep separate logs. Check what they retain, especially if you allow links with keys in them. Don’t put health details in source names.
+- **Logs:** Olna’s request log omits health readings and masks keys in paths. Hosting providers and proxies can keep separate logs. Check what they retain, especially if you allow links with keys in them. Don’t put health details in source names.
 - **A server on the internet refuses a weak owner key** and does not start.
 
 ## Backups

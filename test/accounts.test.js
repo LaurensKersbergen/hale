@@ -550,7 +550,7 @@ test('a provider sign-in lands with the person who started it, and the scheduler
     const printed = await new Promise((resolve) => {
       execFile(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('../hale.js', import.meta.url)), 'connect', 'fitbit'], { env: { PATH: process.env.PATH, HALE_URL: s.base, HALE_KEY: anna.key } }, (error, stdout) => resolve(stdout));
     });
-    assert.match(printed, /browser where you are signed in to Hale/);
+    assert.match(printed, /browser where you are signed in to Olna/);
     assert.ok(printed.includes('  https://hale.example/api/providers/google-health/start\n'), printed);
     assert.doesNotMatch(printed, /accounts\.google\.com/);
 

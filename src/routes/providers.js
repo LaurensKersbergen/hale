@@ -29,7 +29,7 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 // uses the stylesheet of the web page, so it looks like the rest of Hale.
 // head and more are HTML made here, never text from a request.
 const page = (title, text, { head = '', more = '' } = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">${head}<title>${escapeHtml(title)} · Hale</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head><body><main class="doc"><p class="doc-nav"><a href="/">Hale</a></p><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${more}</main></body></html>`;
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">${head}<title>${escapeHtml(title)} · Olna</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head><body><main class="doc"><p class="doc-nav"><a href="/">Olna</a></p><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${more}</main></body></html>`;
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
 
@@ -56,7 +56,7 @@ export async function handle(ctx) {
   // The link "node hale connect fitbit" prints. The terminal cannot hand a cookie to the
   // browser, so the consent starts here, in the browser where the person is signed in.
   if (method === 'GET' && path === `${BASE}/start`) {
-    if (!identify(req).owner) return send(res, 401, page('Sign in to Hale first', 'Open Hale in this browser and sign in. Then open this link again.'), HTML), true;
+    if (!identify(req).owner) return send(res, 401, page('Sign in to Olna first', 'Open Olna in this browser and sign in. Then open this link again.'), HTML), true;
     if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
     // Nothing is fetched for someone who has not agreed to the storing of their health data.
     if (ctx.consentNeeded()) return send(res, 403, page('Fitbit is not connected', ctx.consentFirst), HTML), true;
@@ -87,7 +87,7 @@ export async function handle(ctx) {
     };
     const bind = readCookie(req, BIND_COOKIE);
     if (!info.bind || !bind || !safeEqual(sha256(bind), info.bind)) {
-      return refuse('This sign-in was started in another browser, or by someone else. Nothing was connected. Start again from the browser where you are signed in to Hale.');
+      return refuse('This sign-in was started in another browser, or by someone else. Nothing was connected. Start again from the browser where you are signed in to Olna.');
     }
     const who = identify(req);
     if (!who.owner || (ctx.multi && who.user?.id !== info.owner)) {
@@ -97,9 +97,9 @@ export async function handle(ctx) {
         const next = new URL(url.pathname + url.search, 'http://local');
         next.searchParams.set('again', '1');
         const href = escapeHtml(next.pathname + next.search);
-        return send(res, 200, page('One more step', 'Hale is checking that you are signed in.', { head: `<meta http-equiv="refresh" content="0;url=${href}">`, more: `<p><a href="${href}">Continue</a></p>` }), HTML), true;
+        return send(res, 200, page('One more step', 'Olna is checking that you are signed in.', { head: `<meta http-equiv="refresh" content="0;url=${href}">`, more: `<p><a href="${href}">Continue</a></p>` }), HTML), true;
       }
-      return refuse('You are not signed in to Hale in this browser as the person who started this. Nothing was connected. Sign in and start again.');
+      return refuse('You are not signed in to Olna in this browser as the person who started this. Nothing was connected. Sign in and start again.');
     }
     if (ctx.consentNeeded()) return refuse(ctx.consentFirst);
     const held = ctx.multi ? ctx.acquireById(info.owner) : { db: ctx.db, release() {} };
@@ -114,8 +114,8 @@ export async function handle(ctx) {
         syncGoogleHealth({ db, secrets, cause: 'connect' }).catch(() => {}).finally(held.release);
       }
       const text = result.linked
-        ? `Hale now fetches from ${result.account || 'your Google account'} every hour. The first fetch has started and brings in your history. You can close this page.`
-        : 'Hale stored the sign-in, but this Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in and finish the setup, then run "node hale fetch fitbit".';
+        ? `Olna now fetches from ${result.account || 'your Google account'} every hour. The first fetch has started and brings in your history. You can close this page.`
+        : 'Olna stored the sign-in, but this Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in and finish the setup, then run "node hale fetch fitbit".';
       send(res, 200, page('Fitbit is connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;

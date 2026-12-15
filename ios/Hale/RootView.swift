@@ -60,7 +60,7 @@ struct StatusView: View {
         if model.isSyncing {
             let sending = model.activity.map { "Sending \($0)…" } ?? "Reading Apple Health…"
             if !model.hasSentData {
-                return Summary(symbol: "arrow.triangle.2.circlepath", tint: .accentColor, title: "Sending your history", detail: "\(sending)\nThe first time takes a minute or two. Keep Hale open.")
+                return Summary(symbol: "arrow.triangle.2.circlepath", tint: .accentColor, title: "Sending your history", detail: "\(sending)\nThe first time takes a minute or two. Keep Olna open.")
             }
             return Summary(symbol: "arrow.triangle.2.circlepath", tint: .accentColor, title: "Syncing", detail: sending)
         }
@@ -68,10 +68,10 @@ struct StatusView: View {
             return Summary(symbol: "exclamationmark", tint: .orange, title: "Could not sync", detail: problem)
         }
         if model.lastSync != nil, !model.hasSentData {
-            return Summary(symbol: "questionmark", tint: .orange, title: "Health shared no data", detail: "Allow Hale to read your data in Settings › Health › Data Access & Devices › Hale, then sync again.")
+            return Summary(symbol: "questionmark", tint: .orange, title: "Health shared no data", detail: "Allow Olna to read your data in Settings › Health › Data Access & Devices › Olna, then sync again.")
         }
         if model.lastSync != nil {
-            return Summary(symbol: "checkmark", tint: .green, title: "Up to date", detail: "Hale syncs by itself about once an hour, whenever your iPhone has been unlocked.")
+            return Summary(symbol: "checkmark", tint: .green, title: "Up to date", detail: "Olna syncs by itself about once an hour, whenever your iPhone has been unlocked.")
         }
         return Summary(symbol: "ellipsis", tint: .secondary, title: "Waiting for the first sync", detail: "Tap Sync now to start.")
     }
@@ -81,7 +81,7 @@ struct StatusView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Mark(size: 28)
-                Text("Hale").font(.headline)
+                Text("Olna").font(.headline)
                 Spacer()
             }
 
@@ -161,7 +161,7 @@ struct StatusView: View {
         ) {
             Button("Disconnect", role: .destructive) { model.disconnect() }
         } message: {
-            Text("Hale stops sending data. What is already on your server stays there. To remove it, choose Remove account and data.")
+            Text("Olna stops sending data. What is already on your server stays there. To remove it, choose Remove account and data.")
         }
     }
 }

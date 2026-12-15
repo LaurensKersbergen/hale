@@ -23,7 +23,7 @@ process.umask(0o077);
 // Without a volume everything Hale stores is gone at the next deploy. That is not a state to
 // run in quietly: the deploy fails, and the reason is the first line of its log.
 if (railwayWithoutVolume(process.env, dataDir) && process.env.HALE_ALLOW_EPHEMERAL !== '1') {
-  logger.error('No volume is attached to this service, so nothing Hale stores would survive the next deploy. Attach a volume mounted at /data and deploy again. To run without one anyway, set HALE_ALLOW_EPHEMERAL=1.');
+  logger.error('No volume is attached to this service, so nothing Olna stores would survive the next deploy. Attach a volume mounted at /data and deploy again. To run without one anyway, set HALE_ALLOW_EPHEMERAL=1.');
   process.exit(1);
 }
 
@@ -85,7 +85,7 @@ const server = createServer(app);
 server.requestTimeout = 120_000;
 server.listen(port, host, () => {
   const local = `http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`;
-  logger.info(`Hale is running on ${local}`, process.env.LOG_FORMAT === 'json' ? { version: VERSION, user: droppedTo ? droppedTo.uid : process.getuid?.() } : {});
+  logger.info(`Olna is running on ${local}`, process.env.LOG_FORMAT === 'json' ? { version: VERSION, user: droppedTo ? droppedTo.uid : process.getuid?.() } : {});
   if (process.stdout.isTTY) {
     // The key sits in the URL fragment, which browsers never send to a server.
     console.log(`\n  Open ${local}/#key=${owner.key} to sign in,\n  or stay in the terminal: node hale pair\n`);

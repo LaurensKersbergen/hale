@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks that a Hale server is up, for cron on any machine. Needs only sh and curl.
+# Checks that an Olna server is up, for cron on any machine. Needs only sh and curl.
 #   HALE_URL=https://... scripts/watch.sh                  asks /healthz: is the server answering?
 #   HALE_URL=https://... OWNER_KEY=... scripts/watch.sh    also asks /api/health: does anything need attention?
 # Says nothing and ends with status 0 when all is well. On a problem it prints one line and
@@ -17,7 +17,7 @@ alert="${ALERT_URL:-}"
 timeout="${WATCH_TIMEOUT:-20}"
 
 problem() {
-  line="Hale at ${url:-an unknown address}: $2"
+  line="Olna at ${url:-an unknown address}: $2"
   echo "$line"
   if [ -n "$alert" ]; then
     # The address of an alert service is often a secret in itself. It goes to curl as a

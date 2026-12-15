@@ -23,7 +23,7 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'hale-ops-'));
 const NOW = Date.UTC(2026, 11, 4, 12, 0, 0) / 1000;
 
 // Starts the real server as a separate process and hands back what it wrote and how it ended.
-function start(env, { until = /Hale is running/, ms = 4000 } = {}) {
+function start(env, { until = /Olna is running/, ms = 4000 } = {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server.js'], { cwd: ROOT, env: { PATH: process.env.PATH, PORT: '0', HOST: '127.0.0.1', ...env } });
     let out = '';
@@ -167,7 +167,9 @@ test('Railway without a volume is recognised by its own variables, old and new',
     assert.equal(railwayWithoutVolume({ RAILWAY_ENVIRONMENT: 'production' }, dir), true);
     assert.equal(railwayWithoutVolume({ RAILWAY_PROJECT_ID: 'p', RAILWAY_VOLUME_MOUNT_PATH: '/data' }, dir), false);
     // A data folder on a disk of its own counts as a volume, whatever the variables say.
-    assert.equal(railwayWithoutVolume({ RAILWAY_PROJECT_ID: 'p' }, '/proc'), false);
+    const mount = process.platform === 'darwin' ? '/dev' : '/proc';
+    assert.notEqual(statSync(mount).dev, statSync('/').dev);
+    assert.equal(railwayWithoutVolume({ RAILWAY_PROJECT_ID: 'p' }, mount), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -199,7 +201,7 @@ test('on a host without a volume the server refuses to start and says why', asyn
     const allowed = await start({ DATA_DIR: dir, RAILWAY_ENVIRONMENT: 'production', HALE_ALLOW_EPHEMERAL: '1', LOG_FORMAT: 'json' });
     allowed.stop();
     // With LOG_FORMAT=json every line is one object a collector can read.
-    const line = JSON.parse(allowed.out.trim().split('\n').find((l) => l.includes('Hale is running')));
+    const line = JSON.parse(allowed.out.trim().split('\n').find((l) => l.includes('Olna is running')));
     assert.deepEqual([line.level, line.version], ['info', VERSION]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -217,7 +219,7 @@ test('started as root, the server hands its data to an ordinary user and becomes
     assert.equal(statSync(outside).uid, 0);
     run.stop();
     const nobody = 65534;
-    assert.equal(JSON.parse(run.out.trim().split('\n').find((l) => l.includes('Hale is running'))).user, nobody);
+    assert.equal(JSON.parse(run.out.trim().split('\n').find((l) => l.includes('Olna is running'))).user, nobody);
     for (const name of ['hale.db', 'owner-key', 'master-key']) assert.equal(statSync(join(dir, name)).uid, nobody, name);
     assert.equal(statSync(dir).uid, nobody);
     // Its files stay closed to everyone else.

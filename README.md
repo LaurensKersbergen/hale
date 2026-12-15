@@ -1,10 +1,10 @@
-# Hale
+# Olna
 
-We’re building Hale to be **your lifelong health memory**. You should be able to change watches, doctors or AI assistants without piecing your history together all over again. You choose what to keep and which AI applications can read it.
+We want to make it easier for everyone to live longer in good health. We’re building Olna to be **[your lifelong health memory](docs/vision.md)** so you can learn what helps you feel well and take that knowledge with you when you change watches, doctors or AI assistants.
 
-**What works today:** Hale 3.0 is an open-source archive of your health and fitness data. It runs on a server you choose, keeps the source of each reading and lets you [take your history with you](#your-data-in-and-out). You can use it without an AI assistant. The daily briefing covers sleep, cardio, strength and recovery.
+**What works today:** Olna 3.0 is an open-source archive of your health and fitness data. It runs on a server you choose, keeps the source of each reading and lets you [take your history with you](#your-data-in-and-out). You can use it without an AI assistant. The daily briefing covers sleep, cardio, strength and recovery.
 
-**What we want to solve next:** “I’m coming home from hospital on Thursday instead of Friday. Has my home care team confirmed Thursday too?” Our [vision for Hale](docs/vision.md) starts with this handover in the Netherlands. The current release doesn’t connect to hospital records, share a care plan with family or arrange visits.
+**What we want to solve next:** Our [product strategy](docs/strategy.md) explores how a personal history can help you understand changes in your health, prepare for appointments and coordinate care. Our first test with care teams asks a question: “I’m coming home from hospital on Thursday instead of Friday. Has my home care team confirmed Thursday too?” The current release doesn’t connect to hospital records, share a care plan with family or arrange visits.
 
 ## How it works
 
@@ -13,11 +13,13 @@ There are two ways to connect to your archive:
 - **Sources send measurements:** Pair the iPhone app to sync the categories you allow in Apple Health, [connect Fitbit](docs/fitbit.md) or send measurements from another device. A source can’t read your archive.
 - **AI assistants can read measurements:** Connect an assistant through the Model Context Protocol (MCP) to ask questions like “How much did I sleep in the week after my last long run?” An assistant can’t change your readings.
 
-**Before you connect anything:** The iPhone app sends readings off your phone to the server you pair with. Hale keeps a [separate database per person](#several-people-on-one-server), but the operator and host can read the files. An approved assistant can ask for individual readings and sensitive events beyond the briefing, even after you close the chat. [Check what it can read and how to stop it](#what-your-agent-gets).
+**Before you connect anything:** The iPhone app sends readings off your phone to the server you pair with. Olna keeps a [separate database per person](#several-people-on-one-server), but the operator and host can read the files. An approved assistant can ask for individual readings and sensitive events beyond the briefing, even after you close the chat. [Check what it can read and how to stop it](#what-your-agent-gets).
 
 ![The daily view: focus for today and the four pillars](docs/today.png)
 
 ## Set up
+
+Olna was previously called Hale. The repository, `node hale` command, `HALE_*` settings and Xcode target still use the original name. Keep your existing data folder and connections.
 
 You need [Node.js](https://nodejs.org) 22.13 or newer. There are no dependencies, so there is no install step.
 
@@ -33,13 +35,13 @@ It prints a sign-in link. Open it.
 
 **2. Connect your iPhone**
 
-The page shows a code. Open the Hale app on your iPhone, scan it, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
+The page shows a code. Open the Olna app on your iPhone, scan it, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
 
 ![Pairing: scan the code with the iPhone app](docs/pair.png)
 
 **3. Connect an assistant if you want to**
 
-Press *Connect agent*, copy the MCP address and paste it where your assistant asks for an MCP server or connector. When you return to Hale, check the app and the address before you approve it. Then ask it: "How am I doing today?"
+Press *Connect agent*, copy the MCP address and paste it where your assistant asks for an MCP server or connector. When you return to Olna, check the app and the address before you approve it. Then ask it: "How am I doing today?"
 
 If your assistant cannot sign in, read about [the older key option](#a-key-the-older-way) before choosing it. A link with a key in it can end up in browser history and hosting logs.
 
@@ -78,10 +80,10 @@ node hale briefing        # the same briefing your agents get
 
 Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
 
-**The pillars do not depend on one brand of device.** Brands define their own numbers, so Hale leans on what they measure the same way:
+**The pillars do not depend on one brand of device.** Brands define their own numbers, so Olna leans on what they measure the same way:
 
-- **Exercise minutes** come from your device when it counts them. When it does not, Hale counts active minutes itself from heart rate: a minute counts when its average heart rate is at 64% of your maximum or more. Tell it your birth year or your maximum heart rate with `node hale profile birth_year=1986`. When a device that counts minutes has sent none for a week, heart rate takes over by itself; to use heart rate regardless, add `exercise_minutes_from=heart_rate`. Minutes from heart rate are a floor: a device that samples every few minutes at rest misses most of a walk it did not record as a workout.
-- **Resting heart rate** is taken from the day value your device reports when Hale has no readings to work it out from.
+- **Exercise minutes** come from your device when it counts them. When it does not, Olna counts active minutes itself from heart rate: a minute counts when its average heart rate is at 64% of your maximum or more. Tell it your birth year or your maximum heart rate with `node hale profile birth_year=1986`. When a device that counts minutes has sent none for a week, heart rate takes over by itself; to use heart rate regardless, add `exercise_minutes_from=heart_rate`. Minutes from heart rate are a floor: a device that samples every few minutes at rest misses most of a walk it did not record as a workout.
+- **Resting heart rate** is taken from the day value your device reports when Olna has no readings to work it out from.
 - **HRV** comes in two kinds that cannot be compared, SDNN and RMSSD. The pillar follows the kind your readings are of and compares it with a baseline of that same kind. After a change of device the baseline starts again, and the briefing says so and gives no verdict until it has 14 days.
 
 The archive holds more than the briefing shows. For example, an assistant can ask for weight, body fat, waist measurements or nutrition if you’ve synced them. You choose which of the [supported Apple Health categories](#the-iphone-app) the iPhone app can read.
@@ -100,7 +102,7 @@ You can change the targets under *Settings*, or with `node hale targets`.
 
 ## What your agent gets
 
-Read-only access applies to the health data exposed by Hale’s tools, not just the question you ask. If you ask about sleep, the same connection can also read workouts, individual measurements, meals and cycle history, including pregnancy test results if you’ve synced them. Hale doesn’t ask again for each question or let you limit an assistant to sleep.
+Read-only access applies to the health data exposed by Olna’s tools, not just the question you ask. If you ask about sleep, the same connection can also read workouts, individual measurements, meals and cycle history, including pregnancy test results if you’ve synced them. Olna doesn’t ask again for each question or let you limit an assistant to sleep.
 
 You can see when an assistant last used its connection and revoke it under *Connections › Agents › Manage*. For an agent key, use *Connections › Advanced › Agent keys*. Revoke each connection and key separately. Closing a chat doesn’t end access, and revoking it can’t recall data the provider has already received. Check the provider’s retention and model training settings before connecting.
 
@@ -138,7 +140,7 @@ Or open the web page: it shows the same focus and pillars.
 Each way of adding measurements has its own permissions:
 
 - **Apple Health through the iPhone app:** The app reads the categories you allow. They can include readings from your Apple Watch and from other apps that write to Apple Health.
-- **A Health export:** *Settings › Data › Import from Apple Health* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). Your browser unpacks the file and uploads the supported records. This import is separate from the permissions you gave the iPhone app and can include categories you didn’t allow it to sync. `node hale import export.zip` does the same from a terminal. `node hale replay` reads stored deliveries again when the way Hale reads them has improved.
+- **A Health export:** *Settings › Data › Import from Apple Health* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). Your browser unpacks the file and uploads the supported records. This import is separate from the permissions you gave the iPhone app and can include categories you didn’t allow it to sync. `node hale import export.zip` does the same from a terminal. `node hale replay` reads stored deliveries again when the way Olna reads them has improved.
 - **Other devices and scripts:** Choose *Connections › Other source* or run `node hale source <name>` to get a send link. A script can post measurements like these:
 
 ```bash
@@ -158,14 +160,14 @@ curl -X POST https://<your-address>/ingest/<send-key> \
 
 The metrics are `sleep`, `steps`, `exercise_min`, `vo2max`, `hrv`, `resting_hr`, and optionally `weight`, `body_fat` and `waist`. The full format is in `https://<your-address>/openapi.json`, so an agent can write the script for you. The reply says what was received and warns about anything it skipped. Sending the same period again is safe.
 
-**Fitbit** is the one service Hale fetches from itself, every hour, through the Google Health API: [`docs/fitbit.md`](docs/fitbit.md) has the setup. It has never been run against Google's servers, so expect to correct a detail on first use. Hale does not fetch from Garmin, Oura, Whoop or other services, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
+**Fitbit** is the one service Olna fetches from itself, every hour, through the Google Health API: [`docs/fitbit.md`](docs/fitbit.md) has the setup. It has never been run against Google's servers, so expect to correct a detail on first use. Olna does not fetch from Garmin, Oura, Whoop or other services, and there is no Android app. If a device's app writes into Apple Health, the iPhone app picks it up; otherwise the send link is the way in, and you bring the script. [`docs/shortcut.md`](docs/shortcut.md) describes one for the Shortcuts app on an iPhone.
 
 ## Your data, in and out
 
-Hale is built so that leaving it costs one command.
+Olna is built so that leaving it costs one command.
 
 ```bash
-node hale export            # readings, history and settings as JSON lines, readable without Hale
+node hale export            # readings, history and settings as JSON lines, readable without Olna
 node hale export --raw      # also include original deliveries you chose to keep
 node hale backup            # a copy of the database file itself, safe to take while the server runs
 node hale sources           # which devices and apps delivered data, and when each last did
@@ -173,12 +175,12 @@ node hale runs              # the log of deliveries: what arrived, what failed
 node hale erase --yes       # delete all health data, the stored payloads and the log included
 ```
 
-Here’s what Hale keeps for each person:
+Here’s what Olna keeps for each person:
 
-- **Readings and units:** Hale gives different measurements different codes. For example, HRV measured as SDNN is `hrv` and HRV measured as RMSSD is `hrv_rmssd` because the values aren’t comparable. Hale registers new kinds of readings when they first arrive.
-- **Sources:** Hale records which provider sent the reading and which device or app measured it.
-- **Calculations:** Hale keeps a provider’s daily totals, readiness and sleep scores separate from its own calculations.
-- **Original deliveries:** By default Hale also keeps a compressed copy of what the phone, a send link or Fitbit delivered. Under *Settings › Data › Advanced* you can stop keeping these copies, remove past ones and set how long to keep detailed readings. Daily summaries remain when older detail expires. A manual import doesn’t keep a second copy of the file.
+- **Readings and units:** Olna gives different measurements different codes. For example, HRV measured as SDNN is `hrv` and HRV measured as RMSSD is `hrv_rmssd` because the values aren’t comparable. Olna registers new kinds of readings when they first arrive.
+- **Sources:** Olna records which provider sent the reading and which device or app measured it.
+- **Calculations:** Olna keeps a provider’s daily totals, readiness and sleep scores separate from its own calculations.
+- **Original deliveries:** By default Olna also keeps a compressed copy of what the phone, a send link or Fitbit delivered. Under *Settings › Data › Advanced* you can stop keeping these copies, remove past ones and set how long to keep detailed readings. Daily summaries remain when older detail expires. A manual import doesn’t keep a second copy of the file.
 - **Delivery history:** The log shows when a source last sent data and whether the delivery succeeded.
 
 The [data model](docs/data-model.md) describes the tables in each person’s database and what a source can send. An export or a backup is a separate, readable copy. Protect it even if the server’s disk is encrypted.
@@ -223,7 +225,7 @@ npm start
 tailscale funnel --bg 4319    # gives a fixed address: https://<machine>.<tailnet>.ts.net
 ```
 
-Open Hale through that address and pair from there.
+Open Olna through that address and pair from there.
 
 **On Railway.** One service and one volume; [`docs/railway.md`](docs/railway.md) has the steps, how a version goes live by tagging it, and a script that pulls a backup to your own computer every night. Railway's Hobby plan does not back up volumes, so do not skip that last part.
 
@@ -263,7 +265,7 @@ The same is under *Settings › People* on the web page, for the admin only.
 
 **The papers.** The server shows three pages itself, to anyone: `/privacy`, `/terms` and `/security`. They are [`docs/privacy.md`](docs/privacy.md), [`docs/terms.md`](docs/terms.md) and [`docs/security.md`](docs/security.md), and they are linked at the foot of the web page, on the sign-in and join screens, and where a person approves an agent. They are drafts for a hosted service: every `[DECISION: ...]` in them is for whoever runs that service to fill in, and a page that still has one says "Draft: not final" at the top. The line `Version:` in `docs/privacy.md` is the version a person's consent is recorded against; change it when the statement changes.
 
-**People who were here before 3.0.** Whoever has no record of consent is asked once, after signing in, as soon as the server has more than one person. The admin of a server with nobody else on it is not asked. Set `HOSTED=1` when you run Hale as a service for others: everyone is then asked, also on a server with one person. With `HOSTED=1` nobody can join while `docs/privacy.md` is missing or still has a `[DECISION` marker, and `node hale health` tells the admin so.
+**People who were here before 3.0.** Whoever has no record of consent is asked once, after signing in, as soon as the server has more than one person. The admin of a server with nobody else on it is not asked. Set `HOSTED=1` when you run Olna as a service for others: everyone is then asked, also on a server with one person. With `HOSTED=1` nobody can join while `docs/privacy.md` is missing or still has a `[DECISION` marker, and `node hale health` tells the admin so.
 
 **Until someone who is asked has agreed, the server holds off for them.** It answers 403 with the reason to their phone and send links (the phone keeps its data and sends it after they agree), to their agents (REST, MCP and the screen that approves an agent), and to making a key, a pairing code or a Fitbit connection; the hourly Fitbit fetch skips them. What stays open: signing in and out, the consent screen, export and backup, removing data, keys, connections and the account, and for the admin the list of people and the health report. For the admin this starts the moment a second person joins: sign in and agree once, or your own phone is refused until you do.
 
@@ -300,13 +302,13 @@ Give the agent the plain MCP address, `https://<your-address>/mcp`. There is no 
 
 The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again. Under *Connections › Agents › Manage* you can see when it connected and when it last used the connection. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
 
-Where the field usually is. Menus move, and none of these apps has been tried against Hale:
+Where the field usually is. Menus move, and none of these apps has been tried against Olna:
 
 - Claude: Settings › Connectors › Add custom connector.
 - ChatGPT: Settings › Connectors, turn on developer mode, then Create.
-- Grok and your own bots: add Hale as a remote MCP server.
+- Grok and your own bots: add Olna as a remote MCP server.
 
-For whoever builds a client. Hale is its own OAuth 2.1 authorization server, written against the MCP authorization specification of 2026-07-28:
+For whoever builds a client. Olna is its own OAuth 2.1 authorization server, written against the MCP authorization specification of 2026-07-28:
 
 | | |
 | --- | --- |
@@ -314,7 +316,7 @@ For whoever builds a client. Hale is its own OAuth 2.1 authorization server, wri
 | Clients | a client metadata document (the client id is the HTTPS address of the document), or dynamic registration at `POST /oauth/register` (RFC 7591), which the specification keeps for older clients. No client gets a secret |
 | Flow | authorization code with PKCE, `S256` only. The redirect address must be one the client registered, character for character; only the port of an address on `localhost`, `127.0.0.1` or `[::1]` may differ, as OAuth 2.1 asks. `state` comes back as given, with `iss` (RFC 9207) |
 | Redirect addresses | `https`, or `http` to this same computer, written out as `https://host/...`. Other schemes (`myapp://...`) are refused. A registration lists at most 10, together under 2,000 characters |
-| Wrong requests | are answered on a page of Hale itself. The browser goes back to the client with an `error` only when a signed-in person refused, or when that person has connected the client before. Nobody can use the server to send a stranger's browser to an address they registered |
+| Wrong requests | are answered on a page of Olna itself. The browser goes back to the client with an `error` only when a signed-in person refused, or when that person has connected the client before. Nobody can use the server to send a stranger's browser to an address they registered |
 | The server's address | comes from `PUBLIC_URL`. Without it, sign-in works only on this computer and the local network: the Host header has to name one of those, and the connection has to come from one of those as well, because a caller can write any Host. Behind a proxy (`TRUST_PROXY`) every connection comes from the proxy, so there it does not work without `PUBLIC_URL`. In every other case the descriptions and `/oauth/authorize` answer `503` and say what to set |
 | Audience | tokens are for `https://<your-address>/mcp` (the `resource` parameter, RFC 8707) and are accepted there only, in the `Authorization` header only. Not on the REST API, not in a link |
 | Codes | work once, for 60 seconds, for the client, redirect address and PKCE challenge they were made for. A code that shows up again within the hour its access token works also ends what the first use got. An approval on the page counts once too |
@@ -322,7 +324,7 @@ For whoever builds a client. Hale is its own OAuth 2.1 authorization server, wri
 | Giving back | `POST /oauth/revoke` (RFC 7009) |
 | Limits | per address and minute: 60 requests to `/oauth/authorize`, 60 to `/oauth/token` and `/oauth/revoke` together, 10 registrations, 10 fetches of a client metadata document, 120 look-ups of the two descriptions. A request to `/oauth/token` with a code or refresh token the server knows is never refused because of what other callers sent. At most 1,000 registered clients are kept. A client nobody approved is forgotten after a day. One address (an IPv6 /64 counts as one) has room for 20 clients nobody approved: its own oldest then makes room, but not one that registered in the last ten minutes or that a signed-in person looked at in the last hour, and registering from that address answers `429` meanwhile. When the whole list is full, the address with the most clients nobody approved gives up its oldest first, however new, so a flood pushes out its own registrations and cannot keep a new app out. A client a signed-in person looked at in the last hour stays, and one that was approved is never pushed out |
 
-To read a client metadata document Hale makes one outgoing request to an address the client chose. That request is kept narrow: HTTPS on port 443 only, only to public addresses (every address the name has is checked, and the connection goes to the address that was checked), no redirects, five seconds, 16 kB. What the other server answered is not passed on to the caller. The answer is kept for as long as the document allows, between a minute and a day.
+To read a client metadata document Olna makes one outgoing request to an address the client chose. That request is kept narrow: HTTPS on port 443 only, only to public addresses (every address the name has is checked, and the connection goes to the address that was checked), no redirects, five seconds, 16 kB. What the other server answered is not passed on to the caller. The answer is kept for as long as the document allows, between a minute and a day.
 
 ### A key (the older way)
 
@@ -337,7 +339,7 @@ For agents that cannot sign in, create a key: *Connect agent › Older way: a li
 
 A key in a link is part of the address, so it shows up in the request logs of whoever hosts the server. That is why it is the older way. To stop accepting such links, turn off *Allow links with a key in them* under *Connections*, or run `node hale key-links off`. This goes for every link with a key in it: agent links (`/mcp/<agent-key>`) and send links (`/ingest/<send-key>`) alike. Keys then work in an `Authorization` header only, and links you gave out before answer `403`. The iPhone app sends its key in a header and is not affected. A Shortcut or script that posts to a send link has to change: see [docs/shortcut.md](docs/shortcut.md). The setting is per person and is on unless you turn it off, so nothing changes for an install from before.
 
-For a bot you build yourself, add Hale as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
+For a bot you build yourself, add Olna as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
 
 | API | Entry in `tools` |
 | --- | --- |
@@ -357,14 +359,14 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 
 ## Security
 
-Hale 3.0 separates accounts and limits what each connection can do. The [security page](docs/security.md) explains the limits of that protection.
+Olna 3.0 separates accounts and limits what each connection can do. The [security page](docs/security.md) explains the limits of that protection.
 
 - **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent, signed in or with a key, can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
 - **Agents sign in without a key in a link.** You approve each one on the web page, where the name it gives itself and the address it returns to are shown as plain text. Approving takes a request from the page itself, checked three ways (the `SameSite=Strict` cookie, the origin of the request, and a ticket the page was handed for that one request), and the page cannot be put in a frame. Tokens are stored hashed, belong to one person, and are found the same way as keys: they reach that person's file and no other. Codes and tokens are never written to the log.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
-- **External services:** You can run Hale without an AI provider or a hosted account. The server contacts Google if you connect Fitbit and may fetch an app’s public metadata during [sign-in](#signing-in-oauth). When an assistant requests data, Hale sends the results to that assistant.
+- **External services:** You can run Olna without an AI provider or a hosted account. The server contacts Google if you connect Fitbit and may fetch an app’s public metadata during [sign-in](#signing-in-oauth). When an assistant requests data, Olna sends the results to that assistant.
 - **Credentials for other services are encrypted** with a master key before they are stored, so a copy of the database alone does not give access to an account elsewhere.
 - **Keys can be replaced.** `node hale rotate` prints fresh keys and the order to put them in place; with `--tokens` it disconnects every agent and source as well. Use it when a host you run on reports a leak.
 - **A server on the internet refuses a weak owner key.** With `NODE_ENV=production` (the Docker image sets it) an `OWNER_KEY` that is short or a placeholder stops the start.
@@ -374,10 +376,10 @@ Hale 3.0 separates accounts and limits what each connection can do. The [securit
 - **Separate accounts:** An admin’s own sign-in can’t open a member’s archive. The operator can still read the disk. [Several people on one server](#several-people-on-one-server) explains what an admin can see and how account resets work.
 - **Deleting readings:** *Settings › Data › Delete all health data* keeps your profile, targets, consent and connections. Disconnect sources first if you don’t want new readings to arrive. Members can remove their account under *Settings › Account*.
 - **Removed means removed in the file.** Each database, the list of people included, is opened with `PRAGMA secure_delete`, so removed rows are overwritten with zeros and not left in free space, and the write-ahead log next to it is emptied after every removal. One thing does stay: a stored payload keeps a record that was deleted at its source later, until the payload itself goes (retention, *Forget*, deleting all health data, or turning *Keep original payloads* off with the choice to remove them). The copy made before an upgrade (`hale.db.before-upgrade`) is taken away 14 days after the upgrade, at once when you delete all health data, and with the account when a person is removed. Backups you made yourself are yours to remove.
-- **Consent:** On a shared or hosted server, Hale blocks new deliveries, Fitbit fetches and assistant reads until you agree to storage. You can still export or remove existing data and revoke access. A new version of the privacy statement does not trigger another consent request in 3.0.
+- **Consent:** On a shared or hosted server, Olna blocks new deliveries, Fitbit fetches and assistant reads until you agree to storage. You can still export or remove existing data and revoke access. A new version of the privacy statement does not trigger another consent request in 3.0.
 - **Reporting a problem.** [`SECURITY.md`](SECURITY.md) says where to write. [`docs/security.md`](docs/security.md) lists what is encrypted and what is not; a running server shows it at `/security`.
 
-Use HTTPS, encrypt the disk that holds `data/` and protect backups and exports separately. Hale doesn’t encrypt the health database itself. Treat an agent link like a password. It gives access to readings beyond the briefing and isn’t a way to share one result with a relative or care provider.
+Use HTTPS, encrypt the disk that holds `data/` and protect backups and exports separately. Olna doesn’t encrypt the health database itself. Treat an agent link like a password. It gives access to readings beyond the briefing and isn’t a way to share one result with a relative or care provider.
 
 ## How the numbers are made
 
@@ -405,7 +407,7 @@ All optional.
 | `MAX_OPEN_DATABASES` | `16` | how many people's databases stay open at once; the one unused longest is closed first |
 | `PUBLIC_URL` | from `RAILWAY_PUBLIC_DOMAIN` on Railway; otherwise taken from the request | the address the server is reachable on from outside. Set it on every server that is not on your own computer or local network, and on every server behind a proxy: without it agents cannot sign in there, and the server says so when it starts |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
-| `HOSTED` | none | `1` when you run Hale as a service for other people: everyone is asked for consent, nobody can join while the privacy statement is missing or has open decisions, and the admin's health report says so |
+| `HOSTED` | none | `1` when you run Olna as a service for other people: everyone is asked for consent, nobody can join while the privacy statement is missing or has open decisions, and the admin's health report says so |
 | `HALE_DROP_TO` | none; `node` in the Docker image | started as root, the server gives the data folder to this user and continues as that user |
 | `LOG_FORMAT` | plain lines | `json` for one JSON object per line |
 | `ACCESS_LOG` | `slow` | `all` logs every request, `off` none; `slow` only those over two seconds |
@@ -433,7 +435,7 @@ On a server without data the first one also sends a step count with a send key, 
 server.js            entry point
 hale.js              the commands: the web page's functions for a terminal or a script
 src/db.js            the schema, and carrying an older database over
-src/registry.js      every kind of reading Hale knows by name, with its unit
+src/registry.js      every kind of reading Olna knows by name, with its unit
 src/ingest.js        reads what the app, the export and any other source send
 src/archive.js       sources, stored payloads, the delivery log, export and backup
 src/secrets.js       the master key and what is encrypted with it
@@ -450,7 +452,7 @@ src/markdown.js      the small Markdown renderer those pages go through
 src/ratelimit.js     counting wrong attempts and requests per key
 src/app.js           routes and access control
 src/routes/, cli/    routes and commands of the parts outside the core
-src/scheduler.js     what Hale does by itself on a clock
+src/scheduler.js     what Olna does by itself on a clock
 public/              the web page, the QR encoder and the export reader that runs in the browser
 ios/Hale/            the iPhone app (SwiftUI, HealthKit)
 ios/Checks/          runs the app's sync code without an iPhone

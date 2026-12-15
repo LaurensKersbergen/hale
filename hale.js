@@ -32,7 +32,7 @@ const USAGE = `Usage: node hale <command>
 
   sources                     which devices and apps delivered data, and when each last did
   runs [provider]             the log of deliveries: what arrived, what failed
-  export [file] [--raw]       everything you have stored as JSON lines, readable without Hale
+  export [file] [--raw]       everything you have stored as JSON lines, readable without Olna
   backup [file]               a copy of the database itself, safe to take while it runs
   retention [days|forever]    show or set how long readings are kept (--apply removes now)
   health                      how the server is doing: version, disk, deliveries, what needs
@@ -80,7 +80,7 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    return fail(`No Hale server answers at ${base}. Start it with "npm start", or set HALE_URL.`);
+    return fail(`No Olna server answers at ${base}. Start it with "npm start", or set HALE_URL.`);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) fail(data.error || `The server answered with status ${res.status}.`);
@@ -102,7 +102,7 @@ async function download(path, file) {
   try {
     res = await fetch(base + path, { headers: { cookie: session } });
   } catch {
-    return fail(`No Hale server answers at ${base}.`);
+    return fail(`No Olna server answers at ${base}.`);
   }
   if (!res.ok || !res.body) fail(`The server answered with status ${res.status}.`);
   const partial = `${file}.part`;
@@ -159,7 +159,7 @@ const commands = {
     if (asJson) return console.log(JSON.stringify(p));
     const matrix = process.stdout.isTTY ? qrMatrix(p.link) : null;
     if (matrix) console.log(`\n${qrBlock(matrix)}\n`);
-    console.log('Open the Hale app on your iPhone and scan this code, or enter it by hand:\n');
+    console.log('Open the Olna app on your iPhone and scan this code, or enter it by hand:\n');
     console.log(table([['Server', p.server.replace(/^https?:\/\//, '')], ['Code', `${p.code.slice(0, 4)}-${p.code.slice(4)}`], ['Link', p.link]]));
     if (p.reach === 'this-device') console.log('\nThis address only works on this computer. Set HALE_URL to an address your iPhone can reach.');
     if (p.reach === 'network') console.log('\nThis is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.');

@@ -191,7 +191,7 @@ final class AppModel: ObservableObject {
     /// When iOS says the time is up it has to be given back: an app that holds on to it is
     /// terminated, while one that lets go is suspended and carries on the next time it runs.
     private func beginBackgroundTime() {
-        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Hale sync") { [weak self] in
+        backgroundTime = UIApplication.shared.beginBackgroundTask(withName: "Olna sync") { [weak self] in
             // iOS calls this on the main thread.
             MainActor.assumeIsolated {
                 guard let self else { return }

@@ -40,7 +40,7 @@ Checked by reading the code on 2026-12-11.
 - [x] Taking consent back is removing the account, and the screens say so.
 - [x] `/privacy`, `/terms` and `/security` are served by the server from `docs/`, through a renderer that never passes a tag from the file on (`src/legal.js`, `src/markdown.js`). Linked at the foot of the page, on the sign-in and join screens and where an agent is approved.
 - [x] A page with a `[DECISION` in it says "Draft: not final". With `HOSTED=1`, the server blocks new joins and alerts the admin through `/api/health` while the privacy statement is missing or has open decisions.
-- [x] Before Google: *Connections › Connect Fitbit* shows what Hale reads, where it is stored and how to disconnect and delete, and goes on only after *Continue to Google* (`public/views.js`).
+- [x] Before Google: *Connections › Connect Fitbit* shows what Olna reads, where it is stored and how to disconnect and delete, and goes on only after *Continue to Google* (`public/views.js`).
 
 **iPhone app**
 
@@ -94,7 +94,7 @@ Each one appears as `[DECISION: ...]` in the documents. Nothing here has been fi
 - [ ] Price, how it is paid and ended, and the consumer's right to withdraw.
 - [ ] Liability wording, governing law and court.
 - [ ] The dates the privacy statement and the terms take effect.
-- [ ] The lawyer's confirmation that Hale stays outside the medical device rules.
+- [ ] The lawyer's confirmation that Olna stays outside the medical device rules.
 
 **Security reports**
 
@@ -103,7 +103,7 @@ Each one appears as `[DECISION: ...]` in the documents. Nothing here has been fi
 
 **App Store**
 
-- [ ] App name if "Hale" is taken. Bundle id on the owner's developer account.
+- [ ] App name if "Olna" is taken. Bundle id on the owner's developer account.
 - [ ] Secondary category, support and marketing address, copyright line, price, age rating answers, countries.
 - [ ] Review server address, review account, and the review contact.
 - [ ] The direct address of the account removal page.
@@ -142,9 +142,9 @@ The regulation is the GDPR: <https://eur-lex.europa.eu/eli/reg/2016/679/oj>. Art
 
 - [ ] **Data protection impact assessment, DPIA (article 35).** **Likely required. Do one before launch.** Why:
   - Article 35(3)(b) requires a DPIA for processing special categories of data on a large scale.
-  - The Dutch authority's list of processing that always needs a DPIA has an entry for health data: large-scale processing of data about health (entry 7). It also has an entry for large-scale processing or systematic monitoring of personal data that internet-connected devices generate (entry 14). Hale takes in readings from a phone and a watch around the clock. Source: Staatscourant 2019, nr. 64418, <https://www.autoriteitpersoonsgegevens.nl/uploads/imported/stcrt-2019-64418.pdf>
+  - The Dutch authority's list of processing that always needs a DPIA has an entry for health data: large-scale processing of data about health (entry 7). It also has an entry for large-scale processing or systematic monitoring of personal data that internet-connected devices generate (entry 14). Olna takes in readings from a phone and a watch around the clock. Source: Staatscourant 2019, nr. 64418, <https://www.autoriteitpersoonsgegevens.nl/uploads/imported/stcrt-2019-64418.pdf>
   - Neither the regulation nor that list says how many people make "large scale". A service with a handful of people at launch may fall under it or not. The list also says it is not complete: processing that is not on it still needs a DPIA when it is likely to be a high risk for people (article 35(1)).
-  - Hale holds very detailed health data of every person, for years, on a server the operator can read, and passes it on to AI agents at the person's request. That is reason enough to treat the risk as high and write the assessment, whatever the count.
+  - Olna holds very detailed health data of every person, for years, on a server the operator can read, and passes it on to AI agents at the person's request. That is reason enough to treat the risk as high and write the assessment, whatever the count.
   - A DPIA holds at least: a description of the processing and its purposes, why it is necessary and in proportion, the risks for people, and the measures against them (article 35(7)). When the risk stays high after those measures, the authority must be asked first (article 36).
   - Not checked: the authority's own web page that explains the DPIA, and its explanation of "large scale" for care providers. Both exist but could not be opened. The European guidelines on the DPIA (WP 248) were not read either.
 
@@ -176,7 +176,7 @@ Checked, and the documents now say what the code does:
 
 - [x] **Several people per server, by invitation, one file per person.** A sign-in reaches only its own file. The privacy statement lists what an account and an invitation store.
 - [x] **Account removal:** *Settings › Account › Remove my account* removes the member’s keys and folder, including the database, its `-wal` and `-shm` files and any `hale.db.before-upgrade` copy. One row without a name or key stays in the list of people.
-- [x] **Retention:** *Settings › Data › Advanced › How long to keep readings* removes older detail after confirmation. Hale keeps the daily summaries it calculated.
+- [x] **Retention:** *Settings › Data › Advanced › How long to keep readings* removes older detail after confirmation. Olna keeps the daily summaries it calculated.
 - [x] **Export:** *Settings › Data › Export everything* leaves out keys and credentials. Members can see their name and consent record under *Settings › Account*.
 - [x] **Forgetting one source**: *Sources › Forget*. Stored payloads and log lines of that provider go too.
 - [x] **Sign-in for agents through OAuth.** No key in a link. Links with a key still work, as the older way, until the person turns them off under *Connections*; `docs/security.md` and the privacy statement say so.
@@ -187,7 +187,7 @@ Still to do before the tag:
 
 - [ ] **Agent approval:** Check that the approval screen names sensitive events such as cycle entries and pregnancy tests, explains that access continues across chats and shows where to revoke it. The current screen lists readings, sleep, workouts and sources but doesn’t spell out these limits.
 - [ ] **Existing accounts:** Check which version of the privacy statement each person agreed to. Decide with counsel which changes require notice or fresh consent, and complete those steps before changing how we use the data. Updating the statement alone doesn’t ask anyone to agree again.
-- [ ] **Copies outside Hale:** Verify HTTPS, disk and backup encryption, and what the host and any proxy log. Confirm that requests, exports and backups match the [privacy statement](../privacy.md). Don’t describe the server as device-only or end-to-end encrypted.
+- [ ] **Copies outside Olna:** Verify HTTPS, disk and backup encryption, and what the host and any proxy log. Confirm that requests, exports and backups match the [privacy statement](../privacy.md). Don’t describe the server as device-only or end-to-end encrypted.
 - [ ] **Backups with several people.** `scripts/backup.sh` copies only the file of the person whose key it runs with. Every person's file needs a copy; a copy of the whole data folder holds everyone. Try a restore of one person.
 - [ ] **A review account** on the review server that is no real person's. The marker in [app-store.md](app-store.md) stays until it exists.
 - [ ] **Whether the account e-mail has to be declared in App Privacy.** The code stores no e-mail address for an account. The marker in [app-store.md](app-store.md) stays with the decision next to it.
@@ -240,7 +240,7 @@ These are requirements for the [health memory and hospital-to-home handover](../
 
 Test with two fictional patients, each with a different discharge date. Give one a relative who is helping with transport and an existing 3.0 archive.
 
-- [ ] **Storage:** The patient’s copy stays encrypted on their device with keys they control. Neither Hale nor the host holds a central copy of the record or can decrypt it. Check temporary files, backups and recovery as well as the main store. An offline device never causes a fallback to a server copy.
+- [ ] **Storage:** The patient’s copy stays encrypted on their device with keys they control. Neither Olna nor the host holds a central copy of the record or can decrypt it. Check temporary files, backups and recovery as well as the main store. An offline device never causes a fallback to a server copy.
 - [ ] **Moving from 3.0:** Let the patient decide which readings to bring over. Show what remains on the old server and how to remove it. Confirm that no existing assistant, key or sync connection can read the new memory. Moving the readings must never send care records back to the old server.
 - [ ] **Approval:** Connecting an AI app reveals no health data. For each question, show the named recipient, purpose, exact fields and time range on the patient’s device. Nothing leaves until they approve. Any pairing code works once and expires within five minutes. Pairing alone grants no access to the record.
 - [ ] **Minimum disclosure:** Ask whether Thursday’s pickup is confirmed. Only the approved answer leaves the device. The app gets no discharge letter, diagnosis, unrelated readings or facts about the other patient. A request for more information needs fresh approval.
@@ -252,6 +252,7 @@ Test with two fictional patients, each with a different discharge date. Give one
 
 Move the discharge from Friday to Thursday after the home care team has confirmed Friday. Check the whole handover, including the case where nobody answers.
 
+- [ ] **Repeatable checks:** Build fictional European handovers with care professionals. For each case, agree which facts are missing, which instructions conflict, who has accepted responsibility and what each person may see. Run these cases on every model or product change. Block release if Olna treats an outdated agreement as current, invents a confirmation, misses a required follow-up or reveals information to the wrong person.
 - [ ] **Separate permissions:** Verify each participant’s identity and authority. The patient or their authorised representative can invite a relative for pickup only, set an end date and revoke access. The relative can decline. Verify that the relative sees only the pickup details and loses access when permission expires, even if the care team still needs access. Professional access has its own purpose, legal basis and limits.
 - [ ] **Human confirmation:** Friday’s agreement stays on Friday. Only affected arrangements need a new confirmation. An AI suggestion, a delivered message and silence never count as acceptance or completion. The team records the actual visit separately. The patient can see the source and time of each update.
 - [ ] **Follow-up:** The teams agree in advance who will call, by when and through which existing channel if information is missing, stale or conflicting. Try the handover without an AI app, a smartphone or a participating relative. A failed sync must never leave a family responsible by default or imply that discharge is safe.

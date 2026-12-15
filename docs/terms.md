@@ -4,26 +4,26 @@
 
 Last changed: [DECISION: date these terms take effect]
 
-These terms are for the hosted Hale service at [DECISION: address of the hosted service], run by [DECISION: legal name of the operator], [DECISION: postal address] ("we"). By making an account you agree to them.
+These terms are for the hosted Olna service at [DECISION: address of the hosted service], run by [DECISION: legal name of the operator], [DECISION: postal address] ("we"). By making an account you agree to them.
 
-The Hale software itself is open source under the MIT licence. You may run it on a server of your own. These terms do not apply then; the [licence](../LICENSE) does.
+The Olna software itself is open source under the MIT licence. You may run it on a server of your own. These terms do not apply then; the [licence](../LICENSE) does.
 
-## What Hale is
+## What Olna is
 
-Hale 3.0 keeps a personal archive of the health and fitness data you send to the server. You can read your history and daily briefing without connecting an AI assistant. If you do connect one, you give it read access to the data available through Hale’s tools.
+Olna 3.0 keeps a personal archive of the health and fitness data you send to the server. You can read your history and daily briefing without connecting an AI assistant. If you do connect one, you give it read access to the data available through Olna’s tools.
 
 This version does not connect to hospital records or coordinate care. It cannot tell you whether a visit is arranged or a care team has accepted a change of plan. Confirm arrangements directly with the people providing your care.
 
-## Hale is not a medical device and gives no medical advice
+## Olna is not a medical device and gives no medical advice
 
-- Hale is made for lifestyle and well-being. It is not meant to diagnose, treat, cure, monitor or prevent any disease or condition.
+- Olna is made for lifestyle and well-being. It is not meant to diagnose, treat, cure, monitor or prevent any disease or condition.
 - The briefing compares your numbers with general targets and with your own earlier numbers. The targets come from public guidelines for adults. The limits for recovery are rules of thumb, not clinical limits.
-- Hale does not check what your devices measure. A reading can be wrong, late or missing.
-- Hale is not for emergencies. Nobody watches your data.
+- Olna does not check what your devices measure. A reading can be wrong, late or missing.
+- Olna is not for emergencies. Nobody watches your data.
 - What an AI agent tells you about your data comes from that agent, not from us. We do not check it.
-- Talk to a doctor before you change medication, treatment, diet or training because of something you saw in Hale or heard from an agent.
+- Talk to a doctor before you change medication, treatment, diet or training because of something you saw in Olna or heard from an agent.
 
-[DECISION: the lawyer confirms that Hale, as described and marketed, stays outside Regulation (EU) 2017/745 on medical devices. Its recital 19 says software meant for lifestyle and well-being purposes is not a medical device: <https://eur-lex.europa.eu/eli/reg/2017/745/oj>. The wording of the briefing and of the store listing counts for this.]
+[DECISION: the lawyer confirms that Olna, as described and marketed, stays outside Regulation (EU) 2017/745 on medical devices. Its recital 19 says software meant for lifestyle and well-being purposes is not a medical device: <https://eur-lex.europa.eu/eli/reg/2017/745/oj>. The wording of the briefing and of the store listing counts for this.]
 
 ## Your account
 
