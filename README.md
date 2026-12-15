@@ -1,19 +1,19 @@
 # Hale
 
-Your four longevity pillars (sleep, cardio, strength and recovery) in every AI agent you use, from a server that is yours.
+We’re building Hale to be **your lifelong health memory**. You should be able to change watches, doctors or AI assistants without piecing your history together all over again. You choose what to keep and which AI applications can read it.
 
-Hale is one small server with one database file per person. Measurements come in from your iPhone, from Fitbit or from any other source; every agent reads the same short briefing: where you stand on each pillar, and the one or two things to do today. There is no subscription and no company in the middle.
+**What works today:** Hale 3.0 is an open-source archive of your health and fitness data. It runs on a server you choose, keeps the source of each reading and lets you [take your history with you](#your-data-in-and-out). You can use it without an AI assistant. The daily briefing covers sleep, cardio, strength and recovery.
 
-Underneath the briefing sits an archive. Everything a source sends is kept, with the device that measured it, in a format you can take out in one command. The briefing reads a few of those readings; the rest is there for the day you want it, or for the next device you wear. An agent can ask for any of it.
+**What we want to solve next:** “I’m coming home from hospital on Thursday instead of Friday. Has my home care team confirmed Thursday too?” Our [vision for Hale](docs/vision.md) starts with this handover in the Netherlands. The current release doesn’t connect to hospital records, share a care plan with family or arrange visits.
 
-The name is an old English word for healthy and strong, said mostly of people who stay that way as they age.
+## How it works
 
-It comes down to two connections:
+There are two ways to connect to your archive:
 
-- **An agent** reads, and only reads. Give Claude, ChatGPT, Grok or your own bot the MCP address of your server and approve it on the web page.
-- **A source** delivers measurements, and only delivers. The iPhone app pairs by scanning a code, Fitbit is fetched every hour, and anything else can use a send link.
+- **Sources send measurements:** Pair the iPhone app to sync the categories you allow in Apple Health, [connect Fitbit](docs/fitbit.md) or send measurements from another device. A source can’t read your archive.
+- **AI assistants can read measurements:** Connect an assistant through the Model Context Protocol (MCP) to ask questions like “How much did I sleep in the week after my last long run?” An assistant can’t change your readings.
 
-One server can hold several people, each with a key and a database file of their own. [Several people on one server](#several-people-on-one-server) says what the admin can and cannot do.
+**Before you connect anything:** The iPhone app sends readings off your phone to the server you pair with. Hale keeps a [separate database per person](#several-people-on-one-server), but the operator and host can read the files. An approved assistant can ask for individual readings and sensitive events beyond the briefing, even after you close the chat. [Check what it can read and how to stop it](#what-your-agent-gets).
 
 ![The daily view: focus for today and the four pillars](docs/today.png)
 
@@ -37,11 +37,11 @@ The page shows a code. Open the Hale app on your iPhone, scan it, and allow acce
 
 ![Pairing: scan the code with the iPhone app](docs/pair.png)
 
-**3. Give your agents the address**
+**3. Connect an assistant if you want to**
 
-Press *Connect agent*, copy the MCP address and paste it where your agent asks for an MCP server or connector. The agent sends you back to the page, where you sign in and approve it. Then ask it: "How am I doing today?"
+Press *Connect agent*, copy the MCP address and paste it where your assistant asks for an MCP server or connector. When you return to Hale, check the app and the address before you approve it. Then ask it: "How am I doing today?"
 
-An agent that cannot sign in gets a link with a key in it instead: the older way, under the same button.
+If your assistant cannot sign in, read about [the older key option](#a-key-the-older-way) before choosing it. A link with a key in it can end up in browser history and hosting logs.
 
 ![One address for every agent](docs/agent-link.png)
 
@@ -84,7 +84,7 @@ Cardio is one pillar with three measures: the training itself, everyday movement
 - **Resting heart rate** is taken from the day value your device reports when Hale has no readings to work it out from.
 - **HRV** comes in two kinds that cannot be compared, SDNN and RMSSD. The pillar follows the kind your readings are of and compares it with a baseline of that same kind. After a change of device the baseline starts again, and the briefing says so and gives no verdict until it has 14 days.
 
-Weight, body fat and waist are stored when a source sends them and an agent can ask for them, but they are not a pillar and never appear in the briefing. The same goes for any other kind of reading a source sends, such as heart rate, SpO2 or nutrition: the server keeps it in the archive and the briefing ignores it. The iPhone app sends everything Apple Health holds: about 120 kinds of readings, sleep, mindful minutes and workouts. In iOS you choose which of those it may read.
+The archive holds more than the briefing shows. For example, an assistant can ask for weight, body fat, waist measurements or nutrition if you’ve synced them. You choose which of the [supported Apple Health categories](#the-iphone-app) the iPhone app can read.
 
 Where the targets come from:
 
@@ -99,6 +99,10 @@ Where the targets come from:
 You can change the targets under *Settings*, or with `node hale targets`.
 
 ## What your agent gets
+
+Read-only access applies to the health data exposed by Hale’s tools, not just the question you ask. If you ask about sleep, the same connection can also read workouts, individual measurements, meals and cycle history, including pregnancy test results if you’ve synced them. Hale doesn’t ask again for each question or let you limit an assistant to sleep.
+
+You can see when an assistant last used its connection and revoke it under *Connections › Agents › Manage*. For an agent key, use *Connections › Advanced › Agent keys*. Revoke each connection and key separately. Closing a chat doesn’t end access, and revoking it can’t recall data the provider has already received. Check the provider’s retention and model training settings before connecting.
 
 A briefing looks like this (sample data):
 
@@ -118,8 +122,8 @@ PILLARS
 
 The MCP address serves it in two ways, so it works for agents with and without MCP:
 
-- **As an MCP server.** Seven read-only tools. `get_longevity_briefing` is the text above, and where an agent starts. The other six open the archive when you ask for detail: `list_metrics` (which kinds of readings you have), `get_metrics` (any of them, from single readings to monthly averages), `get_sleep`, `get_workouts`, `get_events` (meals, cycle and other logged moments) and `get_sources` (which devices delivered what, and whether one has gone quiet). Answers are summaries by default and capped in size, so an agent receives no more of your data than the question needs.
-- **As plain text.** Anything that simply opens the address with a key (a browser, `curl`, a scheduled script, an agent that can only fetch a web page) gets today's briefing as text.
+- **MCP:** `get_longevity_briefing` returns the text above. The other six read-only tools are `list_metrics`, `get_metrics`, `get_sleep`, `get_workouts`, `get_events` and `get_sources`. Summaries and size limits keep individual replies short. An assistant can make further requests for detail.
+- **Plain text:** A browser, `curl` or a scheduled script that opens an agent link gets today’s briefing as text. The same key also gives access to the other tools.
 
 ### Every day
 
@@ -131,9 +135,11 @@ Or open the web page: it shows the same focus and pillars.
 
 ## Where the measurements come from
 
-- **Apple Health, through the iPhone app.** The app reads what Health holds, which includes what an Apple Watch records and what other apps write into Health. Many wearables can do that through their own app; whether yours does is a setting in that app.
-- **A Health export.** *Settings › Import Health export* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). The file is unpacked in your browser and every reading in it is uploaded, your whole history at once. `node hale import export.zip` does the same from a terminal. `node hale replay` reads the payloads your sources sent once more, for when the way Hale reads them has improved.
-- **Anything else, through a send link.** Under *Connections › Other source*, or with `node hale source <name>`, you get a link that a script, an automation or another device can post measurements to:
+Each way of adding measurements has its own permissions:
+
+- **Apple Health through the iPhone app:** The app reads the categories you allow. They can include readings from your Apple Watch and from other apps that write to Apple Health.
+- **A Health export:** *Settings › Data › Import from Apple Health* loads the `export.zip` from the Health app (profile picture › *Export All Health Data*). Your browser unpacks the file and uploads the supported records. This import is separate from the permissions you gave the iPhone app and can include categories you didn’t allow it to sync. `node hale import export.zip` does the same from a terminal. `node hale replay` reads stored deliveries again when the way Hale reads them has improved.
+- **Other devices and scripts:** Choose *Connections › Other source* or run `node hale source <name>` to get a send link. A script can post measurements like these:
 
 ```bash
 curl -X POST https://<your-address>/ingest/<send-key> \
@@ -159,23 +165,23 @@ The metrics are `sleep`, `steps`, `exercise_min`, `vo2max`, `hrv`, `resting_hr`,
 Hale is built so that leaving it costs one command.
 
 ```bash
-node hale export            # everything as JSON lines: {"table": ..., "row": ...}. Readable without Hale
+node hale export            # readings, history and settings as JSON lines, readable without Hale
+node hale export --raw      # also include original deliveries you chose to keep
 node hale backup            # a copy of the database file itself, safe to take while the server runs
 node hale sources           # which devices and apps delivered data, and when each last did
 node hale runs              # the log of deliveries: what arrived, what failed
 node hale erase --yes       # delete all health data, the stored payloads and the log included
 ```
 
-What is kept, and how:
+Here’s what Hale keeps for each person:
 
-- **Every reading**, of any kind, with its unit. One code has one meaning: HRV as SDNN is `hrv`, HRV as RMSSD is `hrv_rmssd`, because the two cannot be compared. A new kind of reading needs no change to Hale; it is stored and registered the first time it arrives.
-- **Where it came from**: the provider that delivered it and the device or app that measured it.
-- **What a provider computed itself** (day totals, readiness and sleep scores) is kept apart from what Hale computes, and never mixed.
-- **The payload as it arrived**, gzipped, so parsing can be redone later: every delivery from a phone or a send link, and every fetch from Fitbit. What you upload by hand, such as an export file, is not copied: the file is the original.
-- **A log of every delivery**, so a source that has gone quiet shows up.
-- **One database file per person.** Yours is `data/hale.db`. Removing a person is removing a file. More under [Several people on one server](#several-people-on-one-server).
+- **Readings and units:** Hale gives different measurements different codes. For example, HRV measured as SDNN is `hrv` and HRV measured as RMSSD is `hrv_rmssd` because the values aren’t comparable. Hale registers new kinds of readings when they first arrive.
+- **Sources:** Hale records which provider sent the reading and which device or app measured it.
+- **Calculations:** Hale keeps a provider’s daily totals, readiness and sleep scores separate from its own calculations.
+- **Original deliveries:** By default Hale also keeps a compressed copy of what the phone, a send link or Fitbit delivered. Under *Settings › Data › Advanced* you can stop keeping these copies, remove past ones and set how long to keep detailed readings. Daily summaries remain when older detail expires. A manual import doesn’t keep a second copy of the file.
+- **Delivery history:** The log shows when a source last sent data and whether the delivery succeeded.
 
-The tables, and everything a source can send, are described in [`docs/data-model.md`](docs/data-model.md).
+The [data model](docs/data-model.md) describes the tables in each person’s database and what a source can send. An export or a backup is a separate, readable copy. Protect it even if the server’s disk is encrypted.
 
 ## The iPhone app
 
@@ -250,7 +256,7 @@ The same is under *Settings › People* on the web page, for the admin only.
 - **Their own everything.** A member signs in with their key and gets what the admin has for themselves: pairing a phone, agent links, send links, Fitbit, targets, retention, export, backup, erase. Their data lives in `data/users/<folder>/hale.db`; the server makes up the folder name. From a terminal a member sets `HALE_URL` and `HALE_KEY` (their own key).
 - **Each request reaches one database.** The server works out who a request is from (session, agent key, send key or pairing code) and opens that person's file for it. No address takes the id or name of a person to read data, so there is nothing to ask for on someone else's behalf.
 - **What the admin can do**: see the list of people (name, role, when they joined, when something last arrived, the size of their file, whether a reset code is open or was used), invite, withdraw an invitation, and remove a person. **What the admin cannot do** with their own sign-in: read another person's readings, briefing, keys, payloads, export or backup. There is no route, tool or command for it. The one thing that comes close is the reset code for a member who lost their key: an admin who redeems it themselves gets in, and the member sees it (see *A lost key* above).
-- **Leaving.** A member removes their own account under *Settings › Session*, with their key once more (`DELETE /api/account`). The file, the keys and the sign-in are gone at once. The admin's account is the server itself and is not removed this way.
+- **Leaving:** A member can remove their account under *Settings › Account › Remove my account* (`DELETE /api/account`). This removes the database file and ends access. The [privacy statement](docs/privacy.md) explains what remains in older backups and the registration record. The admin’s account is the server itself and is not removed this way.
 - **Background work** runs per person: the hourly Fitbit fetch, retention and the jobs. `node hale health` shows a person only their own; the admin also sees how many people there are and how much room everything takes.
 
 **The honest limit.** The separation is between accounts, not against whoever runs the server. A person with access to the disk (or to a backup of the volume) can open any file in `data/`, and can read stored provider sign-ins with the master key. Join a server only when you trust the person who runs it the way you would trust them with a shared computer.
@@ -292,7 +298,7 @@ Give the agent the plain MCP address, `https://<your-address>/mcp`. There is no 
 2. The page shows which app asks (the name it gives itself and the address your browser returns to), and what it gets: read access, nothing else.
 3. You choose *Approve* or *Refuse*.
 
-The agent then holds an access token that works for one hour and a refresh token it trades for a new pair when that hour is over. You see it under *Connections › Connected agents* with the day it connected and when it last read, and revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
+The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again. Under *Connections › Agents › Manage* you can see when it connected and when it last used the connection. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
 
 Where the field usually is. Menus move, and none of these apps has been tried against Hale:
 
@@ -335,7 +341,7 @@ For a bot you build yourself, add Hale as a remote MCP tool in the request. The 
 
 | API | Entry in `tools` |
 | --- | --- |
-| OpenAI Responses API | `{"type": "mcp", "server_label": "hale", "server_url": "https://<your-address>/mcp", "authorization": "<agent-key>", "require_approval": "never"}` |
+| OpenAI Responses API | `{"type": "mcp", "server_label": "hale", "server_url": "https://<your-address>/mcp", "authorization": "<agent-key>"}` |
 | xAI SDK (Grok) | `mcp(server_url="https://<your-address>/mcp", server_label="hale", authorization="<agent-key>")` |
 
 The server accepts the key with or without the word `Bearer` in front, so it does not matter which of the two a platform sends.
@@ -351,25 +357,27 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 
 ## Security
 
+Hale 3.0 separates accounts and limits what each connection can do. The [security page](docs/security.md) explains the limits of that protection.
+
 - **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent, signed in or with a key, can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
 - **Agents sign in without a key in a link.** You approve each one on the web page, where the name it gives itself and the address it returns to are shown as plain text. Approving takes a request from the page itself, checked three ways (the `SameSite=Strict` cookie, the origin of the request, and a ticket the page was handed for that one request), and the page cannot be put in a frame. Tokens are stored hashed, belong to one person, and are found the same way as keys: they reach that person's file and no other. Codes and tokens are never written to the log.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
 - **Keys are stored hashed** (SHA-256) and shown once.
-- **No third party.** Data lives in `data/hale.db` on your machine. The server has no dependencies. Until you connect a provider, or an agent that signs in with a metadata document, it makes no outgoing requests at all. After that it makes them in two cases only: to a provider you connected (Fitbit), and to read the client metadata document of an agent that signs in with one (see [Signing in](#signing-in-oauth)).
+- **External services:** You can run Hale without an AI provider or a hosted account. The server contacts Google if you connect Fitbit and may fetch an app’s public metadata during [sign-in](#signing-in-oauth). When an assistant requests data, Hale sends the results to that assistant.
 - **Credentials for other services are encrypted** with a master key before they are stored, so a copy of the database alone does not give access to an account elsewhere.
 - **Keys can be replaced.** `node hale rotate` prints fresh keys and the order to put them in place; with `--tokens` it disconnects every agent and source as well. Use it when a host you run on reports a leak.
 - **A server on the internet refuses a weak owner key.** With `NODE_ENV=production` (the Docker image sets it) an `OWNER_KEY` that is short or a placeholder stops the start.
 - **A source can only delete what it delivered itself.**
 - **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting wrong keys after eight from one address, or a hundred in total, within 15 minutes. Wrong invitation codes are counted the same way, five per address, and wrong pairing codes ten per address. An address over its own limit then gets `429` with `Retry-After` for every try, right key or not, so the answer says nothing about a guess. The total across addresses only refuses wrong keys and codes: what other addresses did never keeps out someone with the right one. Signing out ends the session on the server. A Fitbit sign-in can only be finished in the browser that started it, by the person who started it. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **One key cannot flood the server.** Each key, and each signed-in person, gets 6,000 requests a minute, far more than a phone sending years of history uses. Beyond that the answer is `429` with `Retry-After`.
-- **Several people** on one server cannot read each other's data, and the admin cannot read theirs. Whoever runs the server can still read its disk: see [Several people on one server](#several-people-on-one-server).
-- **Delete everything** with one button under *Settings*.
+- **Separate accounts:** An admin’s own sign-in can’t open a member’s archive. The operator can still read the disk. [Several people on one server](#several-people-on-one-server) explains what an admin can see and how account resets work.
+- **Deleting readings:** *Settings › Data › Delete all health data* keeps your profile, targets, consent and connections. Disconnect sources first if you don’t want new readings to arrive. Members can remove their account under *Settings › Account*.
 - **Removed means removed in the file.** Each database, the list of people included, is opened with `PRAGMA secure_delete`, so removed rows are overwritten with zeros and not left in free space, and the write-ahead log next to it is emptied after every removal. One thing does stay: a stored payload keeps a record that was deleted at its source later, until the payload itself goes (retention, *Forget*, deleting all health data, or turning *Keep original payloads* off with the choice to remove them). The copy made before an upgrade (`hale.db.before-upgrade`) is taken away 14 days after the upgrade, at once when you delete all health data, and with the account when a person is removed. Backups you made yourself are yours to remove.
-- **Consent is asked, recorded and enforced by the server** on a server with more than one person, or one run as a service (`HOSTED=1`): without it nothing is stored, fetched or shown for that person. See [Several people on one server](#several-people-on-one-server).
+- **Consent:** On a shared or hosted server, Hale blocks new deliveries, Fitbit fetches and assistant reads until you agree to storage. You can still export or remove existing data and revoke access. A new version of the privacy statement does not trigger another consent request in 3.0.
 - **Reporting a problem.** [`SECURITY.md`](SECURITY.md) says where to write. [`docs/security.md`](docs/security.md) lists what is encrypted and what is not; a running server shows it at `/security`.
 
-What remains yours to do: use HTTPS for anything outside your home network, encrypt the disk that holds `data/`, and treat a link that contains a key like a password: whoever has an agent link can read your pillars until you revoke it, and a link you open in a browser stays in that browser's history. Whatever an agent has read falls under that agent's privacy policy.
+Use HTTPS, encrypt the disk that holds `data/` and protect backups and exports separately. Hale doesn’t encrypt the health database itself. Treat an agent link like a password. It gives access to readings beyond the briefing and isn’t a way to share one result with a relative or care provider.
 
 ## How the numbers are made
 

@@ -1,8 +1,10 @@
 # Data model
 
-Hale is an archive with views on top. Everything a source sends is kept; the briefing is one view that reads nine of the metrics.
+Hale 3.0 stores a personal history of readings, workouts and events. The daily briefing is one view of that history. A source’s readings, the values it calculates and the values Hale calculates are separate, so a change in how Hale computes a result need not rewrite the original reading.
 
-One SQLite file per person. The admin's file is `data/hale.db`; everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server makes up. Nothing is shared between files, so removing a person is removing a file. Every file has the same tables. Version 2.5 adds two, `oauth_grants` and `oauth_tokens`, and changes nothing in the others (the schema version stays 3).
+Each person has a SQLite file with schema version 4. The admin’s file is `data/hale.db`. Everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server generates. The [security page](security.md) explains who can read those files.
+
+The [hospital-to-home handover](vision.md) is a proposed use of the health memory. This schema has no way to give a relative access to just one arrangement or to record which version of a plan a care team accepted. Don’t put a discharge letter or a shared care plan in `events.details`: an approved assistant can read those details through `get_events`.
 
 ## Tables
 
@@ -75,9 +77,11 @@ Two providers can send the same workout (same start and type). The one that deli
 
 A source that stops for good says so with `DELETE /api/token` and its own key: the key stops working and the delivery log records a disconnect, so "disconnected" can be told from "gone quiet".
 
-Payloads that arrive through a send link are stored in `raw`. What the owner uploads by hand (an export file) is not: the file itself is the original.
+By default, Hale keeps deliveries from the phone and send links and fetches from Fitbit in `raw`. You can [turn this off and remove existing copies](#removing-data). A manual import doesn’t store the original file in `raw`.
 
 ## Agents that signed in
+
+A grant has one scope, `read`. It applies to all seven MCP tools. It has no field for a particular question, category, patient representative or care task. `last_used` records activity on the connection, not which readings the agent saw. Neither a response size limit nor the end of a chat narrows that permission.
 
 A grant is one agent that one person approved. It lives in that person's own file, in `oauth_grants`, with its tokens as hashes in `oauth_tokens`, so removing a person or their account removes their grants with the file. An access token works for an hour and a refresh token for sixty days. A refresh token that was traded in stays in the table, marked `spent`, until its time is over: that is how a second use is noticed, and a second use deletes the grant and all its tokens. Tokens past their time are deleted when the person's grants are next touched, and a grant without a usable token goes with them. On a server with several people each token hash is also in `token_index` (see below), with its end time, so a request finds the right file; the row leaves the index when the token does. Clients that registered themselves are not a person's: they are in `oauth_clients` (`client_id`, `name`, `redirect_uris`, `created`, `approved`), in `data/system.db` when the server has several people and in `data/hale.db` otherwise. A client that is a metadata document is not stored at all; it is fetched and remembered in memory. Authorization codes are never written to disk: they live in memory for sixty seconds, as hashes.
 
@@ -105,7 +109,9 @@ A member who lost their key gets a reset code from the admin (`POST /api/admin/u
 
 ## Getting everything out
 
-- `node hale export [file] [--raw]` or `GET /api/export[?raw=1]`: gzipped JSON lines, `{"table": ..., "row": ...}`. Readable without Hale. Keys and credentials are left out.
+An export is for reading the history without Hale. A backup is for restoring the database. Neither file is encrypted by these commands.
+
+- `node hale export [file] [--raw]` or `GET /api/export[?raw=1]` returns gzipped JSON lines, `{"table": ..., "row": ...}`. Keys and credentials are left out. Original deliveries are included only on request and can contain readings later deleted at the source.
 - `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
 - `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included. The copy from before an upgrade goes with it. The profile, targets, keys and connections stay; removing the account takes those.
 

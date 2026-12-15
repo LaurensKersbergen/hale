@@ -1,71 +1,55 @@
 # Hale’s vision
 
-**Your health history should outlive every device, app and AI model you use.**
+**Hale is your lifelong health memory. It brings together everything that has happened to your health and makes it available to the AI applications you choose.**
 
-You should be able to switch watches without losing years of training, ask a different assistant about your sleep tomorrow and try a new running app without spending a month teaching it about you.
+When I change doctors, I want to take the lab results from my GP, the instructions I got at the hospital and my own notes about recovery with me. When I change watches or assistants, I want to keep the years of readings that tell me what’s normal for me. Keeping that history shouldn’t mean giving every new app a copy of it.
 
-We’re building Hale to be the independent infrastructure for personalized health software. For you, that means a lifelong health record you control. For builders and businesses, it means they can build something useful on top of that record without rebuilding the connections to every device.
+[Hale 3.0](../README.md) starts with a personal archive of health and fitness readings on a server you choose. It can give an AI assistant read access to that archive. The care coordination and narrower permissions below are what we want to build next. They aren’t available today.
 
-The [README](../README.md) describes what works today. This is where we want to take it.
+## The first question we want to answer
 
-## One record, three audiences
+> I’m coming home from hospital a day early. Is someone coming to help me on Thursday?
 
-Imagine you ask your usual assistant a question.
+We want to start in the Netherlands with people who already receive home care (*thuiszorg*) and need it to resume after a hospital stay. [Amsterdam UMC’s orthopaedics department](https://www.amsterdamumc.nl/nl/patienteninformatie/informatie-over-ontslag-uit-het-ziekenhuis) asks patients to agree on a restart date with their home care provider. A [transfer nurse can also make the request](https://www.amsterdamumc.nl/nl/patienteninformatie/bureau-nazorg-zorg-na-ontslag-uit-het-ziekenhuis). If the date changes, who checks that the new plan works?
 
-> On work nights, do I sleep less after a late run?
+Imagine I’m the patient. I expect to go home on Friday. My daughter agrees to pick me up, the district nurse confirms the first visit and I arrange for a wheelchair to arrive that morning. On Wednesday the hospital moves my discharge to Thursday. My daughter confirms the new pickup time. I ask Hale what still needs arranging.
 
-**A. Use it yourself.** You decide what counts as late and which days you work. Hale brings together your runs and sleep readings. Your assistant shows the two averages, how many nights went into each and which nights were missing. You can check the answer without opening another dashboard.
+> Your daughter has confirmed she can pick you up on Thursday. The home care team confirmed Friday’s visit. They haven’t confirmed Thursday yet. Your wheelchair is still due on Friday.
 
-**B. Build something for yourself.** You want that comparison every Sunday. You ask a coding assistant to turn it into a chart. You change the cutoff from 8 pm to 9 pm and exclude travel days. The chart uses the same history. You can share the rule with a friend without sharing a single reading.
+I can see who agreed to each arrangement, when they confirmed it and what they agreed to do. The transfer nurse (*transferverpleegkundige*) has agreed to call the home care team if there’s no reply by noon. When the district nurse (*wijkverpleegkundige*) confirms Thursday, I can see when to expect the visit. The wheelchair still needs attention.
 
-**C. Build for others.** A running app wants to use that comparison to help plan your week. You let it read the two averages and the number of nights behind each for 30 days. It has no reason to see your routes or exact bedtimes. If you leave, the app loses access to new readings. You keep your history, your rule and your chart.
+The nurses should be able to confirm the change in the software they already use. I shouldn’t have to import my entire medical file, connect an AI assistant or ask my daughter to coordinate my care.
 
-That’s one product serving three audiences. Each step builds on the one before it.
+At my next appointment, I want to be able to answer a different question: “When did home care actually restart?” I can check the nurse’s record of the first visit alongside my own notes about those first days at home. I don’t have to piece it together from messages about when the visit was supposed to happen.
 
-## How it fits together
+## What Hale needs to remember
 
-```text
-Watches, phones, wearables and imports
-                  ↓
-       Your health record
-       Sources, dates, units and corrections
-       Definitions and personal rules
-       Permissions and access history
-                  ↓
-       Shared calculations and access checks
-          ↙             ↓             ↘
-    AI assistants    Your tools    Partner apps
-```
+My watch records what happened. A care plan also records what somebody has agreed to do. Both can change, and I need to know which version I’m looking at.
 
-Keep three things separate. The watch records what happened. Hale documents how it calculated the result. You decide what’s worth comparing.
+For a reading, keep the source, date, unit and method. If I switch watches and the new watch measures heart rate variability differently, show me where the comparison stops making sense. If a late sync changes a result, show me why.
 
-A corrected workout can change your chart. Editing the chart can never rewrite the workout. If a new watch measures sleep differently, Hale should show where the method changed and which readings still compare.
+For a care arrangement, keep the source, the agreed date, who accepted it and who will follow up by when. A request, an accepted visit and a visit that actually took place are three different things. When the plan changes, flag only the arrangements that depend on the change. Friday’s confirmation still means Friday.
 
-Our own software should use the same interfaces we give builders. If a builder can’t reproduce a result without reading our server code, we have more work to do.
+An assistant can point out a conflict and draft a question. A person decides whether to send it. Only the responsible person or team can accept the work or confirm it happened. If a source is out of date or nobody replies, say so and show the agreed way to reach a person. Hale never decides whether it’s safe to go home.
+
+## Who gets to see what
+
+I choose whether to involve my daughter as a *mantelzorger*. She can decline. If she helps with the ride, she sees where and when to pick me up, without seeing my diagnosis. The home care team needs the agreed start time and relevant care instructions. The hospital and home care provider keep their own clinical records. Even the fact that I’m expecting a visit is private.
+
+My copy of the history should stay encrypted on my device. Before Hale sends anything to an AI app, I should see which facts it needs and approve them for that question. Asking about my ride shouldn’t send the discharge letter. Access ends with the answer or when I close the conversation, whichever comes first. My daughter’s permission to help with the ride is a separate decision with its own end date.
+
+I should be able to see what I shared, with whom and when, and stop future access. An app may already have a copy. Tell me what it keeps and how to ask for deletion before I share.
+
+The [privacy and handover checks](launch/checklist.md#before-we-use-real-care-data) have to pass before we use real care data. The [security page](security.md) explains why the current server doesn’t meet that standard.
 
 ## Independence includes Hale
 
-| When you change… | What you should keep |
-| --- | --- |
-| Watch or phone platform | Your history, where each reading came from and what still compares. |
-| App or AI assistant | Your rules and results. Each new tool needs its own permission. |
-| Hosting provider | A record you can restore and verify on another server. |
-| Hale itself | A documented export that an independent tool can use to reproduce your results. |
+Your health history should outlive every device, app and AI model you use. If I leave Hale, I should be able to take my history, corrections and personal rules with me. Another tool should be able to use that export to reproduce a calculation or distinguish an old plan from the latest agreement. A new app needs its own permission. It doesn’t inherit the old app’s access.
 
-Revoking access stops future reads. It can’t recall copies an app already received. Show people what was shared and how to ask the app to delete it.
+The same rules should apply to software we build, a chart I make for myself and an app someone else builds. A running app should be able to ask Hale for my average sleep after late runs without connecting to every watch I’ve owned. My device can calculate that number without sending my exact bedtimes or any information about my care. Changing what I count as a late run should change the answer without rewriting a workout.
 
-## Why this matters as AI gets better
+## How we’ll know it helps
 
-If making software gets easier, people can afford to replace it more often. A chart you build on Sunday might be a feature in your running app by Friday. Years of health history are much harder to replace.
+Start with a fictional discharge and walk through the change of date with patients, relatives, transfer nurses and home care planners. Compare their usual tools and a simple checklist with the same process using Hale. Can everyone tell which visit is confirmed, who will make the next call and what the patient will see if nobody answers?
 
-Our bet is that people will value the freedom to change tools and that teams will pay us to keep the underlying connections reliable. We’ll start in Europe. The reason to choose Hale should be how quickly a team can give someone a correct, useful result and how well it holds up when a device changes or a sync fails.
-
-## What we build first
-
-**Everything Hale offers should work exceptionally well and be remarkably simple to use.** If it needs a walkthrough, simplify it or narrow what we offer.
-
-Start with our own daily use, then invite a few people. Check the same comparison in ChatGPT, Claude and Codex. Include missing nights and a corrected workout. See whether people come back with questions of their own.
-
-Open the interfaces to builders when people want to reuse a calculation. Work with a first partner when a builder can get the right answer from the documentation alone.
-
-The test is simple. Move your weekly review into a new app, verify the result and disconnect the old one. You should never have to start over.
+The outcome we care about is whether the first visit happens when agreed, with fewer calls to chase it and less work for the family. If a checklist works just as well, or the real problem is that no nurse is available, we should rethink where Hale can help.
