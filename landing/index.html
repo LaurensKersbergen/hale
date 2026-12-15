@@ -21,24 +21,41 @@
     <meta name="waitlist-endpoint" content="https://app.example.com/api/waitlist" />
     <meta name="waitlist-list" content="olna" />
     <meta name="posthog-key" content="" />
-    <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="fonts/Fraunces-Variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin />
     <!-- The starter's design tokens, copied as they are. The brand values below override its defaults. -->
     <link rel="stylesheet" href="tokens.css" />
     <style>
-      /* Geist and Fraunces (SIL Open Font License, fonts/OFL-*.txt), the brand kit's body and headline faces. */
-      @font-face { font-family: "Geist"; src: url(fonts/Geist-Variable.woff2) format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
-      @font-face { font-family: "Fraunces"; src: url(fonts/Fraunces-Variable.woff2) format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
-      @font-face { font-family: "Fraunces"; src: url(fonts/Fraunces-Italic-Variable.woff2) format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
+      /* Newsreader (SIL Open Font License, fonts/LICENSE-newsreader.txt), the display serif. Its ascent and descent
+         are set to Reckless's, so the layout doesn't move when a licensed serif replaces it. */
+      @font-face {
+        font-family: "Newsreader Variable";
+        font-style: normal;
+        font-display: swap;
+        font-weight: 200 800;
+        ascent-override: 88%;
+        descent-override: 21%;
+        src: url(fonts/newsreader-latin-opsz-normal.woff2) format("woff2-variations");
+        unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+      }
+      @font-face {
+        font-family: "Newsreader Variable";
+        font-style: normal;
+        font-display: swap;
+        font-weight: 200 800;
+        ascent-override: 88%;
+        descent-override: 21%;
+        src: url(fonts/newsreader-latin-ext-opsz-normal.woff2) format("woff2-variations");
+        unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+      }
 
-      /* The brand: plum greys, the kit's ember and apricot as accent, 14px corners. */
+      /* The brand: plum greys, the brand kit's ember and apricot as accent, 14px corners. */
       :root {
         --brand-neutral-hue: 320;
         --brand-neutral-chroma: 0.01;
         --brand-accent: #9e4028;
         --brand-accent-dark: #ffa583;
         --brand-radius: 0.875rem;
-        --brand-font: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
         --spring: linear(0, 0.015 2%, 0.053 4%, 0.109 6%, 0.176 8%, 0.249 10%, 0.363 13%, 0.474 16%, 0.610 20%, 0.749 25%, 0.852 30%, 0.934 36%, 0.987 43%, 1.009 50%, 1.015 58%, 1.013 66%, 1.008 75%, 1.003 85%, 1);
         --enter-duration: 1s;
@@ -66,9 +83,9 @@
 
         --sans: var(--brand-font);
         --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-        --serif: "Fraunces", ui-serif, Georgia, serif;
-        --serif-weight: 380;
-        --serif-axes: "SOFT" 36, "WONK" 0;
+        --serif: "Newsreader Variable", ui-serif, Georgia, serif;
+        --serif-weight: 510;
+        --serif-axes: "opsz" 18;
 
         --measure: 930px;
         --gutter: max(18px, (100% - var(--measure)) / 2);
@@ -102,8 +119,7 @@
 
       /* Type */
       .serif, h1, h2, h3 { font-family: var(--serif); font-weight: var(--serif-weight); font-variation-settings: var(--serif-axes); }
-      h1 { max-width: 560px; font-size: 68px; line-height: 1; letter-spacing: -0.02em; text-wrap: balance; font-variation-settings: "SOFT" 32, "WONK" 0, "opsz" 84; }
-      h1 em, .statement em { font-style: italic; }
+      h1 { max-width: 560px; font-size: 68px; line-height: 1; letter-spacing: -0.02em; text-wrap: balance; }
       .statement { max-width: 640px; font-size: 36px; line-height: 1.1; letter-spacing: -0.025em; text-wrap: pretty; }
       .statement span { display: block; color: var(--muted-large); }
       .lede { max-width: 470px; font-size: 20px; line-height: 1.4; color: var(--muted); }
@@ -233,7 +249,7 @@
     <main>
       <section class="wrap hero" id="start">
         <div class="hero-text enter" data-group="hero">
-          <h1>Your lifelong <em>health memory</em></h1>
+          <h1>Your lifelong health memory</h1>
           <p class="lede">See what’s changed in your health, decide what to try next and look back to see whether it helped.</p>
           <div class="actions">
             <form id="waitlist" novalidate>
