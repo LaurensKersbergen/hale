@@ -25,6 +25,9 @@ What a person does not need right now is not shown. It is reachable, one step aw
 The tokens come from the shared kit. To take a newer version, copy the kit's `tokens.css`
 over ours. Rules in `style.css` use tokens only: no raw colour, no pixel radius.
 
+For logos, illustrations and editorial examples, see the [Basie brand kit](basie-brand-kit/).
+Its `--basie-*` tokens are separate from the shared `--ui-*` tokens used by the app.
+
 | Group | Tokens | Use |
 | --- | --- | --- |
 | Surfaces | `--ui-bg`, `--ui-surface`, `--ui-popover`, `--ui-fill`, `--ui-sidebar` | page, lists and fields, dialogs and toasts, wells, sidebar |

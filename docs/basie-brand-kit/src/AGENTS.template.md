@@ -1,0 +1,70 @@
+# {{name.value}} · agent brief {{kit.version}}
+
+{{GEN}} Paths are relative to this folder. Start here; look up only the detail you need.
+
+**{{S.idea.lines.0}}** {{S.idea.lines.1}}
+
+**Boundary.** {{name.product}} No purchases, registrations or public release. Treat provisional choices as defaults for mockups, not owner approval. Ask before resolving open questions.
+
+## Pick a starting point
+
+{{md.audiences}}
+- Brand page: `examples/headline.html`. Number treatment in both themes: `examples/card.html`. All examples are offline. No account or health connection required.
+- Load `tokens/fonts.css`, `tokens/tokens.css`, then `examples/basie.css`. Keep relative dependencies and versioned URLs together. `index.html` is the guide, not a product template.
+- For exact values, read only the relevant keys of `brand.json`: `positioning`, `roles`, `type`, `mark`, `wordmark`, `lockup`, `attribution`, `character`, `artwork`, `demo`, `voice.partner` or `files`. See `reference/spec.md` for details.
+- Covers: `assets/share.png` for Dawn and `assets/share-glass.png` for Night (1200 × 630). Preview `examples/cover.html` and `examples/glass-cover.html`. Import `assets/basie.ase` for sRGB swatches. `downloads/basie-assets.zip` is for design only. Give coding agents the **whole kit**.
+- Inside {{product.name}}: follow its docs/design.md and --ui-* components. Never edit `public/tokens.css`. Only propose changes to `public/brand.css` unless explicitly asked to apply them. Do not add an ornamental gradient, a theme switch, a new font or a large accent fill to the product.
+
+## Vision versus product
+
+- [Product vision]({{S.positioning.source}}). {{S.positioning.today}}
+- {{S.positioning.direction}} {{S.positioning.avoid}}
+{{md.principles}}
+
+## Identity
+
+- **M1** {{name.writing}} Say **{{name.say}}**. {{name.origin}} Clearance is open: `reference/name-check.md`.
+- **M2** Use `assets/lockup-ink.svg` or `assets/lockup-milk.svg` at {{S.lockup.minWidthPx}}px wide or more. Separate lettering: `assets/wordmark-ink.svg`, `assets/wordmark-milk.svg`. Never retype the lettering.
+- Partner credit: `assets/powered-by-basie-ink.svg` or `assets/powered-by-basie-milk.svg` at {{S.attribution.minWidthPx}}px or wider. {{S.voice.partner.use}}
+- Logo alone: `assets/mark-ink.svg` on light, `assets/mark-milk.svg` on dark, from {{usage.minSizePx}}px. For {{mark.compact.minSizePx}}–{{mark.compact.maxSizePx}}px use `assets/mark-compact-ink.svg` or `assets/mark-compact-milk.svg`. Never smaller. Use `assets/favicon.svg` in tabs. Inline `*-current.svg` to inherit colour; an external image will not inherit it.
+- The flat lens has an actual cutout. Preserve `fill-rule="evenodd"` when inlining. Clear space: a quarter of the file box height on each side. {{md.donts}}. Use `assets/pillar-*.svg` with visible labels, never as a logo.
+- Dawn and Night app icons use identical mark geometry. Only the background changes. Keep the square exports for the app and the rounded ones for previews.
+
+## Throughline
+
+- **{{S.character.origin}}** {{S.character.use}}
+- {{S.artwork.use}} For the lens without lettering use `{{art.lens}}`. The display masters are `{{art.dawn.print}}` and `{{art.night.print}}`.
+- Pair `{{art.dawn.poster}}` with `{{art.dawn.film}}` or `{{art.night.poster}}` with `{{art.night.film}}`. Copy `examples/throughline.js` with the player. {{S.character.motion}} The four stops are in `brand.json` → `character.states`. Alt: “{{S.character.alt}}”
+
+## Web
+
+- **M13** Follow the system in light and dark. `data-theme` is for proofs. **M15** Use rem for size, em for tracking and fluid `clamp()` for headings.
+- **N5** Use CSS roles, never raw hex or a hardcoded headline family. The light accent reads {{ratio.day}}:1 on milk; dark {{ratio.night}}:1 on night. Use `--basie-accent-text` for data, never plain rose. No colour-only meaning.
+- **N6** Local CSS, JS and fonts only. No style attributes, style elements, third-party requests or injected HTML.
+- Keep controls in place when their labels change. Confirm a copy on the control that was pressed. Only show hover effects on fine pointers. Keyboard input is immediate; honour reduced motion. Use `--basie-motion-touch` with `cubic-bezier(0.23, 1, 0.32, 1)` for press feedback. Avoid page entrance effects.
+- Use `--basie-font-body` (Geist 400/500/600) for UI and tabular figures, `--basie-font-mono` for code. Use `--basie-font-headline`, `--basie-headline-weight`, `--basie-headline-variation` for titles and `--basie-display-variation`, `--basie-display-word-spacing` for display. Keep numbers inside a title in its face. Use actual italic for one phrase in display only.
+- Classes: {{md.classList}}. `is-wide` widens the column. The full recipes are in `reference/spec.md`.
+- Space, radius and timing: {{md.dimensionList}}.
+
+{{md.roleTable}}
+
+Named paints for art and native exports only: {{md.colourList}}. Read values from `tokens/tokens.json` and cite the token in native code.
+
+## Copy
+
+- {{S.idea.lines.2}} Cover line: “{{line}}” Personal question: “{{S.voice.greeting}}”
+- Missing data is not zero. Say “{{S.voice.examples.1.good}}” Never infer mood, a trend or a cause from one comparison.
+- Sentence case. Say “you”. Labels have no full stop; sentences do. A button names its action. An error explains what happened and how to fix it.
+- Proposed action: “{{S.voice.partner.action}}”. Today: {{S.voice.partner.scope}} {{S.voice.partner.revoke}} Never promise summary-only access in a real prompt.
+- **N9** No scores, grades, rankings, medical promises, emoji, exclamation marks or hype. Use only invented data in the kit. {{demo.note}}
+- {{answer}} {{demo.coverage}}. Run `node examples/review.mjs` to reproduce this from `examples/record.json`. See `examples/copy.md` for counterexamples.
+
+## Decisions
+
+{{md.statusTable}}
+
+## Before you finish
+
+1. Inspect 320, 390, 768 and 1280px in light and dark, with keyboard, reduced motion and increased contrast. Check text ≥ {{text.min}}:1 and marks, focus, controls and chart lines ≥ {{text.graphicMin}}:1. Inspect the real rendered surface.
+2. Run `node scripts/check-page.mjs <your-page-or-folder>` from here. It cannot check layout, truth or visual contrast. Report the surfaces you actually checked and distinguish working and provisional choices.
+3. Only if asked to edit the kit: change the relevant source in `src/` or `tokens/tokens.json`, not generated files. See `README.md` for the render and packaging order. Run `node scripts/build.mjs` then `node scripts/check.mjs`; regenerate any stale art, PNGs or asset bundle before handoff.

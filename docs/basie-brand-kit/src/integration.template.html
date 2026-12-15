@@ -1,0 +1,30 @@
+<main class="basie-integration">
+  <header>{{html.lockup}}<span class="basie-small basie-muted">Team example · invented data</span></header>
+  <h1 class="basie-heading">{{S.voice.partner.action}}</h1>
+  <p>{{S.voice.partner.description}} Here’s a proposed request from a fictional running app.</p>
+  <section class="basie-card">
+    <p class="basie-label">{{proposal.status}}</p>
+    <h2 class="basie-title">Share your comparison with {{proposal.recipient}}?</h2>
+    <p class="basie-small basie-muted">{{proposal.returnAddress}} · {{html.range}}</p>
+    <dl class="grant">
+      <div><dt>Why</dt><dd>{{proposal.purpose}}</dd></div>
+      <div><dt>Share</dt><dd>{{proposal.access}}</dd></div>
+      <div><dt>Private</dt><dd>{{proposal.excluded}}</dd></div>
+      <div><dt>Access</dt><dd>{{proposal.duration}}</dd></div>
+    </dl>
+    <details><summary>Preview what the app would receive</summary>{{html.excerpt}}</details>
+    <p class="basie-small basie-muted">{{S.voice.partner.revoke}} Ask {{proposal.recipient}} to delete any copies it kept.</p>
+  </section>
+  <section>
+    <h2 class="basie-title">What Hale allows today</h2>
+    <p>The current read permission is broader than this example. It doesn’t enforce a summary or a 30-day window.</p>
+    <p>{{S.voice.partner.scope}}</p>
+    <p>{{S.voice.partner.revoke}}</p>
+    <details>
+      <summary>Sample wording for today’s access</summary>
+      <p>{{S.voice.partner.permission}}</p>
+      <p class="basie-muted">{{S.voice.partner.use}}</p>
+    </details>
+  </section>
+  <footer>{{html.credit}}<a class="basie-link basie-small" href="builder.html">Check the calculation</a></footer>
+</main>

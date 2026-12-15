@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="{{S.idea.lines.0}} Explore Throughline, the Basie identity, and try a sample record.">
+  <title>{{name.value}} — Brand guide</title>
+  <!-- {{GEN}} Template: src/index.template.html. -->
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  {{html.preload}}
+  <link rel="stylesheet" href="tokens/fonts.css">
+  <link rel="stylesheet" href="tokens/tokens.css">
+  <link rel="stylesheet" href="examples/basie.css">
+  <link rel="stylesheet" href="guide.css">
+  <script src="examples/throughline.js" defer></script>
+  <script src="guide.js" defer></script>
+</head>
+<body id="top" class="basie-page">
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 3.5V15m-5-5 5 5 5-5M4 15.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5 10-11"/></symbol>
+  <symbol id="out" viewBox="0 0 24 24"><path d="M5.5 18.5 18 6M6.5 6H18v11.5"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="12.5" rx="3"/><path d="M15.6 5V4.8A1.8 1.8 0 0 0 13.8 3H6a3 3 0 0 0-3 3v7.8a1.8 1.8 0 0 0 1.8 1.8H5"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8.3 8.3 0 1 1 1.2 7M4 4.6V10h5.4"/></symbol>
+  <symbol id="curve" viewBox="0 0 24 24"><path d="M3 17C12 21 11 3 21 7"/><circle cx="3" cy="17" r="1.5"/><circle cx="21" cy="7" r="1.5"/></symbol>
+  <symbol id="fold" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+</svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="masthead">
+  <div class="frame topbar">
+    <a class="home" href="#top" aria-label="{{name.value}} brand guide">{{html.homeMark}}Brand guide</a>
+    <button type="button" class="index-toggle" aria-controls="chapters" aria-expanded="false" hidden>Index <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></button>
+    <nav aria-label="Brand guide" id="chapters">
+      <a href="#story">Story</a>
+      <a href="#character">Motion</a>
+      <a href="#identity">Logo</a>
+      <a href="#colour">Colour</a>
+      <a href="#type">Type</a>
+      <a href="#voice">Voice</a>
+      <a href="#handoff">For agents</a>
+    </nav>
+    <a class="basie-button" download href="downloads/basie-assets.zip" aria-label="Download design assets as a ZIP"><svg class="ui" aria-hidden="true"><use href="#down"/></svg><span><span>Design </span>assets</span></a>
+  </div>
+</header>
+<main id="main" class="frame">
+    <section class="intro" id="story" aria-labelledby="line">
+      {{html.film}}
+      <div class="promise">
+        <h1 class="basie-display" id="line"><span class="sr-only">Basie. </span>{{html.promise}}</h1>
+        <div>
+          <p>{{S.idea.intro.0}}</p>
+          <p>{{S.idea.intro.1}}</p>
+        </div>
+      </div>
+      <div class="audiences" aria-label="One sample record, three perspectives">{{html.audiences}}</div>
+      <details>
+        <summary>What works today and where we’re headed <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="resources">
+          <div><h3>Today</h3><p>{{S.positioning.today}}</p></div>
+          <div><h3>Our direction</h3><p>{{S.positioning.direction}}</p></div>
+        </div>
+      </details>
+    </section>
+
+    <section id="character" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">Throughline</h2>
+        <p>{{S.character.origin}} For a moment, even Basie disappears. The line stays.</p>
+      </header>
+      <div class="storyboard" aria-label="Download still frames">{{html.frames}}</div>
+      <div class="caption downloads">
+        <p class="subtle">Select a frame to save it. Downloads match the film’s theme.</p>
+        <a class="text-link" href="#story">Back to film <svg class="ui" aria-hidden="true"><use href="#up"/></svg></a>
+        <a class="text-link" download href="{{art.dawn.film}}" data-dawn="{{art.dawn.film}}" data-night="{{art.night.film}}">MP4 <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+        <a class="text-link" download href="{{art.dawn.print}}" data-dawn="{{art.dawn.print}}" data-night="{{art.night.print}}">Poster <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+      </div>
+      <details>
+        <summary>Artwork and social covers <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="resources">
+          <div>
+            <h3>Editorial use</h3>
+            <p>{{S.artwork.use}}</p>
+            <a href="{{art.lens}}" download>Transparent PNG</a>
+            <a href="{{art.animation}}" download>Animated WebP</a>
+            <a href="examples/headline.html">Player example</a>
+          </div>
+          <div>
+            <h3>Film · {{html.seconds}} seconds, 1080p, {{art.fps}} fps</h3>
+            <p>{{S.character.motion}}</p>
+            <a href="{{art.dawn.film}}" download>Dawn MP4</a>
+            <a href="{{art.night.film}}" download>Night MP4</a>
+          </div>
+          <figure>
+            <a class="cover" href="examples/cover.html"><img src="assets/share.png" width="1200" height="630" loading="lazy" alt="Open the Dawn cover template"></a>
+            <figcaption><a href="assets/share.png" download>Save Dawn · 1200 × 630 PNG</a></figcaption>
+          </figure>
+          <figure>
+            <a class="cover" href="examples/glass-cover.html"><img src="assets/share-glass.png" width="1200" height="630" loading="lazy" alt="Open the Night cover template"></a>
+            <figcaption><a href="assets/share-glass.png" download>Save Night · 1200 × 630 PNG</a></figcaption>
+          </figure>
+        </div>
+      </details>
+    </section>
+
+    <section id="identity" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">Logo</h2>
+        <p>{{name.value}} ({{name.say}}) is short for your personal baseline. {{S.mark.description}}</p>
+      </header>
+      <div class="gallery">
+        <figure>
+          <div class="plate drafting" data-theme="light">
+            <svg class="construction" viewBox="0 0 64 64" aria-hidden="true">{{html.grid}}<path d="M32 0v64 M0 32h64"/></svg>
+            {{html.mark}}
+            <button id="trace" class="small-control" type="button" aria-pressed="false" hidden><svg class="ui" aria-hidden="true"><use href="#curve"/></svg>Grid</button>
+          </div>
+          <figcaption class="caption"><span>Mark</span><a download class="text-link" href="assets/mark-ink.svg" aria-label="Download regular mark SVG">SVG <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a></figcaption>
+        </figure>
+        <figure>
+          <div class="plate signature" data-theme="dark">
+            {{html.lockup}}
+            <button id="invert" class="small-control" type="button" aria-pressed="false" hidden>Invert</button>
+          </div>
+          <figcaption class="caption"><span>Lockup</span><a id="signature-link" download class="text-link" href="assets/lockup-milk.svg" aria-label="Download displayed lockup SVG">SVG <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a></figcaption>
+        </figure>
+        <figure>
+          <div class="plate tiles" data-theme="light">
+            <a download href="assets/app-icon-1024.png" aria-label="Download Dawn app icon PNG"><img src="assets/app-icon.svg" width="120" height="120" alt="Lens on Dawn"></a>
+            <a download href="assets/app-icon-night-1024.png" aria-label="Download Night app icon PNG"><img src="assets/app-icon-night.svg" width="120" height="120" alt="Lens on Night"></a>
+          </div>
+          <figcaption class="caption"><span>App icons</span><span class="subtle">1024 × 1024 PNG</span></figcaption>
+        </figure>
+      </div>
+      <div class="optics">
+        <div class="sizes" aria-label="Mark sizes, shown at actual CSS pixels">{{html.sizes}}</div>
+        <div>
+          <h3>Small sizes</h3>
+          <p>Use the <a href="assets/mark-compact-ink.svg" download>compact mark</a> at 16–23px and the regular mark from 24px. Leave a quarter of the mark’s height clear on each side.</p>
+        </div>
+      </div>
+      <details>
+        <summary>Lettering and symbols <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="resources">
+          <div>
+            <p>See the lift in the e and the flattened dot on the i. Keep the letters together. Below {{S.lockup.minWidthPx}}px wide, use the mark alone.</p>
+            <a download href="assets/wordmark-ink.svg">Ink wordmark</a>
+            <a download href="assets/wordmark-milk.svg">Milk wordmark</a>
+            <a download href="assets/mark-master.svg">Lens master</a>
+          </div>
+          <div class="asset-list">{{html.symbols}}</div>
+        </div>
+      </details>
+    </section>
+
+    <section id="colour" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">Colour</h2>
+        <p>Ink and Milk carry the words. Sun and Coral light the lens. Keep colour out of judgements about someone’s health. Select a swatch to copy its hex value.</p>
+      </header>
+      <div class="palette">
+        <div class="swatches main-paints" role="group" aria-label="Dawn palette">{{html.swatchesMain}}</div>
+        <div class="swatches support-paints" role="group" aria-label="Supporting colours">{{html.swatchesMore}}</div>
+      </div>
+      <div class="caption colour-downloads">
+        <p class="subtle">For links and chart lines, use Ember by day and Apricot at night.</p>
+        <a class="text-link" href="assets/basie.ase" download>Adobe swatches <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+        <a class="text-link" href="tokens/tokens.json" download>JSON tokens <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+      </div>
+      <details>
+        <summary>Contrast ratios <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="contrast">
+          <div data-theme="light"><span>Ember on Milk</span><span class="basie-num">{{ratio.day}}:1</span></div>
+          <div data-theme="dark"><span>Apricot on Night</span><span class="basie-num">{{ratio.night}}:1</span></div>
+        </div>
+      </details>
+    </section>
+
+    <section id="type" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">Type</h2>
+        <p>Set titles in {{headline.name}}. Use Geist for text and controls, with tabular figures for numbers that need to line up.</p>
+      </header>
+      <div class="type-proof">
+        <div class="type-tools" hidden>
+          <label class="family-picker"><select id="family" aria-label="Preview headline typeface">{{html.faces}}</select><svg class="ui" aria-hidden="true"><use href="#fold"/></svg></label>
+          <span class="weight basie-num" id="weight">{{headline.weight}}</span>
+          <button id="italic" type="button" class="small-control" aria-pressed="false">Italic</button>
+          <button id="restore" type="button" class="small-control" aria-label="Reset specimen"><svg class="ui" aria-hidden="true"><use href="#reset"/></svg><span>Reset</span></button>
+        </div>
+        <textarea id="specimen" aria-label="Try your own headline" class="basie-display" placeholder="Type a headline" spellcheck="false" maxlength="120" rows="2">Your history stays.</textarea>
+        <div class="caption"><label for="specimen">Edit the headline to try your own text</label></div>
+      </div>
+      <div class="geist">
+        <div><span>Geist</span><span class="subtle">400 · 500 · 600</span></div>
+        <span class="basie-num">{{demo.last}} &nbsp; {{demo.average}} &nbsp; {{demo.difference}}</span>
+        <a class="text-link" href="tokens/fonts.css" download>Font CSS <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+      </div>
+    </section>
+
+    <section id="voice" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">Voice</h2>
+        <p>{{S.idea.lines.2}} Give one useful next step. Leave out scores, rankings and medical advice.</p>
+      </header>
+      <div class="writing">
+        <figure>
+          {{html.briefing}}
+          <figcaption class="caption">
+            <span class="subtle">Invented sleep data</span>
+            <a class="text-link" href="examples/card.html">Both themes <svg class="ui" aria-hidden="true"><use href="#out"/></svg></a>
+          </figcaption>
+        </figure>
+        <div>
+          <dl class="rewrites">{{html.voice}}</dl>
+          <a class="text-link" href="examples/copy.md">All writing examples <svg class="ui" aria-hidden="true"><use href="#out"/></svg></a>
+        </div>
+      </div>
+      <div class="partner">
+        <figure>
+          <div class="attribution">{{html.credit}}</div>
+          <figcaption class="caption">
+            <span>Partner credit</span>
+            <div class="file-links">
+              <a download class="text-link" href="assets/powered-by-basie-ink.svg" aria-label="Download ink partner credit">Ink <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+              <a download class="text-link" href="assets/powered-by-basie-milk.svg" aria-label="Download milk partner credit">Milk <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+            </div>
+          </figcaption>
+        </figure>
+        <div>
+          <h3 class="basie-title">In an integration</h3>
+          <p>Use “{{S.voice.partner.action}}” for the proposed action. Explain who gets what, why, for which dates and for how long. {{S.voice.partner.revoke}}</p>
+          <a class="text-link" href="examples/integration.html">See the integration example <svg class="ui" aria-hidden="true"><use href="#out"/></svg></a>
+        </div>
+      </div>
+    </section>
+
+    <section id="handoff" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">For agents</h2>
+        <p>Give Codex or Claude the full <strong>basie-brand-kit</strong> folder. Paste this brief alongside your task.</p>
+      </header>
+      <div class="handoff">
+        <div class="agent-pack">
+          <p id="brief">Read basie-brand-kit/AGENTS.md first. Use brand.json and the supplied assets. The record belongs to the person. Keep the line steady as the tools change. Use the flat mark in UI. Distinguish the vision from current access and show gaps in the sample. Check both themes, keyboard and reduced motion. Leave Hale untouched unless I ask.</p>
+          <button id="copy-brief" type="button" class="basie-button" data-copy-from="brief" hidden>
+            <span class="copy-icon" aria-hidden="true"><svg class="ui"><use href="#copy"/></svg><svg class="ui"><use href="#check"/></svg></span>
+            <span class="copy-label">Copy brief</span>
+          </button>
+        </div>
+        <div class="agent-files">
+          <a href="AGENTS.md">Agent instructions <code>AGENTS.md</code></a>
+          <a href="CLAUDE.md">Claude setup <code>CLAUDE.md</code></a>
+          <a href="brand.json">Brand data <code>brand.json</code></a>
+        </div>
+      </div>
+      <details id="status">
+        <summary>Decisions and open questions <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="decisions">{{html.status}}</div>
+        <div class="file-links">
+          <a href="reference/name-check.md">Name and clearance notes</a>
+        </div>
+      </details>
+      <div class="file-links references">
+        <a href="reference/spec.md">Production reference</a>
+        <a href="reports/How playful AI brands work.md">Design research</a>
+        <a href="tokens/tokens.css">CSS variables</a>
+        <a href="README.md">Build instructions</a>
+      </div>
+    </section>
+</main>
+<footer class="frame">
+  <a class="home" href="#top">{{html.lockup}}</a>
+  <span>Brand kit · {{kit.version}} · {{kit.dateWords}}</span>
+  <a class="text-link" href="#top">Back to top <svg class="ui" aria-hidden="true"><use href="#up"/></svg></a>
+</footer>
+<div id="notice" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>
