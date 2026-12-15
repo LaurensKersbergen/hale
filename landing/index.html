@@ -16,8 +16,10 @@
       Waitlist: set waitlist-endpoint to the app that runs the starter's /api/waitlist, and add this page's
       domain to WAITLIST_ALLOWED_ORIGINS there. Until then the form reports that it couldn't reach the server.
 
-      The lens, the line and the pictures come from docs/basie-brand-kit; the name is set in type, because
-      the kit's lettering spells another name. Copy follows docs/brand.md: check README.md before adding a claim.
+      The lens, the line and the pictures come from docs/basie-brand-kit. The copy brings docs/vision.md and
+      docs/strategy.md to life: the five questions, the six ways to use Olna and the two places we start. It
+      describes what we're building ("should", "we're building"), in the voice of docs/brand.md, and never
+      presents the ambition as a shipped feature or a proven result.
     -->
     <meta name="waitlist-endpoint" content="https://app.example.com/api/waitlist" />
     <meta name="waitlist-list" content="olna" />
@@ -88,10 +90,8 @@
         --serif-weight: 510;
         --serif-axes: "opsz" 18;
 
-        --measure: 1080px;
-        --gutter: max(18px, (100% - var(--measure)) / 2);
-        --after-photo: 120px;
-        --block: 100px;
+        --measure: 1060px;
+        --gutter: max(110px, (100% - var(--measure)) / 2);
       }
 
       * { box-sizing: border-box; }
@@ -109,7 +109,7 @@
 
       /* Dawn light behind the header and the hero: rose from the left, dusk from the right, fading into the paper. */
       .dawn {
-        position: absolute; inset: 0 0 auto 0; height: 980px; z-index: -1; pointer-events: none;
+        position: absolute; inset: 0; z-index: -1; pointer-events: none;
         background:
           radial-gradient(70% 75% at 0% 38%, color-mix(in oklch, var(--rose) 46%, transparent), transparent 70%),
           radial-gradient(60% 70% at 100% 0%, color-mix(in oklch, var(--dusk) 52%, transparent), transparent 70%),
@@ -118,61 +118,129 @@
       }
       @media (prefers-color-scheme: dark) { .dawn { opacity: 0.42; } }
 
-      /* Type */
+      /* Type. Sizes, spacing and structure below follow the Torch reference at 1280, 900 and 390px. */
       .serif, h1, h2, h3 { font-family: var(--serif); font-weight: var(--serif-weight); font-variation-settings: var(--serif-axes); }
-      h1 { max-width: 560px; font-size: 68px; line-height: 1; letter-spacing: -0.02em; text-wrap: balance; }
-      .lede { max-width: 470px; font-size: 20px; line-height: 1.4; color: var(--muted); }
+      h1 { max-width: 690px; font-size: 54px; line-height: 1; letter-spacing: -0.03em; text-wrap: balance; }
+      h2 { font-size: 33px; line-height: 1.1; letter-spacing: -0.015em; text-wrap: balance; }
+      .lede { max-width: 558px; font-size: 18px; line-height: 1.4; color: var(--muted); text-wrap: pretty; }
+      .copy { font-size: 18px; line-height: 1.4; text-wrap: pretty; }
 
-      .btn, .pill, .field { border-radius: calc(var(--ui-radius-control) * 0.8); }
-      @supports (corner-shape: superellipse(1.4)) {
-        .btn, .pill, .field { corner-shape: superellipse(1.4); border-radius: var(--ui-radius-control); }
-        }
-
-      /* Buttons: ink for the main action, glass with an arrow that tips up on hover for the rest. */
-      .btn, .pill {
-        display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 8px 18px;
-        font: 600 14px/20px var(--sans); letter-spacing: -0.01em; text-decoration: none; white-space: nowrap; cursor: pointer;
-        box-shadow: var(--shadow);
-        transition: background-color var(--hover-duration) var(--spring), box-shadow var(--hover-duration) var(--spring);
+      /* Buttons: an ink pill for the main action, a quiet tinted pill in the header. */
+      .btn, .navbtn {
+        display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px; border: 0; border-radius: 1000px;
+        font: 500 15px/18px var(--sans); letter-spacing: 0; text-decoration: none; white-space: nowrap; cursor: pointer;
+        transition: background-color var(--hover-duration) var(--spring), opacity var(--hover-duration) var(--spring);
       }
-      .btn { border: 0; color: var(--bg); background: var(--ink); }
-      .pill { padding-right: 14px; color: var(--ink); background: var(--glass); border: 1px solid var(--edge); backdrop-filter: blur(12px); }
-      .arrow { width: 16px; height: 16px; flex: none; transition: rotate var(--hover-duration) var(--spring); }
+      .btn { color: var(--bg); background: var(--ink); }
+      .navbtn { height: 38px; padding: 0 19px; color: var(--ink); background: color-mix(in oklch, var(--ink) 12%, transparent); }
       @media (hover: hover) {
-        .btn:hover, .pill:hover { box-shadow: var(--shadow-none); }
-        .pill:hover { background: var(--card); }
-        .pill:hover .arrow { rotate: -45deg; }
+        .btn:hover { opacity: 0.86; }
+        .navbtn:hover { background: color-mix(in oklch, var(--ink) 18%, transparent); }
       }
-      .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 40px; }
 
-      /* Header: links left, the mark in the middle, the waitlist button right. */
-      .top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding-top: 28px; }
-      .top nav { display: flex; gap: 28px; font-size: 15px; font-weight: 500; }
-      .top nav a { text-decoration: none; }
-      .top .btn { justify-self: end; }
-      .logo { display: inline-flex; align-items: center; gap: 9px; font: 600 23px/1 var(--sans); letter-spacing: -0.035em; text-decoration: none; }
-      .logo svg { width: 30px; height: 30px; }
+      /* Header: 86px at the top of the page, over the hero's light. Links left, the mark in the middle, the waitlist button right.
+         It has no background of its own and scrolls away with the page. */
+      .top {
+        position: absolute; inset: 0 0 auto 0; z-index: 10; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+        height: 86px; padding-block: 24px;
+      }
+      .top nav { display: flex; gap: 24px; font: 500 15px/17px var(--sans); letter-spacing: 0; }
+      .top nav a { padding-block: 5px; text-decoration: none; }
+      .top .navbtn { justify-self: end; }
+      .logo { display: block; }
+      .logo svg { width: 38px; height: 38px; }
 
-      /* Hero */
-      .hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
-      .hero-text { display: flex; flex-direction: column; align-items: center; }
-      .hero h1 { margin-top: 84px; }
-      .hero .lede { margin-top: 22px; }
-      .hero .actions { margin-top: 30px; justify-content: center; width: 100%; }
-      .hero .status { text-align: center; }
-      .reserve { font-size: 14px; color: var(--muted); }
+      /* Hero: a tinted band. The headline starts 139px down, the form 54px under the lede, the picture 54px under the form. */
+      .hero { position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; align-items: center; padding-top: 139px; text-align: center; }
+      .hero-text { display: flex; flex-direction: column; align-items: center; width: 100%; }
+      .hero .lede { margin-top: 16px; }
+      .hero form { margin-top: 54px; }
+      .status { font-size: 14px; color: var(--muted); }
+      .status:not(:empty) { margin-top: 12px; }
+      .status[data-tone="error"] { color: var(--ui-danger); }
+      /* Under the form: three people and a place kept free for you, then two short lines. The faces are placeholder stock portraits (randomuser.me) for the concept: replace them before launch. */
+      .reserve { display: flex; align-items: center; gap: 10px; margin-top: 32px; text-align: left; font: 500 12px/1.25 var(--sans); letter-spacing: 0; }
+      .reserve .people { display: flex; flex: none; }
+      .reserve i { display: grid; place-items: end center; overflow: hidden; width: 32px; height: 32px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
+      .reserve i + i { margin-left: -5px; }
+      .reserve i:nth-child(1) { background: color-mix(in oklch, var(--rose) 55%, var(--card)); }
+      .reserve i:nth-child(2) { background: color-mix(in oklch, var(--straw) 70%, var(--card)); }
+      .reserve i:nth-child(3) { background: color-mix(in oklch, var(--dusk) 75%, var(--card)); }
+      .reserve i:nth-child(4) { place-items: center; background: var(--ink); color: var(--bg); }
+      .reserve img { width: 100%; height: 100%; object-fit: cover; }
+      .reserve i:nth-child(4) svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 
-      /* The lens with three questions floating around it. */
-      .stage { position: relative; width: min(100%, 1080px); margin: 28px auto 0; aspect-ratio: 16 / 9; border-radius: calc(var(--ui-radius-card) * 2); background: var(--photo) center / cover no-repeat, var(--card); }
+      /* Waitlist: a 275px field and the button, 400px together. */
+      form { display: flex; gap: 12px; width: 100%; max-width: 400px; }
+      .field {
+        flex: 1 1 0; min-width: 0; height: 40px; padding: 0 16px; border-radius: 12px; font: 400 15px/20px var(--sans); letter-spacing: 0; color: inherit;
+        background: light-dark(color-mix(in oklch, #5e4a3a 11%, var(--bg)), color-mix(in oklch, var(--ink) 10%, var(--bg))); border: 0;
+      }
+      .field::placeholder { color: var(--muted); }
+      form .btn:disabled { opacity: 0.6; cursor: default; }
+      .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+
+      /* An iPhone showing the daily view, with three questions floating around it: 890 wide, cut off by the bottom of the hero. */
+      .stage {
+        position: relative; overflow: hidden; width: min(100%, 890px); height: 800px; margin-top: 54px; border-radius: 24px 24px 0 0;
+        background:
+          radial-gradient(80% 70% at 12% 22%, color-mix(in oklch, var(--rose) 36%, transparent), transparent 70%),
+          radial-gradient(70% 70% at 92% 8%, color-mix(in oklch, var(--dusk) 44%, transparent), transparent 70%),
+          radial-gradient(75% 60% at 60% 100%, color-mix(in oklch, var(--straw) 55%, transparent), transparent 75%),
+          var(--card);
+      }
+      /* The phone is drawn at 360px and scaled with zoom on small screens. Its screen is a conversation about your own readings,
+         written in HTML with the demo's sample numbers: what asking an assistant connected to Olna looks like. */
+      .phone {
+        --app-bg: light-dark(#ffffff, #1d1923); --app-ink: light-dark(#17141b, #f4f1ee);
+        --app-muted: color-mix(in oklch, var(--app-ink) 56%, var(--app-bg)); --app-fill: color-mix(in oklch, var(--app-ink) 6%, var(--app-bg)); --app-line: color-mix(in oklch, var(--app-ink) 11%, var(--app-bg));
+        position: absolute; left: calc(50% - 180px); top: 20px; width: 360px; padding: 11px; border-radius: 60px; text-align: left;
+        background: #17141b; box-shadow: inset 0 0 0 1.5px #57515e, inset 0 0 0 4px #0c0a0e, 0 40px 80px color-mix(in oklch, var(--plum) 30%, transparent);
+      }
+      .screen { display: flex; flex-direction: column; height: 760px; overflow: hidden; border-radius: 49px; background: var(--app-bg); color: var(--app-ink); font: 400 14px/1.42 var(--sans); letter-spacing: -0.006em; }
+      .screen svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+      .statusbar { position: relative; display: flex; justify-content: space-between; align-items: center; flex: none; height: 50px; padding: 8px 30px 0 38px; font: 600 15px/1 var(--sans); }
+      .statusbar::before { content: ""; position: absolute; left: calc(50% - 50px); top: 11px; width: 100px; height: 29px; border-radius: 20px; background: #000; }
+      .statusbar svg { width: 62px; height: 12px; fill: currentColor; stroke: none; }
+      .chat-head { display: flex; justify-content: space-between; align-items: center; flex: none; padding: 8px 20px 10px; font: 600 15px/20px var(--sans); }
+      .chat-head svg { width: 20px; height: 20px; }
+      .thread { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; padding: 12px 18px 0; }
+      .thread b { font-weight: 600; }
+      .me { align-self: flex-end; max-width: 80%; padding: 9px 14px; border-radius: 19px 19px 5px 19px; background: var(--app-fill); }
+      /* The card in the answer: a name, one figure, and a strip of dots from 1 to 5 with a marker on the figure. */
+      .reading { padding: 16px 16px 13px; border: 1px solid var(--app-line); border-radius: 20px; box-shadow: 0 1px 2px color-mix(in oklch, var(--plum) 4%, transparent), 0 8px 24px color-mix(in oklch, var(--plum) 5%, transparent); }
+      .reading-top { display: flex; justify-content: space-between; align-items: flex-start; font: 500 13px/18px var(--sans); }
+      .tag { padding: 3px 10px; border: 1px solid var(--app-line); border-radius: 1000px; font: 500 11px/16px var(--sans); }
+      .figure { margin-top: -2px; font: 500 24px/28px var(--sans); letter-spacing: -0.03em; }
+      .figure small { margin-left: 3px; font: 500 12px/16px var(--sans); letter-spacing: 0; }
+      .dots { position: relative; height: 16px; margin-top: 24px; background: linear-gradient(90deg, var(--app-line) 12%, var(--straw) 22%, var(--rose) 50%, light-dark(#7a3423, #ffd9c7) 68%, var(--rose) 84%, var(--straw) 94%); mask: radial-gradient(circle, #000 2.3px, transparent 2.8px) 0 0 / calc(100% / 30) 8px; }
+      .marker { position: relative; height: 0; }
+      .marker::before { content: ""; position: absolute; left: calc(72.5% - 5px); top: 9px; width: 10px; height: 7px; background: var(--app-ink); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+      .scale { display: flex; justify-content: space-between; margin-top: 7px; font-size: 10.5px; line-height: 14px; color: var(--app-muted); }
+      /* Where the answer came from: two overlapping badges and a quiet label. */
+      .sources { display: flex; align-items: center; color: var(--app-muted); font-size: 12.5px; line-height: 16px; }
+      .sources i { display: grid; place-items: center; width: 22px; height: 22px; border: 1.5px solid var(--app-bg); border-radius: 50%; background: var(--app-fill); color: var(--app-ink); box-shadow: 0 0 0 1px var(--app-line); }
+      .sources i + i { margin-left: -6px; background: color-mix(in oklch, var(--rose) 26%, var(--app-bg)); }
+      .sources svg { width: 12px; height: 12px; stroke-width: 1.9; }
+      .sources span { margin-left: 8px; }
+      /* The input: an outlined round button and field, a caret before the placeholder, the voice mark at the end. */
+      .composer { display: flex; align-items: center; gap: 8px; flex: none; padding: 10px 14px 14px; }
+      .composer .plus, .composer .box { height: 40px; border: 1px solid var(--app-line); background: var(--app-bg); box-shadow: 0 1px 2px color-mix(in oklch, var(--plum) 5%, transparent), 0 4px 14px color-mix(in oklch, var(--plum) 5%, transparent); }
+      .composer .plus { display: grid; place-items: center; width: 40px; border-radius: 50%; color: var(--app-muted); }
+      .composer .box { display: flex; justify-content: space-between; align-items: center; flex: 1; padding: 0 14px 0 16px; border-radius: 20px; color: var(--app-muted); }
+      .composer .box span { display: flex; align-items: center; }
+      .composer .box span::before { content: ""; width: 1.5px; height: 18px; margin-right: 2px; background: var(--app-ink); }
+      .composer svg { width: 18px; height: 18px; }
+      .homebar { flex: none; width: 124px; height: 4px; margin: auto auto 8px; border-radius: 2px; background: var(--app-ink); }
       .ask {
-        position: absolute; padding: 12px 18px; font: 500 17px/1.3 var(--sans); white-space: nowrap; color: var(--ink);
-        background: color-mix(in oklch, var(--card) 82%, transparent); border: 1px solid var(--line); border-radius: 999px;
-        box-shadow: 0 10px 30px color-mix(in oklch, var(--plum) 12%, transparent); backdrop-filter: blur(14px);
+        position: absolute; z-index: 1; margin: 0; padding: 11px 18px; border-radius: 1000px; white-space: nowrap;
+        font: 400 15px/18px var(--sans); letter-spacing: -0.01em; color: #fff;
+        background: light-dark(rgb(96 88 84 / 0.62), rgb(150 142 150 / 0.42)); backdrop-filter: blur(14px) saturate(1.3); -webkit-backdrop-filter: blur(14px) saturate(1.3);
       }
-      .ask b { font-weight: 600; color: var(--accent); }
-      .ask.a1 { left: 7%; top: 20%; }
-      .ask.a2 { right: 6%; top: 34%; }
-      .ask.a3 { left: 12%; bottom: 17%; }
+      .ask b { font-weight: 600; }
+      .ask.a1 { left: 1%; top: 392px; }
+      .ask.a2 { right: 0.5%; top: 232px; }
+      .ask.a3 { right: 0.5%; top: 596px; }
 
       .p-hero { --photo: url(images/hero.webp); }
       .p-watch { --photo: url(images/watch.webp); }
@@ -187,56 +255,57 @@
         .p-line { --photo: url(images/line-night.webp); }
       }
 
-      /* Four features: a label, a headline, a paragraph and a picture, on alternating sides. */
-      .feature { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 72px; align-items: center; padding-block: 60px; }
-      .feature:first-of-type { padding-top: 130px; }
+      /* Four features, 80px apart: a label with its icon, a headline, a paragraph and a tall picture, on alternating sides. */
+      .features { display: grid; gap: 80px; padding-block: 80px; }
+      .feature { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 100px; align-items: center; min-height: 608px; }
       .feature.flip .pic { order: -1; }
-      .eyebrow { font-size: 15px; font-weight: 600; color: var(--accent); }
-      .feature h2 { margin-top: 14px; font-size: 42px; line-height: 1.06; letter-spacing: calc(-0.03em + var(--serif-track)); text-wrap: balance; }
-      .feature .body { max-width: 440px; margin-top: 18px; font-size: 18px; line-height: 1.5; color: var(--muted); }
-      .pic { display: grid; place-items: center; aspect-ratio: 5 / 4; padding: 9%; border-radius: calc(var(--ui-radius-card) * 1.6); background: var(--photo) center / cover no-repeat, var(--card); }
+      .eyebrow { display: flex; align-items: center; gap: 6px; font: 500 13px/15px var(--sans); letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); }
+      .eyebrow svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+      .feature h2, .feature .copy { margin-top: 16px; }
+      .pic { display: grid; place-items: center; aspect-ratio: 488 / 554; padding: 9%; border-radius: 24px; background: var(--photo) center / cover no-repeat, var(--card); }
       .pic img { width: 100%; border-radius: var(--ui-radius-card); box-shadow: 0 18px 50px color-mix(in oklch, var(--plum) 22%, transparent); }
 
-      /* Why we built Olna */
-      .why { display: flex; flex-direction: column; align-items: center; padding-block: 130px 110px; text-align: center; }
-      .why h2 { font-size: 52px; line-height: 1; letter-spacing: calc(-0.03em + var(--serif-track)); }
-      .why p { max-width: 640px; margin-top: 26px; font: var(--serif-weight) 26px/1.3 var(--serif); font-variation-settings: var(--serif-axes); letter-spacing: -0.015em; text-wrap: pretty; }
-      .why p + p { color: var(--muted-large); }
-      .wide { width: min(100% - 2 * var(--gutter), 1080px); margin-inline: auto; aspect-ratio: 16 / 7; border-radius: calc(var(--ui-radius-card) * 2); background: var(--photo) center / cover no-repeat, var(--card); }
+      /* Why we're building Olna: a rule, 100px of air, then a centred headline and two paragraphs. */
+      .why { display: flex; flex-direction: column; align-items: center; padding-bottom: 66px; text-align: center; }
+      .why::before, .faq::before { content: ""; border-top: 1px solid var(--line); }
+      .why::before { align-self: stretch; margin-bottom: 100px; }
+      .why .copy { max-width: 636px; margin-top: 32px; }
+      .why .copy + .copy { margin-top: 20px; }
+      .wide { width: calc(100% - 2 * var(--gutter)); margin: 0 auto 100px; aspect-ratio: 1060 / 560; border-radius: 24px; background: var(--photo) center / cover no-repeat, var(--card); }
 
-      /* Ask us anything */
-      .faq { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 72px; padding-block: 130px; }
-      .faq h2 { font-size: 42px; line-height: 1.06; letter-spacing: calc(-0.03em + var(--serif-track)); }
-      .faq .intro p { max-width: 320px; margin-top: 16px; color: var(--muted); }
-      .faq .intro .pill { margin-top: 24px; }
-      details { border-top: 1px solid var(--line); }
-      details:last-child { border-bottom: 1px solid var(--line); }
-      summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 68px; padding-block: 14px; font-size: 18px; font-weight: 500; cursor: pointer; list-style: none; }
+      /* Ask us anything: a 384px introduction, 100px, then the questions. */
+      .faq { display: grid; grid-template-columns: 384px minmax(0, 1fr); gap: 100px; padding-bottom: 100px; }
+      .faq::before { grid-column: 1 / -1; }
+      .faq .intro { padding-top: 32px; }
+      .faq .intro .copy { max-width: 304px; margin-top: 24px; }
+      .faq .intro .btn { height: 38px; margin-top: 24px; }
+      .faq .list { padding: 12px; }
+      details { border-bottom: 1px solid var(--line); }
+      details + details { margin-top: 23px; }
+      summary { padding: 16px 16px 24px 0; font: var(--serif-weight) 20px/28px var(--serif); font-variation-settings: var(--serif-axes); letter-spacing: -0.01em; cursor: pointer; list-style: none; }
       summary::-webkit-details-marker { display: none; }
-      summary::after { content: ""; flex: none; width: 11px; height: 11px; margin-right: 4px; border-right: 1.5px solid; border-bottom: 1.5px solid; rotate: 45deg; translate: 0 -3px; transition: rotate var(--hover-duration) var(--spring); }
-      details[open] summary::after { rotate: 225deg; translate: 0 3px; }
-      details p { max-width: 600px; padding-bottom: 22px; color: var(--muted); }
+      details p { max-width: 520px; padding-bottom: 24px; color: var(--muted); }
 
-      /* Waitlist, in the hero */
-      form { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; max-width: 440px; }
-      .field {
-        flex: 1 1 200px; height: 44px; padding: 0 16px; font: 400 15px/20px var(--sans); color: inherit;
-        background: var(--card); border: 1px solid color-mix(in oklch, var(--ink) 46%, var(--bg)); box-shadow: var(--shadow);
+      /* Footer: four narrow columns, then the name and the small print on one line. The page colour runs on into it,
+         and the hero's dawn light comes back up from the bottom edge, so there's no band and no hard line. */
+      footer { position: relative; isolation: isolate; padding: 80px 0 32px; }
+      footer::before {
+        content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+        background:
+          radial-gradient(70% 90% at 0% 100%, color-mix(in oklch, var(--rose) 34%, transparent), transparent 70%),
+          radial-gradient(60% 80% at 100% 100%, color-mix(in oklch, var(--dusk) 40%, transparent), transparent 70%),
+          radial-gradient(50% 60% at 55% 100%, color-mix(in oklch, var(--straw) 40%, transparent), transparent 75%);
+        mask-image: linear-gradient(transparent, #000 75%);
       }
-      .field::placeholder { color: var(--muted); }
-      form .btn { height: 44px; }
-      form .btn:disabled { opacity: 0.6; cursor: default; }
-      .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-      .status { min-height: 20px; margin-top: 10px; font-size: 14px; color: var(--muted); }
-      .status[data-tone="error"] { color: var(--ui-danger); }
-
-      footer { padding: 64px 0 40px; border-top: 1px solid var(--line); font-size: 15px; }
-      .foot { display: grid; grid-template-columns: repeat(3, minmax(0, 180px)); gap: 32px; }
-      .foot h3 { font: 500 14px/20px var(--sans); letter-spacing: 0; color: var(--muted); font-variation-settings: normal; }
-      .foot ul { display: grid; gap: 4px; margin-top: 10px; padding: 0; list-style: none; }
-      .foot a { display: inline-block; padding-block: 3px; font-weight: 500; text-decoration: none; }
-      .wordmark { display: block; margin-top: 56px; font: 600 clamp(120px, 27vw, 330px)/0.8 var(--sans); letter-spacing: -0.07em; color: color-mix(in oklch, var(--ink) 9%, var(--bg)); user-select: none; }
-      .legal { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-top: 36px; font-size: 14px; color: var(--muted); }
+      @media (prefers-color-scheme: dark) { footer::before { opacity: 0.42; } }
+      .foot { display: flex; gap: 10px; padding-block: 20px 125px; }
+      .foot > div { width: 136px; }
+      .foot h3 { font: 500 13px/15px var(--sans); letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted); font-variation-settings: normal; }
+      .foot ul { margin-top: 11px; padding: 0; list-style: none; }
+      .foot a { display: inline-block; padding-block: 5px; font: 500 15px/17px var(--sans); letter-spacing: 0; text-decoration: none; }
+      .bottom { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
+      .wordmark { font: var(--serif-weight) 36px/50px var(--serif); font-variation-settings: var(--serif-axes); letter-spacing: -0.02em; text-decoration: none; }
+      .legal { font: 500 12px/1.1 var(--sans); letter-spacing: 0; text-align: right; }
 
       @media (prefers-reduced-motion: no-preference) {
         .js .enter { opacity: 0; scale: 0.97; translate: 0 8px; }
@@ -249,122 +318,183 @@
         }
       }
 
-      /* Tablet */
+      /* Tablet: 44px margins, smaller type, 100px between sections, the questions under their introduction. */
       @media (max-width: 1199.98px) {
-        :root { --measure: 720px; }
-        .feature { gap: 40px; }
-        .feature h2, .faq h2 { font-size: 34px; }
-        .ask { font-size: 15px; padding: 10px 15px; }
-        .faq { grid-template-columns: 1fr; gap: 40px; }
+        :root { --gutter: 44px; }
+        .hero { padding-top: 119px; }
+        h2 { font-size: 30px; }
+        .lede { max-width: 474px; }
+        .lede, .copy { font-size: 15px; }
+        .stage { height: 608px; }
+        .thread { flex: none; height: 414px; }
+        .ask { font-size: 13px; line-height: 15px; }
+        .ask.a1 { left: 1%; top: 392px; }
+        .ask.a2 { right: 1%; top: 232px; }
+        .ask.a3 { right: 1%; top: 470px; }
+        .features { gap: 100px; padding-block: 100px; }
+        .feature { gap: 44px; min-height: 0; }
+        .eyebrow { font-size: 12px; }
+        .pic { aspect-ratio: 374 / 393; }
+        .why { padding-bottom: 100px; }
+        .why .copy { max-width: 487px; }
+        .wide { aspect-ratio: 812 / 429; }
+        .faq { grid-template-columns: minmax(0, 1fr); gap: 66px; }
+        .faq .intro { display: grid; grid-template-columns: minmax(0, 1fr) 299px; justify-items: start; }
+        .faq .intro h2 { grid-row: span 2; }
+        .faq .intro .copy { margin-top: 0; }
       }
-      /* Phone */
+      /* Phone: 20px margins, one column with the words above each picture, only the mark in the header. */
       @media (max-width: 809.98px) {
-        :root { --gutter: 18px; }
-        .top { grid-template-columns: auto 1fr; padding-top: 18px; }
-        .top nav { display: none; }
-        .hero h1 { margin-top: 52px; }
-        h1 { max-width: 340px; font-size: 44px; letter-spacing: -0.02em; }
-        .lede { font-size: 18px; }
-        .stage { aspect-ratio: 4 / 5; border-radius: var(--ui-radius-card); }
-        .ask { font-size: 14px; padding: 9px 13px; }
-        .ask.a1 { left: 4%; top: 9%; }
-        .ask.a2 { right: 4%; top: auto; bottom: 21%; }
-        .ask.a3 { left: 4%; bottom: 10%; }
-        .feature { grid-template-columns: 1fr; gap: 28px; padding-block: 40px; }
-        .feature:first-of-type { padding-top: 80px; }
+        :root { --gutter: 20px; }
+        .top { display: flex; justify-content: center; height: 84px; }
+        .top nav, .top .navbtn { display: none; }
+        .logo svg { width: 36px; height: 36px; }
+        .hero { padding-top: 100px; }
+        h1 { font-size: 40px; }
+        h2 { font-size: 24px; }
+        .lede { max-width: 311px; }
+        .hero form { margin-top: 34px; max-width: none; }
+        .reserve { margin-top: 20px; }
+        .stage { width: calc(100% + 2 * var(--gutter)); max-width: none; height: 530px; margin-top: 44px; border-radius: 0; }
+        .phone { zoom: 0.75; top: 53px; }
+        .thread { height: 470px; }
+        .ask { padding: 7px 11px; font-size: 12px; line-height: 14px; }
+        .ask.a1 { left: 2%; top: 425px; }
+        .ask.a2 { display: none; }
+        .ask.a3 { right: 2%; top: 12px; }
+        .features { gap: 32px; padding-block: 40px 32px; }
+        .feature { grid-template-columns: minmax(0, 1fr); gap: 32px; }
         .feature .pic, .feature.flip .pic { order: 1; }
-        .feature .body { font-size: 17px; }
-        .why { padding-block: 80px 70px; }
-        .why h2 { font-size: 38px; }
-        .why p { font-size: 22px; }
-        .wide { aspect-ratio: 4 / 3; border-radius: var(--ui-radius-card); }
-        .faq { padding-block: 80px; }
-        .foot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .pic { aspect-ratio: 350 / 366; }
+        .why { align-items: flex-start; padding-bottom: 32px; text-align: left; }
+        .why::before, .faq::before { display: none; }
+        .why .copy { margin-top: 16px; }
+        .wide { margin-bottom: 32px; aspect-ratio: 350 / 384; }
+        .faq { gap: 12px; padding-bottom: 12px; }
+        .faq .intro { display: block; padding: 0 0 24px; }
+        .faq .intro .copy { max-width: none; margin-top: 16px; }
+        .faq .list { margin-inline: -8px; padding-inline: 0; }
+        footer { padding: 52px 0 24px; }
+        .foot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 10px; padding-block: 20px 84px; }
+        .foot > div { width: auto; }
+        .wordmark { font-size: 30px; line-height: 30px; }
+        .legal { max-width: 170px; }
       }
     </style>
   </head>
   <body>
-    <div class="dawn" aria-hidden="true"></div>
-
-    <header class="wrap top enter" data-group="hero">
+    <header class="wrap top">
       <nav aria-label="Main">
         <a href="#overview">Overview</a>
         <a href="#questions">Questions</a>
       </nav>
       <a class="logo" href="/" aria-label="Olna, home">
         <svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M53.6478 32C53.6478 32.9941 54.0881 33.9372 54.8501 34.5756C57.9448 37.1682 59.8083 40.9413 59.986 44.9744C60.1638 49.0076 58.6393 52.93 55.7847 55.7847C52.93 58.6393 49.0076 60.1638 44.9744 59.986C40.9413 59.8083 37.1682 57.9448 34.5756 54.8501C33.9372 54.0881 32.9941 53.6478 32 53.6478C31.0059 53.6478 30.0628 54.0881 29.4244 54.8501C26.8318 57.9448 23.0587 59.8083 19.0256 59.986C14.9924 60.1638 11.07 58.6393 8.2153 55.7847C5.3607 52.93 3.8362 49.0076 4.014 44.9744C4.1917 40.9413 6.0552 37.1682 9.1499 34.5756C9.9119 33.9372 10.3522 32.9941 10.3522 32C10.3522 31.0059 9.9119 30.0628 9.1499 29.4244C6.0552 26.8318 4.1917 23.0587 4.014 19.0256C3.8362 14.9924 5.3607 11.07 8.2153 8.2153C11.07 5.3607 14.9924 3.8362 19.0256 4.014C23.0587 4.1917 26.8318 6.0552 29.4244 9.1499C30.0628 9.9119 31.0059 10.3522 32 10.3522C32.9941 10.3522 33.9372 9.9119 34.5756 9.1499C37.1682 6.0552 40.9413 4.1917 44.9744 4.014C49.0076 3.8362 52.93 5.3607 55.7847 8.2153C58.6393 11.07 60.1638 14.9924 59.986 19.0256C59.8083 23.0587 57.9448 26.8318 54.8501 29.4244C54.0881 30.0628 53.6478 31.0059 53.6478 32ZM19.4 29.928C21.64 29.928 22.424 28.864 23.572 27.436C24.608 26.148 25.728 24.636 27.884 24.636C31.496 24.636 32.84 27.968 33.96 31.328C34.8 33.848 35.388 35.22 36.116 35.22C36.648 35.22 37.124 34.604 37.796 33.764C39.196 32.014 40.904 29.928 44.6 29.928C45.7444 29.928 46.672 30.8556 46.672 32C46.672 33.1444 45.7444 34.072 44.6 34.072C42.36 34.072 41.576 35.136 40.428 36.564C39.392 37.852 38.272 39.364 36.116 39.364C32.504 39.364 31.16 36.032 30.04 32.672C29.2 30.152 28.612 28.78 27.884 28.78C27.352 28.78 26.876 29.396 26.204 30.236C24.804 31.986 23.096 34.072 19.4 34.072C18.2556 34.072 17.328 33.1444 17.328 32C17.328 30.8556 18.2556 29.928 19.4 29.928Z"/></svg>
-        Olna
       </a>
-      <a class="btn" href="#start">Join waitlist</a>
+      <a class="navbtn" href="#start">Join waitlist</a>
     </header>
 
     <main>
       <section class="wrap hero" id="start">
+        <div class="dawn" aria-hidden="true"></div>
         <div class="hero-text enter" data-group="hero">
           <h1>Olna is your lifelong health memory</h1>
           <p class="lede">What you notice, what your doctors learn and what your watch measures, all in one place. One history you can look back on and take with you.</p>
-          <div class="actions">
-            <form id="waitlist" novalidate>
-              <label class="hp" aria-hidden="true">
-                Website <input type="text" name="website" tabindex="-1" autocomplete="off" />
-              </label>
-              <input class="field" type="email" name="email" placeholder="Enter email" aria-label="Email address" autocomplete="email" required />
-              <button class="btn" type="submit">Join waitlist</button>
-            </form>
-          </div>
+          <form id="waitlist" novalidate>
+            <label class="hp" aria-hidden="true">
+              Website <input type="text" name="website" tabindex="-1" autocomplete="off" />
+            </label>
+            <input class="field" type="email" name="email" placeholder="Enter email" aria-label="Email address" autocomplete="email" required />
+            <button class="btn" type="submit">Join waitlist</button>
+          </form>
           <p class="status" id="waitlist-status" role="status" aria-live="polite"></p>
-          <p class="reserve">Reserve your spot for the version you don’t have to host yourself.</p>
+          <p class="reserve"><span class="people" aria-hidden="true"><i><img src="images/avatar-men-32.jpg" alt="" width="32" height="32" loading="lazy" /></i><i><img src="images/avatar-women-44.jpg" alt="" width="32" height="32" loading="lazy" /></i><i><img src="images/avatar-men-75.jpg" alt="" width="32" height="32" loading="lazy" /></i><i><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></i></span><span>Reserve your spot.<br />We’ll write when it’s ready to try.</span></p>
         </div>
 
-        <figure class="stage p-hero enter" aria-label="Three questions people ask Olna, around a glass lens holding one steady line.">
-          <p class="ask a1">Do I feel better after a <b>lunch walk</b>?</p>
-          <p class="ask a2">How’s my <b>sleep</b> this week?</p>
+        <figure class="stage enter" aria-label="Asking about your own health history on an iPhone, with three example questions.">
+          <div class="phone" role="img" aria-label="A conversation on an iPhone, with made-up numbers. Question: Do I feel better on days I walk at lunch? Answer: a little, yes. On the 11 days you walked this month you rated your afternoon 3.9 out of 5, and 3.2 on the other days. You’d also slept longer before most of those walks, so sleep may be part of it. Want to walk every day next week and compare?">
+            <div class="screen" aria-hidden="true">
+              <div class="statusbar">
+                <span>9:41</span>
+                <svg viewBox="0 0 62 12"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="4.5" y="5.5" width="3" height="6.5" rx="1"/><rect x="9" y="3" width="3" height="9" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/><path d="M29 2.2a8.6 8.6 0 0 1 6 2.4l-1.1 1.2a7 7 0 0 0-9.8 0L23 4.6a8.6 8.6 0 0 1 6-2.4Zm0 3.4c1.4 0 2.6.5 3.6 1.4l-1.1 1.2a3.6 3.6 0 0 0-5 0l-1.1-1.2a5.2 5.2 0 0 1 3.6-1.4Zm0 3.3c.6 0 1.1.2 1.5.6L29 11.2l-1.5-1.7c.4-.4.9-.6 1.500-.6Z"/><rect x="40.5" y="0.5" width="18" height="11" rx="3" fill="none" stroke="currentColor" opacity="0.4"/><rect x="42" y="2" width="15" height="8" rx="1.7"/><rect x="59.5" y="4" width="1.5" height="4" rx="0.75" opacity="0.4"/></svg>
+              </div>
+              <div class="chat-head">
+                <svg viewBox="0 0 24 24"><path d="M4 8h16M4 16h10"/></svg>
+                <span>Olna</span>
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+              </div>
+              <div class="thread">
+                <p class="me">Do I feel better on days I walk at lunch?</p>
+                <p>A little, yes. On the 11 days you walked this month you rated your afternoon <b>3.9</b> out of 5. On the other days, 3.2.</p>
+                <div class="reading">
+                  <div class="reading-top"><span>Afternoon energy</span><span class="tag">+0.7 with a walk</span></div>
+                  <p class="figure">3.9<small>/ 5</small></p>
+                  <div class="marker"></div>
+                  <div class="dots"></div>
+                  <div class="scale"><span>1</span><span>5</span></div>
+                </div>
+                <p>You’d also slept longer before most of those walks, so sleep may be part of it. Want to walk every day next week and compare?</p>
+                <div class="sources">
+                  <i><svg viewBox="0 0 24 24"><rect x="7" y="6" width="10" height="12" rx="3"/><path d="M9.5 6 10 2.5h4l.5 3.5M9.5 18l.5 3.5h4l.5-3.5"/></svg></i>
+                  <i><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1Z"/></svg></i>
+                  <span>Watch and notes</span>
+                </div>
+              </div>
+              <div class="composer">
+                <span class="plus"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></span>
+                <span class="box"><span>Ask anything</span><svg viewBox="0 0 24 24"><path d="M5 10v4M8.5 7v10M12 4v16M15.5 7v10M19 10v4"/></svg></span>
+              </div>
+              <div class="homebar"></div>
+            </div>
+          </div>
+          <p class="ask a1">Has my <b>resting heart rate</b> changed?</p>
+          <p class="ask a2">Has the nurse confirmed <b>Thursday</b>?</p>
           <p class="ask a3">What’s changed since I saw my <b>GP</b>?</p>
         </figure>
       </section>
 
-      <div id="overview">
+      <div class="features" id="overview">
         <section class="wrap feature">
           <div>
-            <p class="eyebrow">Connect</p>
-            <h2>Your health readings in one place.</h2>
-            <p class="body">Olna brings Apple Health and Fitbit together today, and keeps the source of every reading. When you change watches, your history comes with you instead of starting over.</p>
+            <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="6.5" r="2.5"/><circle cx="6" cy="17" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M10.7 8.7 7.3 14.8M13.3 8.7l3.4 6.1M8.5 17h7"/></svg>Remember</p>
+            <h2>One history, from everything you notice.</h2>
+            <p class="copy">Olna brings together what you notice in everyday life, what your doctors learn and, if you wear a watch, what it measures. A note about a walk and how you felt afterwards is enough to start. A watch should only save you some typing.</p>
+          </div>
+          <div class="pic p-line" role="img" aria-label="One steady line: your health history."></div>
+        </section>
+
+        <section class="wrap feature flip">
+          <div>
+            <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 18h5M10.5 21h3M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z"/></svg>Understand</p>
+            <h2>A real change, or just a new watch?</h2>
+            <p class="copy">Has your resting heart rate changed since last year, or does your new watch measure it differently? Olna should compare each change with what’s normal for you, and let you trace every answer back to the records behind it.</p>
           </div>
           <div class="pic p-watch" role="img" aria-label="The same line inside a watch."></div>
         </section>
 
-        <section class="wrap feature flip">
-          <div>
-            <p class="eyebrow">Explain</p>
-            <h2>Compared with what’s normal for you.</h2>
-            <p class="body">A new watch that measures differently shouldn’t look like a change in your health. Olna starts a new baseline when the method changes, and shows the evidence behind a conclusion instead of claiming a cause.</p>
-          </div>
-          <div class="pic p-line" role="img" aria-label="One steady line."></div>
-        </section>
-
         <section class="wrap feature">
           <div>
-            <p class="eyebrow">Visualize</p>
-            <h2>Four pillars, one daily briefing.</h2>
-            <p class="body">You shouldn’t have to make a hobby of tracking your health. Each morning Olna shows sleep, cardio, strength and recovery on one page, with what to focus on today.</p>
+            <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v16h16M8 16v-4M12 16V8M16 16v-6"/></svg>Try and learn</p>
+            <h2>Try something, then see whether it helped.</h2>
+            <p class="copy">You want more energy in the afternoon. What could you try this week, and how will you know if it helps? Olna should link what you planned, what you did and how you felt afterwards, and tell you when the evidence is too thin to say.</p>
           </div>
-          <div class="pic p-app"><img src="images/briefing.png" width="658" height="244" alt="Olna’s daily view with sample data: sleep 6h34 a night, cardio 117 minutes in 7 days, strength 1 day, recovery 56 ms." /></div>
+          <div class="pic p-phone" role="img" aria-label="The same line inside a phone."></div>
         </section>
 
         <section class="wrap feature flip">
           <div>
-            <p class="eyebrow">Keep &amp; share</p>
-            <h2>Yours to keep, yours to share.</h2>
-            <p class="body">Your archive runs on a server you choose and exports whenever you want. Connect an AI assistant to ask questions about it. You approve each one by name and can revoke it.</p>
+            <p class="eyebrow"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg>Follow through</p>
+            <h2>Care that happens as agreed.</h2>
+            <p class="copy">You’re going home from hospital a day early. Has the nurse agreed to come a day early too? Olna should show what’s agreed, what’s still open and who will follow up. Your daughter should be able to arrange your rides without seeing your diagnosis.</p>
           </div>
-          <div class="pic p-phone" role="img" aria-label="The same line inside a phone."></div>
+          <div class="pic p-app" role="img" aria-label="The same line inside a window."></div>
         </section>
       </div>
 
       <section class="wrap why" aria-labelledby="why">
         <h2 id="why">Why we’re building Olna</h2>
-        <p>Your watch can tell you how far you walked this morning. Only you know it’s the first time you’ve made it to the end of the street since you came home from hospital.</p>
-        <p>We want everyone to have more years of good health. Olna is there to help you see what’s changed, decide what to try next and look back to see whether it helped.</p>
+        <p class="copy">Your watch can tell you how far you walked this morning. Only you know it’s the first time you’ve made it to the end of the street since you came home from hospital.</p>
+        <p class="copy">We want everyone to have more years of good health. Olna should help you see what’s changed, decide what to try next and look back to see whether it helped. That history belongs to you: share just the parts you choose, and take it all with you.</p>
       </section>
 
       <figure class="wide p-hero" role="img" aria-label="A glass lens around a single steady line: the line is your health history."></figure>
@@ -372,29 +502,29 @@
       <section class="wrap faq" id="questions">
         <div class="intro">
           <h2>Ask us anything</h2>
-          <p>Have more questions or need support? Open an issue and we’ll be happy to help.</p>
-          <a class="pill" href="https://github.com/LaurensKersbergen/hale/issues">Ask on GitHub</a>
+          <p class="copy">Have more questions or need support? Open an issue and we’ll be happy to help.</p>
+          <a class="btn" href="https://github.com/LaurensKersbergen/hale/issues">Ask on GitHub</a>
         </div>
-        <div>
+        <div class="list">
           <details>
             <summary>Why use Olna?</summary>
-            <p>To keep one health history that outlives any single watch, app or assistant, and to see what’s changed over time. Olna doesn’t diagnose or give medical advice.</p>
+            <p>To understand what’s changing, try something that fits your life and see whether it helps, without making a hobby of tracking your health. Olna doesn’t diagnose or give medical advice.</p>
           </details>
           <details>
-            <summary>What does Olna work with?</summary>
-            <p>Today: Apple Health through the iPhone app, Fitbit, and AI assistants that support the Model Context Protocol. It doesn’t connect to hospital or GP records yet.</p>
+            <summary>Do I need a watch or a tracker?</summary>
+            <p>No. We’re starting with people who rarely check their watch data and people who don’t own a tracker. A note about what you did and how you felt afterwards should be enough.</p>
           </details>
           <details>
-            <summary>Is Olna private and secure?</summary>
-            <p>Your readings live on the server you pair with, in a separate database per person. Whoever runs and hosts that server can read the files, and an approved assistant can read your archive until you revoke it.</p>
+            <summary>Can Olna tell me what’s causing a change?</summary>
+            <p>It should show you a pattern, the days behind it and where the evidence is too thin to tell. A pattern alone can’t establish a cause. Olna can point out a gap and draft a question; you and the people caring for you decide what to do.</p>
           </details>
           <details>
-            <summary>How do I try Olna and what does it cost?</summary>
-            <p>Olna is open source and free to run on your own server today. The iPhone app isn’t in the App Store yet, so you build it once with Xcode. We haven’t set a price for a hosted version. Join the waitlist to hear when there is one.</p>
+            <summary>Who can see my history?</summary>
+            <p>It belongs to you. We’re building Olna so you can share just the parts you choose with the people and AI assistants you trust, see who received what, and take it all with you if you change doctors, move countries or leave Olna. We won’t sell personal histories.</p>
           </details>
           <details>
-            <summary>What happens if I stop using Olna?</summary>
-            <p>You export your history and take it with you. It’s your archive, on your server.</p>
+            <summary>Who is Olna for first, and what will it cost?</summary>
+            <p>We’re starting in two places: people looking for an everyday change worth sticking with, and families in the Netherlands arranging care at home after a hospital stay. We haven’t set a price. We mean to keep core care coordination free for patients and families.</p>
           </details>
         </div>
       </section>
@@ -425,8 +555,10 @@
             </ul>
           </div>
         </div>
-        <span class="wordmark" aria-hidden="true">olna</span>
-        <p class="legal"><span>© <span data-year>2026</span> Olna, formerly Hale</span><span>Not a medical device. No cookies on this page.</span></p>
+        <div class="bottom">
+          <a class="wordmark" href="/" aria-label="Olna, home">olna</a>
+          <p class="legal">© <span data-year>2026</span> Olna Health, Inc. All rights reserved.</p>
+        </div>
       </div>
     </footer>
 
