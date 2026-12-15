@@ -3,38 +3,48 @@
 {{kit.version}} · {{kit.dateWords}}. {{GEN}}
 Start with AGENTS.md. Paths below are relative to the kit root.
 
+## The promise
+
+**{{S.idea.lines.0}}** {{S.idea.lines.1}}
+
+The [product vision]({{S.positioning.source}}) is the source of direction. [Hale’s README]({{product.repository}}#readme) describes the product. {{S.positioning.today}} {{S.positioning.direction}}
+
+{{md.audiences}}
+
+{{md.principles}}
+
+{{S.positioning.avoid}}
+
 ## Identity
 
 {{name.origin}} Pronounced **{{name.say}}**. {{name.writing}} {{name.product}} See [name and clearance notes](name-check.md) before commissioning public work.
 
 {{S.mark.description}} {{S.mark.usage.minSizeText}} {{S.mark.usage.clearSpaceText}}
 
-Regular: {{mark.stroke}} on {{mark.grid}}. Compact: {{mark.compact.stroke}} on {{mark.grid}}. {{S.mark.line}}
-
-`{{S.mark.formula}}`. {{S.mark.radiusRule}} {{md.donts}}.
+Regular and compact share a {{mark.grid}}-unit grid and a half-width of {{mark.outerRadius}}. {{S.mark.construction}} The compact cut only opens the counter. Use `brand.json` → `mark.path` or `mark.compact.path` with `fill-rule="evenodd"`. {{md.donts}}.
 
 {{S.wordmark.note}} {{S.lockup.note}}
 
 {{S.appIcon.note}} {{S.favicon.note}}
 
-## A hello, then the facts
+## Throughline
 
-{{S.voice.principle}} {{S.character.origin}} Every Daybreak pose uses `dot.path` from `src/wordmark.json`. Only the illustration enlarges the dot. The mark and the lettering stay intact.
+{{S.character.origin}} {{S.character.use}} {{S.artwork.use}}
 
-- **Invitation:** `assets/letter-dawn.svg` and `assets/letter-night.svg`. The envelope tilts, the seal stays upright.
-- **Daybreak:** {{S.character.states.0.title}} for the invitation, {{S.character.states.1.title}} for opening the sample, {{S.character.states.2.title}} for the dark theme. Use the matching `assets/daybreak-*.svg` or transparent PNG. {{S.character.use}}
-- **Motion:** {{S.character.motion}} Use `--basie-motion-rise` with a fast start and gentle stop. In the guide, the horizon clips the moving layer. [The standalone note](../examples/morning.html) works without script.
-- **Partners:** use `assets/powered-by-basie-ink.svg` or `assets/powered-by-basie-milk.svg` from {{S.attribution.minWidthPx}}px. For a connection action, write “{{S.voice.partner.action}}”. {{S.voice.partner.use}} See [the integration example](../examples/integration.html).
+- **Film:** lens → watch → phone → app → line alone → lens. {{S.character.motion}} Duration {{art.durationMs}} ms at {{art.fps}} fps. The beat with no glass matters: the person can leave Basie too.
+- **Framing:** use a 16:9 master at its natural ratio. If cropping for phones keep the middle square intact, including the entire app window and the wordmark. No parallax, pulsing or device-dependent colour changes.
+- **Accessible playback:** copy the figure in [the introduction](../examples/headline.html) with `examples/throughline.js` and `examples/basie.css`. Use the still poster until the viewer presses play. The silent film has no spoken information. Text alternative: “{{S.character.alt}}”
+- **Stills:** `brand.json` → `character.states` lists times and files for both palettes. For decks, the [Dawn](../examples/cover.html) and [Night](../examples/glass-cover.html) covers export at 1200 × 630. Use the transparent PNG for artwork without the wordmark. Never stretch or recolour a render.
 
-The personal note and partner example are two ways to read `brand.json` → `demo`. The excerpt is plain language, not an MCP response format. {{S.voice.partner.scope}} {{S.voice.partner.revoke}}
+[Design research](../reports/How%20playful%20AI%20brands%20work.md) describes the references and what makes the character Basie’s.
 
-[Design research](../reports/How%20playful%20AI%20brands%20work.md) explains how the work of HeyClicky, OpenTag, Poke and Puff informed these choices.
+## A result you can take with you
 
-## Editorial art
+{{demo.note}} {{demo.comparison}} In the [personal example](../examples/morning.html): “{{answer}}” {{demo.coverage}}. [Recompute it](../examples/builder.html) with `node examples/review.mjs` and `examples/record.json`. It must give the same result without a server, assistant or Basie installation.
 
-{{S.artwork.use}} Pair the supplied `basie-glass` button from `examples/headline.html` with `examples/dayglass.js`. Keep the 880px poster and canvas in the same square. The {{S.artwork.columns}} × {{S.artwork.rows}} sheet holds equally spaced angles in reading order, with the resting view at the centre. Map drags to those angles directly. The sheet loads on mouse hover or first use. A vertical swipe scrolls the page without fetching it.
+For partners, use `assets/powered-by-basie-ink.svg` or `assets/powered-by-basie-milk.svg` from {{S.attribution.minWidthPx}}px. {{S.voice.partner.use}} The [team example](../examples/integration.html) is a proposed summary-only request, not an available permission. {{S.voice.partner.scope}} {{S.voice.partner.revoke}}
 
-Use the standalone turn WebP in a deck where you control playback, not as an autoplaying background. Shore images are full-bleed editorial backdrops; keep words on an opaque surface. The [letter cover](../examples/cover.html) and [glass cover](../examples/glass-cover.html) each export at 1200 × 630.
+For a future prototype: “{{demo.runner}}” {{demo.rule}}
 
 ## Colour
 

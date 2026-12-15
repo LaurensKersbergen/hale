@@ -35,7 +35,7 @@ def archive(target, folder, paths, extras=None):
                 info = ZipInfo(f"{folder}/{name}", (DATE.year, DATE.month, DATE.day, 0, 0, 0))
                 info.create_system = 3
                 info.external_attr = (0o100755 if name == LAUNCHER else 0o100644) << 16
-                compressed = name.endswith((".webp", ".png", ".woff2", ".zip"))
+                compressed = name.endswith((".webp", ".mp4", ".png", ".woff2", ".zip"))
                 info.compress_type = ZIP_STORED if compressed else ZIP_DEFLATED
                 out.writestr(info, extras[name] if name in extras else (ROOT / name).read_bytes())
         with ZipFile(temp) as saved:
@@ -49,11 +49,15 @@ def archive(target, folder, paths, extras=None):
 
 
 def design_pack():
-    skip = {BRAND["artwork"]["frames"], BRAND["mark"]["master"]["file"]}
-    paths = [p for p in FILES if p not in skip and (
+    # The master is identical to mark-ink.svg. Keep one copy in the design download.
+    paths = [p for p in FILES if p != BRAND["mark"]["master"]["file"] and (
         p.startswith(("assets/", "fonts/")) or p in {"tokens/tokens.json", "tokens/fonts.css", "tokens/tokens.css"}
     )]
+    art = BRAND["artwork"]
     note = f"""Basie · {BRAND['kit']['version']} · Design exports
+
+{BRAND['idea']['line']['text']}
+{BRAND['character']['origin']}
 
 {BRAND['name']['origin']} Say {BRAND['name']['say']}.
 {BRAND['name']['writing']}
@@ -64,25 +68,30 @@ Light backgrounds: ink. Dark backgrounds: milk. Keep a quarter of the
 mark's box height clear on all sides. Use the compact mark at 16–23px
 and regular from 24px. Keep the supplied lettering and dot together.
 Minimum widths: {BRAND['lockup']['minWidthPx']}px for the lockup, {BRAND['attribution']['minWidthPx']}px for the partner credit.
-SVGs named current require inline use for currentColor. Pillar symbols
-take the same colour as their label. App tiles for iOS are square PNGs.
-Do not resize the mark differently on Dawn and Night.
+Keep fill-rule="evenodd" so the opening stays transparent. Inline the
+currentColor SVGs. Keep each symbol with its label. Use the square PNGs
+for the app and rounded SVGs for previews. Only the field changes between
+Dawn and Night; never resize the lens independently.
 
 For web projects keep fonts/ and tokens/ side by side. Headlines:
 {BRAND['type']['headline']['name']} {BRAND['type']['headline']['weight']}, with true italic. Text, UI and numbers: Geist.
 Licence texts accompany the WOFF2 files. Import assets/basie.ase for the
 swatches, or use tokens/tokens.json for exact values and roles.
 
-Daybreak is the dot above the i, illustrated as a sunrise. Choose Dawn
-for an invitation, Hello for the opened note and Night for the dark theme.
-Keep the character away from results, permissions and partner credits.
-The two share PNGs are 1200 × 630. Dayglass and Shore are illustrations,
-not logos. Show dayglass.webp by default. Play the turn only on request
-and respect reduced motion.
+Throughline · {art['durationMs'] // 1000} seconds · silent 1080p · {art['fps']} fps
+Dawn:  {art['dawn']['poster']} + {art['dawn']['film']}
+Night: {art['night']['poster']} + {art['night']['film']}
+{BRAND['character']['motion']}
+{art['use']}
+The PNGs for covers are {art['dawn']['print']} and {art['night']['print']}.
+The cutout is {art['lens']}. The social covers are assets/share.png
+(Dawn) and assets/share-glass.png (Night), both 1200 × 630.
+
 Use the full basie-brand-kit, not these exports alone, for Codex or Claude.
 """
     archive(ROOT / PACK, "basie-assets", paths, {"README.txt": note.encode()})
-    hashes = {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in [*paths, PACK, "scripts/package.py"]}
+    inputs = [*paths, PACK, "scripts/package.py", "src/brand.source.json"]
+    hashes = {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in inputs}
     (ROOT / RECEIPT).write_text(json.dumps({"sha256": hashes}, indent=2) + "\n")
 
 

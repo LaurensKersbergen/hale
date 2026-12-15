@@ -11,10 +11,10 @@
 // Plain Node 22 or newer, no dependencies. The app icon PNGs are made by scripts/render-png.mjs.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { daybreak, letter } from '../src/daybreak.mjs';
+import { compare } from '../examples/review.mjs';
 import {
   ROOT, read, readJson, loadTokens, colour, over, rgbToHex, pairRatio, oklch,
-  markPath, esc, fill, fillDeep,
+  markPaths, esc, fill, fillDeep,
 } from './lib.mjs';
 
 const checkOnly = process.argv.includes('--check');
@@ -30,7 +30,7 @@ const colourNames = Object.keys(T.raw.color).filter((k) => !k.startsWith('$'));
 const roleNames = Object.keys(T.raw.role.light).filter((k) => !k.startsWith('$'));
 const hex = Object.fromEntries(colourNames.map((n) => [n, T.value(`color.${n}`).hex]));
 const mainPaints = ['rose', 'straw', 'dusk', 'milk', 'ink'];
-const supportingPaints = ['ember', 'apricot', 'icon-mid', 'card', 'night-card', 'night'];
+const supportingPaints = ['sun', 'coral', 'icon-mid', 'ember', 'apricot', 'card', 'night-card', 'night'];
 const paintNames = { 'icon-mid': 'Orchid', 'night-card': 'Plum', card: 'Paper' };
 const paintName = (n) => paintNames[n] || n[0].toUpperCase() + n.slice(1);
 const faceKeys = Object.keys(T.raw.face).filter((k) => !k.startsWith('$'));
@@ -95,7 +95,7 @@ const M = S.mark;
 // Keep the root URL and exported filenames stable, but give each release
 // its own cache entries (also on a plain static server). Leave #ids alone.
 const versioned = (path) => `${path}?v=${encodeURIComponent(S.kit.version)}`;
-const page = (markup) => markup.replace(/\b(href|src|data-frames)="([^":?#]+)"/g,
+const page = (markup) => markup.replace(/\b(href|src|poster|data-dawn|data-night)="([^":?#]+)"/g,
   (_, attr, path) => `${attr}="${versioned(path)}"`);
 
 /* ---------- Contrast ---------- */
@@ -275,10 +275,10 @@ ${mapping.map((m) => `  /* ${m.comment}${m.changed ? ` Today: ${m.today}.` : ''}
 
 /* ---------- assets ---------- */
 
-const dMark = markPath(M);
+const regular = markPaths(M);
+const small = markPaths({ ...M, ...M.compact });
 const n2 = (v) => String(+v.toFixed(2));
 const L = S.lockup;
-const compact = { ...M, ...M.compact }, master = { ...M, ...M.master };
 if (W.text !== S.name.value || W.text !== Object.keys(W.letters).join('')) throw new Error('Check the wordmark lettering against the name');
 if (`${credit.text} ${W.text}` !== S.voice.partner.label) throw new Error('Check the attribution outline against the partner label');
 const textX = M.grid + L.gap;
@@ -288,20 +288,15 @@ const wordTransform = `translate(${textX} ${L.top})`;
 const letters = Object.values(W.letters).map((d) => `<path d="${d}"/>`).join('') +
   `<path d="${W.dot.path}" transform="${W.dot.place}"/>`;
 const svg = (box, body, title = S.name.value) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${box}"><title>${esc(title)}</title>${body}</svg>\n`;
-const outline = (m, color) => `<path d="${markPath(m)}" fill="none" stroke="${color}" stroke-width="${m.stroke}" stroke-linejoin="round"/>`;
-const svgMark = (color, m = M) => svg(`${m.grid} ${m.grid}`, outline(m, color));
+const outline = (color, cut = regular) => `<path d="${cut.path}" fill="${color}" fill-rule="evenodd"/>`;
+const svgMark = (color, cut) => svg(`${M.grid} ${M.grid}`, outline(color, cut));
 const svgWord = (color) => svg(`${W.width} ${W.height}`, `<g fill="${color}">${letters}</g>`);
-const lockup = (color) => `${outline(M, color)}<g fill="${color}" transform="${wordTransform}">${letters}</g>`;
+const lockup = (color) => `${outline(color)}<g fill="${color}" transform="${wordTransform}">${letters}</g>`;
 const svgLockup = (color) => svg(`${lockupW} ${M.grid}`, lockup(color));
 const svgCredit = (color) => svg(`${creditW} ${M.grid}`,
   `<path d="${credit.path}" fill="${color}"/><g transform="translate(${credit.lockupX} 0)">${lockup(color)}</g>`, S.voice.partner.label);
 const symbol = (key) => svg(`${symbols.grid} ${symbols.grid}`, `<path d="${symbols.paths[key]}" fill="none" stroke="currentColor" stroke-width="${symbols.stroke}" stroke-linecap="round" stroke-linejoin="round"/>`, key);
 
-// A tile with the mark in the middle. The mark is drawn at its own stroke, then scaled about the centre.
-function tile({ stroke, markScale, cornerPct }, { round, fillAttr, defs = '', line, cut = M }) {
-  const g = M.grid, off = n2(g * (1 - markScale) / 2), rx = round ? ` rx="${n2(g * cornerPct / 100)}"` : '';
-  return svg(`${g} ${g}`, `${defs}<rect width="${g}" height="${g}"${rx} fill="${fillAttr}"/><path d="${markPath(cut, stroke)}" fill="none" stroke="${line}" stroke-width="${stroke}" stroke-linejoin="round" transform="translate(${off} ${off}) scale(${markScale})"/>`);
-}
 // A CSS angle (0 = up, clockwise) as the two ends of an SVG gradient on a square.
 const gradient = (key) => ({
   angleDeg: T.ext(`gradient.${key}`).angleDeg,
@@ -315,18 +310,33 @@ function gradientDefs(key) {
   const stops = paint.stops.map((s) => `<stop offset="${s.position}" stop-color="${s.hex}"/>`).join('');
   return `<defs><linearGradient id="${key}" x1="${f(0.5 - dx * half)}" y1="${f(0.5 - dy * half)}" x2="${f(0.5 + dx * half)}" y2="${f(0.5 + dy * half)}">${stops}</linearGradient></defs>`;
 }
-const icon = (round, key = 'icon') => tile(S.appIcon, {
-  round, fillAttr: `url(#${key})`, defs: gradientDefs(key), line: hex[S.appIcon[key === 'night' ? 'dark' : 'light']],
-});
+// The field is the only difference between the two tiles. A softly
+// feathered rim lives inside the silhouette; the central ink stays sharp.
+function icon(round, key = 'icon') {
+  const { markScale, cornerPct } = S.appIcon;
+  const g = M.grid, off = n2(g * (1-markScale)/2);
+  const rx = round ? ` rx="${n2(g*cornerPct/100)}"` : '';
+  return svg(`${g} ${g}`, `${gradientDefs(key)}${gradientDefs('lens')}<defs>
+<filter id="soft" x="-50%" width="200%" y="-50%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.7"/></filter>
+<clipPath id="edge"><path d="${regular.lens}"/></clipPath>
+<linearGradient id="rim" x1="0" y1="0" x2="0.25" y2="1"><stop stop-color="${hex.white}"/><stop offset="0.56" stop-color="${hex.milk}"/><stop offset="1" stop-color="${hex['icon-mid']}"/></linearGradient>
+</defs><rect width="${g}" height="${g}"${rx} fill="url(#${key})"/>
+<g transform="translate(${off} ${off}) scale(${markScale})">
+<path d="${regular.lens}" transform="translate(0 1)" fill="${hex.ink}" opacity=".28" filter="url(#soft)"/>
+<path d="${regular.lens}" fill="url(#lens)" stroke="url(#rim)" stroke-width="1.5"/>
+<g clip-path="url(#edge)"><path d="${regular.lens}" fill="none" stroke="${hex.white}" stroke-width="6.5" filter="url(#soft)"/></g>
+<path d="${regular.lens}" fill="none" stroke="url(#rim)" stroke-width="1.05"/>
+<path d="${regular.trace}" fill="${hex.ink}"/></g>`);
+}
 
 const assets = {
-  [M.master.file]: svgMark(hex.ink, master),
+  'assets/mark-master.svg': svgMark(hex.ink),
   'assets/mark-white.svg': svgMark(hex.white),
   'assets/app-icon.svg': icon(true),
   'assets/app-icon-square.svg': icon(false),
   'assets/app-icon-night.svg': icon(true, 'night'),
   'assets/app-icon-night-square.svg': icon(false, 'night'),
-  'assets/favicon.svg': tile({ ...S.favicon, stroke: compact.stroke }, { round: true, fillAttr: hex.ink, line: hex.milk, cut: compact }),
+  'assets/favicon.svg': svg(`${M.grid} ${M.grid}`, `<path d="${small.lens}" fill="${hex.sun}"/><path d="${small.trace}" fill="${hex.ink}"/>`),
 };
 // Adobe Swatch Exchange v1, one named process RGB block per visible swatch.
 function swatchBook() {
@@ -350,30 +360,17 @@ function swatchBook() {
 }
 for (const [name, c] of Object.entries({ ink: hex.ink, milk: hex.milk, current: 'currentColor' })) {
   assets[`assets/mark-${name}.svg`] = svgMark(c);
-  assets[`assets/mark-compact-${name}.svg`] = svgMark(c, compact);
+  assets[`assets/mark-compact-${name}.svg`] = svgMark(c, small);
   assets[`assets/wordmark-${name}.svg`] = svgWord(c);
   assets[`assets/lockup-${name}.svg`] = svgLockup(c);
   assets[`assets/powered-by-basie-${name}.svg`] = svgCredit(c);
 }
 for (const key of Object.keys(symbols.paths)) assets[`assets/pillar-${key}.svg`] = symbol(key);
-const illustrations = [];
-function illustration(id, width, height, body, title) {
-  const source = `assets/${id}.svg`;
-  assets[source] = svg(`${width} ${height}`, body, `Basie · ${title}`);
-  illustrations.push({ source, path: `assets/${id}.png`, width: width * 3, height: height * 3, transparent: true });
-}
-const states = S.character.states.map(({ id, title, use }) => {
-  illustration(`daybreak-${id}`, 500, 300, daybreak(hex, W.dot.path, id), `Daybreak · ${title}`);
-  const files = { svg: `assets/daybreak-${id}.svg`, png: `assets/daybreak-${id}.png` };
-  if (id !== 'hello') {
-    illustration(`letter-${id}`, 600, 460, letter(hex, W.dot.path, id, outline(M, hex.ink)), `Morning note · ${title}`);
-    files.letter = `assets/letter-${id}.svg`;
-    files.letterPng = `assets/letter-${id}.png`;
-  }
-  return { id, title, use, files };
-});
+const A = { ...S.artwork, durationMs: T.value(S.artwork.duration).value };
+const states = S.character.states.map((state) => ({
+  ...state, files: { dawn: `assets/throughline-${state.id}.webp`, night: `assets/throughline-${state.id}-night.webp` },
+}));
 const pngSizes = [1024, 512, 180];
-const backgrounds = ['dawn', 'night'].flatMap((mode) => [`assets/shore-${mode}.webp`, `assets/shore-${mode}-portrait.webp`]);
 const exportsPng = [
   ...['app-icon', 'app-icon-night'].flatMap((name) => pngSizes.map((s) => ({
     source: `assets/${name}-square.svg`, path: `assets/${name}-${s}.png`, width: s, height: s, transparent: false,
@@ -384,7 +381,6 @@ const exportsPng = [
     { source: `assets/lockup-${name}.svg`, path: `assets/lockup-${name}.png`, width: lockupW * 6, height: M.grid * 6, transparent: true },
     { source: `assets/powered-by-basie-${name}.svg`, path: `assets/powered-by-basie-${name}.png`, width: creditW * 4, height: M.grid * 4, transparent: true },
   ]),
-  ...illustrations,
   { source: 'examples/cover.html', path: 'assets/share.png', width: 1200, height: 630, transparent: false },
   { source: 'examples/glass-cover.html', path: 'assets/share-glass.png', width: 1200, height: 630, transparent: false },
 ];
@@ -405,64 +401,66 @@ const files = [
   ['tokens/tokens.css', 'The tokens as CSS custom properties (--basie-*), light and dark.', 'generated'],
   ['tokens/fonts.css', 'The @font-face rules for the files in fonts/.', 'generated'],
   ['tokens/brand.css', 'PROPOSAL for the product\'s public/brand.css. Not applied.', 'generated'],
-  ['assets/basie.ase', 'Adobe Swatch Exchange. The eleven pigments of the guide, in order, in sRGB.', 'generated'],
+  ['assets/basie.ase', 'Adobe Swatch Exchange. The guide’s named pigments, in order, in sRGB.', 'generated'],
   ...Object.keys(assets).map((path) => {
     const name = path.slice(7, -4).replaceAll('-', ' ').replace(/\bbasie\b/g, S.name.value);
     const use = path.endsWith('-current.svg') || path.includes('pillar-') ? 'Inline for currentColor.' :
-      path.includes('daybreak-') || path.includes('letter-') ? S.character.use :
       path.includes('powered-by-basie') ? `Partner attribution, minimum width ${S.attribution.minWidthPx}px. Use only for a real integration.` :
-      path === M.master.file ? 'Original 5b regular; retained for existing work.' :
+      path === 'assets/mark-master.svg' ? 'Throughline master with a transparent counter.' :
       path.includes('compact') ? 'Only for 16–23px.' :
       path.includes('app-icon') ? (path.includes('square') ? 'Export master.' : 'Rounded preview only.') : 'See usage in brand.json.';
     return [path, `${name}. ${use}`, 'generated'];
   }),
   ...exportsPng.map((p) => [p.path, `${p.width} × ${p.height} ${p.transparent ? 'transparent' : 'opaque'} PNG from ${p.source}.`, 'rendered']),
-  [S.artwork.poster, 'Dayglass, 880px. The default for the web.', 'rendered'],
-  [S.artwork.print, 'Dayglass, 1600px transparent RGBA master.', 'rendered'],
-  [S.artwork.animation, 'Dayglass. A single turn, standalone animated WebP.', 'rendered'],
-  [S.artwork.frames, 'Dayglass views for drag and keyboard control. Not a poster.', 'rendered'],
-  ...backgrounds.map((file) => [file, `Editorial landscape. ${file.includes('portrait') ? '1080 × 1920' : '2400 × 1120'}.`, 'rendered']),
+  [A.lens, 'Throughline lens, 1600px transparent PNG for artwork, not a UI icon.', 'rendered'],
+  [A.animation, 'Throughline, one silent pass in a 960 × 540 animated WebP. For controlled playback only.', 'rendered'],
+  ...['dawn', 'night'].flatMap(theme => [
+    [A[theme].print, `Throughline · ${theme}. 2560 × 1440 PNG.`, 'rendered'],
+    [A[theme].poster, `Throughline · ${theme}. Static 1600 × 900 WebP poster.`, 'rendered'],
+    [A[theme].film, `Throughline · ${theme}. Silent 1080p H.264 at ${A.fps} fps.`, 'rendered'],
+    ...states.map(s => [s.files[theme], `${s.title} · ${theme}. 1600 × 900 still at ${s.atMs} ms.`, 'rendered']),
+  ]),
   ['fonts/Geist-Variable.woff2', 'Geist: body, interface, numbers.', 'copied'],
   ...faces.flatMap((f) => Object.entries(f.files).map(([style, file]) => [file, `${f.name}${style === 'italic' ? ' italic' : ''}: headlines${f.inUse ? ' (in use, provisional)' : ' (an alternative)'}.`, 'copied'])),
   ...['Geist', ...faces.map((f) => f.name.replace(/ /g, ''))].map((n) => [`fonts/licences/OFL-${n}.txt`, `The licence of ${n === 'InstrumentSerif' ? 'Instrument Serif' : n}: SIL Open Font License 1.1.`, 'copied']),
   ['examples/basie.css', 'The classes, built only on the tokens: page, column, headlines, text, card, bar, rows, mark, link. Copy it.', 'written'],
-  ['examples/card.html', 'A briefing with the demo content, in light and dark.', 'generated'],
-  ['examples/morning.html', 'Open a personal note and inspect its comparison and sharing scope.', 'generated'],
-  ['examples/integration.html', 'Partner example with the same sample, scope and attribution, without the illustration.', 'generated'],
-  ['examples/headline.html', 'A responsive headline block.', 'generated'],
-  ['examples/cover.html', 'Morning note social cover. Export at 1200 × 630.', 'generated'],
-  ['examples/glass-cover.html', 'Dayglass social cover. Export at 1200 × 630.', 'generated'],
+  ['examples/card.html', 'A sleep comparison in light and dark.', 'generated'],
+  ['examples/morning.html', 'Personal example: check what counted and what was missing.', 'generated'],
+  ['examples/builder.html', 'Developer example: reproduce the comparison across two watches.', 'generated'],
+  [S.demo.source, 'SOURCE. Eight invented nights, including two gaps.', 'source'],
+  [S.demo.calculation, 'Portable calculation. Run with Node 22+ and the sibling record.json.', 'written'],
+  ['examples/integration.html', 'Team example: a proposed limited request and actual access today.', 'generated'],
+  ['examples/headline.html', 'Responsive introduction and copyable film player.', 'generated'],
+  ['examples/cover.html', 'Dawn social cover. Export at 1200 × 630.', 'generated'],
+  ['examples/glass-cover.html', 'Night social cover. Export at 1200 × 630.', 'generated'],
   ['examples/cover.css', 'Social cover art direction, independent of product styles.', 'written'],
-  ['examples/dayglass.js', 'Standalone pointer and keyboard interaction for Dayglass.', 'written'],
+  ['examples/throughline.js', 'Local poster, stills and accessible film controls.', 'written'],
   ['examples/copy.md', 'Copy: right and wrong, side by side.', 'generated'],
   ['scripts/build.mjs', 'Builds every generated file from the sources.', 'written'],
   ['scripts/check.mjs', 'Checks the kit: valid JSON, contrast, files present, nothing out of date.', 'written'],
   ['scripts/check-page.mjs', 'Checks a page for token use, local dependencies, name casing and mark geometry.', 'written'],
   ['scripts/lib.mjs', 'Shared by the two scripts: tokens, colour maths, the formula of the mark.', 'written'],
   ['scripts/render-png.mjs', 'Renders all PNG exports in Chrome.', 'written'],
-  ['scripts/render-glass.py', 'Builds the Dayglass master and views with Pillow and a C++17 compiler.', 'written'],
-  ['scripts/glass.cpp', 'The optical sculpture and studio lighting.', 'source'],
-  ['scripts/render-shore.py', 'Draws the two shoreline scenes with Pillow.', 'written'],
+  ['scripts/render-throughline.py', 'Throughline masters, posters, static frames and films. Uses Pillow, C++17 and FFmpeg.', 'written'],
+  ['scripts/throughline.cpp', 'SOURCE. The changing glass, its light and the fine thread.', 'source'],
   ['scripts/package.py', 'Builds and verifies the handoff and asset archives.', 'written'],
-  ['src/artwork.json', 'Render receipt: pigments, geometry and Dayglass hashes.', 'rendered'],
-  ['src/shore.json', 'Render receipt for the two shoreline backgrounds.', 'rendered'],
+  ['src/artwork.json', 'Throughline render receipt: geometry, palette, keyframes and file hashes.', 'rendered'],
   ['src/exports.json', 'PNG sources and output fingerprints.', 'rendered'],
   ['src/bundle.json', 'Fingerprints for the design download and its inputs.', 'archive'],
   ['src/brand.source.json', 'SOURCE. The name, the status of each decision, the mark\'s numbers, the voice, the product notes.', 'source'],
-  ['src/wordmark.json', 'SOURCE. Editable coordinates for the five letters and the dot shared with Daybreak.', 'source'],
+  ['src/wordmark.json', 'SOURCE. Editable coordinates for the five letters and the dot.', 'source'],
   [S.attribution.source, 'SOURCE. The outlined attribution prefix in Geist.', 'source'],
-  [S.character.source, 'SOURCE. Daybreak poses and the illustrated morning mail.', 'source'],
   ['src/symbols.json', 'SOURCE. Four hand-drawn pillar symbols.', 'source'],
   ['src/AGENTS.template.md', 'The template of AGENTS.md.', 'source'],
   ['src/index.template.html', 'The template of index.html.', 'source'],
   ['src/spec.template.md', 'Full written reference template.', 'source'],
-  ['src/note.template.html', 'The morning note shared by the example and the guide.', 'source'],
+  ['src/note.template.html', 'The personal question, rationale and access limits.', 'source'],
+  ['src/builder.template.html', 'The developer walkthrough and the data behind the comparison.', 'source'],
   ['src/integration.template.html', 'Partner-facing version of the same data.', 'source'],
-  ['src/cover.template.html', 'The morning note social cover.', 'source'],
-  ['src/glass-cover.template.html', 'The glass social cover.', 'source'],
+  ['src/cover.template.html', 'Social artboard for both light and dark.', 'source'],
   ['reference/spec.md', 'Full token, contrast, class, asset and product reference.', 'generated'],
   [S.name.check.file, 'Preliminary name findings and open checks, not trademark clearance.', 'generated'],
-  ['reports/How playful AI brands work.md', 'Dated sources for the personality and sample briefing direction.', 'written'],
+  ['reports/How playful AI brands work.md', 'Creative references and the rationale for Throughline.', 'written'],
 ].map(([path, what, kind]) => ({ path, what, kind }));
 
 // The deep reference groups fonts and sources.
@@ -494,13 +492,13 @@ const classes = [
   ['basie-link', 'A link, in the accent colour for text.'],
   ['basie-button', 'Solid ink or milk action on a brand page, with a verb in its label.'],
   ['basie-card', 'A card: surface, hairline, corner, padding, and a small gap between its children.'],
-  ['basie-briefing', 'A small mark, one action, average versus target and three supporting rows.'],
-  ['basie-note', 'Personal note with a greeting, one comparison, an action and accessible disclosures.'],
-  ['basie-excerpt', 'Plain-language sample facts shared by the two readings. Not a protocol schema.'],
-  ['basie-integration', 'Neutral integration example with MCP scope and partner attribution.'],
+  ['basie-briefing', 'A single comparison with a denominator and missing nights.'],
+  ['basie-note', 'Personal question, answer and two disclosures.'],
+  ['basie-excerpt', 'Plain-language summary shared by all three examples. Not a protocol schema.'],
+  ['basie-integration', 'Builder and partner examples. Keep live capabilities separate from concepts.'],
   ['basie-pillar', 'A 1.125rem symbol beside its text label. Keep the intrinsic SVG size as a fallback.'],
-  ['basie-glass', 'One square frame for both poster and canvas. Pair with examples/dayglass.js for a turn on request.'],
-  ['basie-bar', 'A bar, on a <progress value max> element. The value is always written next to it.'],
+  ['basie-film', 'Player with posters, explicit playback and stills. Use with examples/throughline.js.'],
+  ['basie-bar', 'A proportional duration bar in the developer example. Print the value beside it. Never draw bars for missing readings.'],
   ['basie-rows', 'On a <ul>, usually with basie-card: rows with a name on the left and its number on the right.'],
   ['basie-mark', 'The mark inline in HTML, 2rem, in the text colour. Set width and height in your own CSS for another size.'],
 ].map(([name, what]) => ({ name, what }));
@@ -521,12 +519,22 @@ const roles = roleNames.map((n) => ({
   useLight: T.node(`role.light.${n}`).$description, useDark: T.node(`role.dark.${n}`).$description,
 }));
 
+const record = readJson(S.demo.source);
+const result = compare(record.nights);
+const duration = minutes => `${Math.floor(minutes/60)}h${String(minutes % 60).padStart(2,'0')}`;
+const D = {
+  ...S.demo, result,
+  last: duration(result.last), average: duration(result.average),
+  difference: `${Math.abs(result.difference)} min ${result.difference < 0 ? 'less' : 'more'}`,
+  coverage: `${result.recorded} of 7 nights recorded · ${result.missing} missing`,
+};
 const brandJson = {
   $comment: `${GEN} Sources: tokens/tokens.json and src/brand.source.json.`,
   kit: S.kit,
   entryPoint: 'AGENTS.md',
   name: S.name,
   idea: S.idea,
+  positioning: S.positioning,
   statusLevels: S.statusLevels,
   decisions: S.decisions,
   waiting: S.waiting,
@@ -545,23 +553,23 @@ const brandJson = {
     alternatives: others,
   },
   mark: {
-    ...M, path: dMark, pathNote: `The line on the ${M.grid} grid as ${M.segments} cubic curves, with stroke ${M.stroke}, round joins and no fill.`,
-    compact: { ...M.compact, path: markPath(compact) }, master: { ...M.master, path: markPath(master) },
+    ...M, ...regular, fillRule: 'evenodd', master: { file: 'assets/mark-master.svg', path: regular.path },
+    compact: { ...M.compact, ...small },
   },
   wordmark: { ...S.wordmark, viewBox: `0 0 ${W.width} ${W.height}`, letters: W.letters, dot: W.dot },
   lockup: { ...L, viewBox: `0 0 ${lockupW} ${M.grid}` },
   attribution: { ...S.attribution, text: S.voice.partner.label, viewBox: `0 0 ${creditW} ${M.grid}`, use: S.voice.partner.use },
-  appIcon: { ...S.appIcon, gradient: gradient('icon'), nightGradient: gradient('night'), pngSizes },
-  favicon: { ...S.favicon, stroke: compact.stroke },
+  appIcon: { ...S.appIcon, gradient: gradient('icon'), nightGradient: gradient('night'), lensGradient: gradient('lens'), pngSizes },
+  favicon: S.favicon,
   symbols,
-  artwork: { ...S.artwork, durationMs: T.value(S.artwork.duration).value, backgrounds },
-  character: { ...S.character, states, durationMs: T.value(S.character.duration).value },
+  artwork: A,
+  character: { ...S.character, states, durationMs: A.durationMs },
   exportsPng,
   dimensions: Object.fromEntries(T.all().filter((p) => /^(radius|space|motion)\./.test(p)).map((p) => [
     p, { cssVariable: cssVar(p.replace('.', '-')), value: dim(T.value(p)), use: T.node(p).$description, status: T.status(p) },
   ])),
   voice: S.voice,
-  demo: S.demo,
+  demo: D,
   product: { ...P, brandVariables: undefined, fontFace: undefined, mapping },
   files,
 };
@@ -597,31 +605,46 @@ const md = {
   productLimits: P.limits.map((l) => `- ${l}`).join('\n'),
   productSteps: P.steps.map((l, i) => `${i + 1}. ${l}`).join('\n'),
   donts: M.usage.donts.map((d) => d.short).join('; ').replace(/^./, (c) => c.toUpperCase()),
-  demoRows: S.demo.rows.map((r) => `${r.pillar}: ${r.text}`).join(' · '),
+  audiences: S.positioning.audiences.map(a => `- **${a.label}:** ${a.body} See \`${a.example}\`.`).join('\n'),
+  principles: S.positioning.principles.map(p => `- ${p}`).join('\n'),
 };
 
 const partner = S.voice.partner;
+const proposal = partner.proposal;
+const answer = `You slept ${D.last} last night, ${D.difference} than your ${D.average} average over the previous week.`;
+const facts = `Last night: ${D.last}\nPrevious week: ${D.average} on average\n${D.coverage}`;
 const copyMd = `# ${S.name.value} · Writing
 
 ${GEN.replace('change the source', 'change src/brand.source.json')}
 
-${S.name.origin} ${S.idea.lines[2]} **${S.voice.principle}**
+**${S.idea.line.text}** ${S.idea.intro.join(' ')}
 
-## A personal note
+The [vision](${S.positioning.source}) is a direction, not a compatibility list. ${S.idea.lines[2]}
 
-${S.idea.line.text} ${S.idea.intro.join(' ')}
+${md.audiences}
 
-Reader: “${S.voice.greeting}” Use the sample below. ${S.demo.comparison}
+## One result, three readings
 
-## A partner page
+**Personal.** “${S.voice.greeting}” ${answer} ${D.coverage}.
+
+**Developer.** ${D.comparison} Download [the fixture](record.json) and [the calculation](review.mjs) into one folder and run \`node review.mjs\`.
+
+**Team · ${proposal.status}.** May ${proposal.recipient} read your comparison for 30 days? ${proposal.purpose} ${proposal.excluded}
+
+${D.note} ${partner.revoke}
+
+## A partner page today
 
 - Credit: ${partner.label}
-- Button: ${partner.action}
-- Developer intro: ${partner.description}
+- Proposed connection label: ${partner.action}
 - Permission: ${partner.permission}
 - Access: ${partner.scope} ${partner.revoke}
 
 ${partner.use}
+
+## The next question
+
+“${D.runner}” ${D.rule}
 
 ## Editing examples
 
@@ -629,12 +652,7 @@ The rules are in AGENTS.md under "Copy". The middle column is wrong on purpose.
 
 ${md.copyTable}
 
-## Demo content
-
-${S.demo.note}
-
-- ${S.demo.focus.pillar}: "${S.demo.focus.title}". ${S.demo.focus.sub}.
-${S.demo.rows.map((r) => `- ${r.pillar}: ${r.text}.`).join('\n')}
+${S.positioning.avoid}
 `;
 
 const nameMd = `# ${S.name.value} · Name notes
@@ -660,11 +678,12 @@ const html = {};
 const inline = (source, attrs) => source.trim().replace('<svg ', `<svg ${attrs} `).replace(/<title>.*?<\/title>/, '');
 const ui = (id) => `<svg aria-hidden="true" class="ui"><use href="#${id}"/></svg>`;
 html.homeMark = inline(svgMark('currentColor'), 'class="home-mark" aria-hidden="true"');
-html.wordmark = inline(svgWord('currentColor'), `class="wordmark" role="img" aria-label="${esc(S.name.value)}"`);
 html.lockup = inline(svgLockup('currentColor'), `class="lockup" role="img" aria-label="${esc(S.name.value)}"`);
 html.credit = inline(svgCredit('currentColor'), `class="credit" role="img" aria-label="${esc(partner.label)}"`);
-html.mark = inline(svgMark('currentColor'), 'class="proof-mark" aria-hidden="true"').replace('<path ', '<path pathLength="1" ');
-html.sizes = [16, 24, 32, 48, 64].map((s) => `<figure>${inline(svgMark('currentColor', s < M.usage.minSizePx ? compact : M), `aria-hidden="true" width="${s}" height="${s}"`)}<figcaption>${s}px</figcaption></figure>`).join('\n');
+html.mark = inline(svgMark('currentColor'), 'class="proof-mark" aria-hidden="true"');
+html.grid = [-1, 1].flatMap(x => [-1, 1].map(y =>
+  `<circle cx="${n2(M.grid/2+x*M.lobe*M.outerRadius)}" cy="${n2(M.grid/2+y*M.lobe*M.outerRadius)}" r="${n2((1-M.lobe)*M.outerRadius)}"/>`)).join('');
+html.sizes = [16, 24, 32, 48, 64].map((s) => `<figure>${inline(svgMark('currentColor', s < M.usage.minSizePx ? small : regular), `aria-hidden="true" width="${s}" height="${s}"`)}<figcaption>${s}px</figcaption></figure>`).join('\n');
 html.status = S.statusLevels.map((l) => `<section>
   <h3>${esc(l.label)}</h3><p>${esc(l.meaning)}</p><dl>
 ${S.decisions.filter((d) => d.status === l.id).map((d) => `    <div><dt>${esc(d.label)}</dt><dd>${esc(d.value)}</dd></div>`).join('\n')}
@@ -680,78 +699,71 @@ function swatch(n) {
 html.swatchesMain = mainPaints.map(swatch).join('\n');
 html.swatchesMore = supportingPaints.map(swatch).join('\n');
 html.faces = [headline, ...others].map((f) => `<option value="${f.key}" data-weight="${f.weight}">${esc(f.name)}</option>`).join('\n');
-html.poses = states.map(({ id, title, use, files }) => `<figure>
-  <div class="pose" data-theme="${id === 'night' ? 'dark' : 'light'}">
-    <img loading="lazy" src="${files.svg}" width="500" height="300" alt="${esc(use)}">
-  </div>
-  <figcaption class="caption"><strong>${title}</strong>
-    <div class="file-links">
-      <a class="text-link" download href="${files.svg}" aria-label="Download ${title} illustration SVG">SVG ${ui('down')}</a>
-      <a class="text-link" download href="${files.png}" aria-label="Download ${title} illustration PNG">PNG ${ui('down')}</a>
-    </div>
-  </figcaption>
+const themes = ({ dawn, night }) => `data-dawn="${dawn}" data-night="${night}"`;
+html.frames = states.map(({ title, use, files }) => `<figure>
+  <a download href="${files.dawn}" ${themes(files)} aria-label="Download ${title} still">
+    <img loading="lazy" src="${files.dawn}" ${themes(files)} width="1600" height="900" alt="">
+  </a>
+  <figcaption><strong>${esc(title)}</strong> ${ui('down')}<span class="subtle">${esc(use)}</span></figcaption>
 </figure>`).join('\n');
-html.voice = [6, 7, 4].map((i) => {
-  const { good, why } = S.voice.examples[i];
+html.audiences = S.positioning.audiences.map(a => `<article>
+  <h2>${esc(a.label)}</h2>
+  <h3 class="basie-title">${esc(a.title)}</h3>
+  <p>${esc(a.body)}</p>
+  <a class="text-link" href="${a.example}">${esc(a.action)} ${ui('out')}</a>
+</article>`).join('\n');
+html.voice = S.voice.examples.slice(0, 4).map(({ good, why }) => {
   return `<div><dt>${esc(why)}</dt><dd>${esc(good)}</dd></div>`;
 }).join('\n');
 
-const D = S.demo;
 const pillar = (label) => `<span class="basie-pillar">${inline(symbol(label.toLowerCase()), 'width="18" height="18" aria-hidden="true"')}${esc(label)}</span>`;
 const noteMark = inline(svgMark('currentColor'), 'class="basie-mark" width="26" height="26" aria-hidden="true"');
-const comparison = esc(D.focus.sub).replace(/(\S+ vs \S+)$/, '<strong class="basie-num">$1</strong>');
-html.symbols = S.idea.pillars.map((label) => `<a download href="assets/pillar-${label.toLowerCase()}.svg">${pillar(label)}${ui('down')}</a>`).join('\n');
-html.briefing = `<article class="basie-card basie-briefing" aria-label="Sample briefing">
-  <header>${noteMark}<span>Morning note</span><span class="basie-label">${pillar(D.focus.pillar)}</span></header>
-  <h2 class="basie-title">${esc(D.focus.title)}</h2>
-  <p class="basie-small basie-muted">${comparison}</p>
-  <progress class="basie-bar" value="${D.focus.value}" max="${D.focus.max}" aria-label="${esc(D.focus.sub)}">${esc(D.focus.sub)}</progress>
+html.symbols = Object.keys(symbols.paths).map((key) => `<a download href="assets/pillar-${key}.svg">${pillar(paintName(key))}${ui('down')}</a>`).join('\n');
+html.briefing = `<article class="basie-card basie-briefing" aria-label="Sample comparison">
+  <header>${noteMark}<span>Sample record</span><span class="basie-label">${pillar('Sleep')}</span></header>
+  <h2 class="basie-title">${D.difference} sleep</h2>
   <ul class="basie-rows">
-${D.rows.map((r) => `    <li>${pillar(r.pillar)}<span class="basie-num">${esc(r.text)}</span></li>`).join('\n')}
+    <li>Last night<span class="basie-num">${D.last}</span></li>
+    <li>Previous week’s average<span class="basie-num">${D.average}</span></li>
   </ul>
+  <p class="basie-small basie-muted">${D.coverage}</p>
 </article>`;
-// Both presentations are readings of the same fixture, not a second set
-// of numbers or an imitation of the server's wire format.
-const sleep = D.focus.sub.match(/^(\d+)-night average (\S+) vs (\S+)$/);
-if (!sleep) throw Error('The plain-language sample needs a period, average and target.');
-html.excerpt = `<pre class="basie-excerpt">${esc([
-  `${D.focus.pillar}: ${D.focus.sub}`, D.focus.title,
-  ...D.rows.map(({ pillar, text }) => `${pillar}: ${text}`),
-].join('\n'))}</pre>`;
-// Only the interactive guide needs separate layers. Namespace the two inline
-// drawings' paint servers so Night never resolves a gradient from hidden Dawn.
-const ink = Object.fromEntries(colourNames.map((n) => [n, `var(${cssVar(n)})`]));
-function horizon(state, standalone) {
-  const theme = state === 'night' ? 'by-night' : 'by-day';
-  if (standalone) return `<img class="${theme}" src="../assets/daybreak-${state}.svg" width="500" height="300" alt="">`;
-  const body = daybreak(ink, W.dot.path, state).replace(/(id="|url\(#)/g, `$1note-${state}-`);
-  return `<svg class="${theme}" viewBox="0 0 500 300" width="500" height="300">${body}</svg>`;
-}
-const note = (standalone) => fill(read('src/note.template.html'), {
-  horizon: horizon('hello', standalone) + horizon('night', standalone),
-  heading: standalone ? 'h1' : 'h2', question: esc(S.voice.greeting),
-  nights: sleep[1], average: esc(sleep[2]), target: esc(sleep[3]),
-  moon: inline(symbol('sleep'), 'aria-hidden="true" width="18" height="18"'),
-  action: esc(D.focus.title), comparison: esc(D.comparison),
-  scope: esc(partner.scope), excerpt: html.excerpt, revoke: esc(partner.revoke),
-});
-html.note = note(false);
+html.excerpt = `<pre class="basie-excerpt">${esc(facts)}</pre>`;
+const dateLabel = date => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(date));
+html.range = `${dateLabel(record.nights[0].date)} – ${dateLabel(record.nights.at(-1).date)} ${record.nights.at(-1).date.slice(0,4)}`;
+html.nights = record.nights.map(({ date, source, asleepMinutes: minutes }) => {
+  const value = minutes === null ? '<span>Missing</span>' :
+    `<progress class="basie-bar" max="480" value="${minutes}" aria-label="${dateLabel(date)}: ${duration(minutes)}"></progress><span>${duration(minutes)}</span>`;
+  return `<li><time datetime="${date}">${dateLabel(date)}</time><span>${esc(source ?? '—')}</span>${value}</li>`;
+}).join('\n');
+html.arithmetic = `${record.nights.slice(0,-1).filter(n => n.asleepMinutes !== null).map(n => n.asleepMinutes).join(' + ')} = ${result.average*result.recorded} min`;
+html.mean = `${result.average*result.recorded} ÷ ${result.recorded} = ${result.average} min (${D.average})`;
+html.delta = `${result.last} − ${result.average} = ${result.difference} min`;
 const { text: line, emphasis } = S.idea.line;
 if (!line.includes(emphasis)) throw new Error('The display emphasis must be a phrase in the line');
 html.line = esc(line).replace(esc(emphasis), `<em>${esc(emphasis)}</em>`);
+html.promise = html.line.replace('. ', '.<br> ');
 html.intro = S.idea.intro.map(esc).join('<br> ');
-const A = S.artwork;
-function glass(prefix) {
-  return `<button class="basie-glass" type="button" aria-label="Turn the glass flower" disabled
-  data-frames="${prefix}${A.frames}" data-columns="${A.columns}" data-rows="${A.rows}"
-  data-travel="${A.travelFraction}" data-duration="${T.value(A.duration).value}">
-  <span>
-    <img src="${prefix}${A.poster}" width="${A.frameSize}" height="${A.frameSize}" draggable="false" fetchpriority="high" alt="">
-    <canvas width="${A.frameSize}" height="${A.frameSize}" hidden aria-hidden="true"></canvas>
-  </span>
-</button>`;
+html.seconds = A.durationMs / 1000;
+function film(prefix) {
+  const versions = key => themes({ dawn: prefix + A.dawn[key], night: prefix + A.night[key] });
+  return `<figure class="basie-film" aria-label="Throughline">
+  <img src="${prefix}${A.dawn.poster}" ${versions('poster')} width="1600" height="900" fetchpriority="high" alt="${esc(S.character.alt)}">
+  <video muted playsinline preload="none" aria-hidden="true" hidden></video>
+  <figcaption>
+    <a class="film-link" href="${prefix}${A.dawn.film}" ${versions('film')}>Open film</a>
+    <button type="button" class="play" hidden>
+      <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 4.3Q5 2.8 6.35 3.6L16.4 9.22Q17.8 10 16.4 10.78L6.35 16.4Q5 17.2 5 15.7Z"/><path d="M5 4H8V16H5Z M12 4H15V16H12Z"/></svg>
+      <span>Play film</span><span class="remaining" aria-hidden="true">0:${String(html.seconds).padStart(2, '0')}</span>
+    </button>
+    <div class="switch" role="group" aria-label="Preview theme" hidden>
+      <button type="button" data-scene="light" aria-pressed="true">Dawn</button>
+      <button type="button" data-scene="dark" aria-pressed="false">Night</button>
+    </div>
+  </figcaption>
+</figure>`;
 }
-html.glass = glass('');
+html.film = film('');
 html.preload = [T.ext('font.body').files.normal, headline.files.normal, headline.files.italic].map((f) => `<link rel="preload" href="${f}" as="font" type="font/woff2" crossorigin>`).join('\n');
 const example = (title, content, script = '') => `<!doctype html>
 <html lang="en">
@@ -771,18 +783,18 @@ ${content}
 </body>
 </html>
 `;
-const cardHtml = example('Sample briefing', `<main>
+const cardHtml = example('Sample comparison', `<main>
 ${['light', 'dark'].map((mode) => `  <section class="basie-column" data-theme="${mode}" aria-label="${mode} example">
-  <p class="basie-label">Sample briefing · ${mode}</p>
+  <p class="basie-label">Sample comparison · ${mode}</p>
 ${html.briefing}
   </section>`).join('\n')}
 </main>`);
 const headlineHtml = example('Introduction', `<main class="basie-column is-wide">
-  ${glass('../')}
-  <h1 class="basie-display">Hey ${esc(S.name.value)}, <em>how did I sleep?</em></h1>
+  ${film('../')}
+  <h1 class="basie-display">${html.promise}</h1>
   <p>${html.intro}</p>
-  <a class="basie-button" href="morning.html">Read a sample briefing</a>
-</main>`, 'dayglass.js');
+  <a class="basie-button" href="morning.html">Check a sample answer</a>
+</main>`, 'throughline.js');
 
 /* ---------- Write ---------- */
 
@@ -791,10 +803,8 @@ const ctx = {
   name: S.name, line: S.idea.line.text,
   headline: { ...base.headline, weight: headline.weight, variation: headline.variation, title: headline.styles.title.size },
   usage: { clearSpace: M.usage.clearSpace, minSizePx: M.usage.minSizePx },
-  icon: { stroke: S.appIcon.stroke, markScale: Math.round(S.appIcon.markScale * 100) },
-  favicon: { stroke: compact.stroke, markScale: Math.round(S.favicon.markScale * 100) },
   product: { name: P.name, readAt: P.readAt, repository: P.repository },
-  demo: { pillar: D.focus.pillar, title: D.focus.title, sub: D.focus.sub, value: D.focus.value, max: D.focus.max },
+  demo: D, answer, proposal, art: A,
   text: { min: S.contrast.textMinimum, graphicMin: S.contrast.graphicMinimum },
 };
 
@@ -807,14 +817,12 @@ const outputs = {
   'brand.json': JSON.stringify(brandJson, null, 2) + '\n',
   'examples/copy.md': copyMd,
   'examples/card.html': page(cardHtml),
-  'examples/morning.html': page(example('Sample morning note', `<main class="basie-column">
-${note(true)}
-  <a class="basie-link basie-small" href="integration.html">See the partner version</a>
-</main>`)),
+  'examples/morning.html': page(example('Check the comparison', fill(read('src/note.template.html'), ctx))),
+  'examples/builder.html': page(example('Reproduce the comparison', fill(read('src/builder.template.html'), ctx))),
   'examples/integration.html': page(example('Integration example', fill(read('src/integration.template.html'), ctx))),
   'examples/headline.html': page(headlineHtml),
-  'examples/cover.html': page(fill(read('src/cover.template.html'), ctx)),
-  'examples/glass-cover.html': page(fill(read('src/glass-cover.template.html'), ctx)),
+  'examples/cover.html': page(fill(read('src/cover.template.html'), { ...ctx, cover: A.dawn, theme: 'light' })),
+  'examples/glass-cover.html': page(fill(read('src/cover.template.html'), { ...ctx, cover: A.night, theme: 'dark' })),
   [S.name.check.file]: nameMd,
   'reference/spec.md': fill(read('src/spec.template.md'), ctx),
   'AGENTS.md': fill(read('src/AGENTS.template.md'), ctx),

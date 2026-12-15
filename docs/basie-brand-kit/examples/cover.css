@@ -4,72 +4,25 @@
   aspect-ratio: 1200 / 630;
   width: 100%;
   container-type: inline-size;
-  isolation: isolate;
   overflow: hidden;
-  background: var(--basie-milk);
-  color: var(--basie-ink);
+  background: var(--basie-bg);
+  color: var(--basie-text);
 }
 
-.cover > * { position: absolute; }
-.cover .lockup { top: 11%; left: 6.2%; width: 17%; }
-
-.cover .basie-display {
-  top: 29%;
-  left: 6.5%;
-  font-size: 6.1cqw;
-  max-width: 49%;
-  line-height: 1.075;
-}
-
-.cover.mail .basie-display {
-  top: 33%;
-  font-size: 7.35cqw;
-  max-width: 47%;
-  line-height: 1.025;
-}
-.cover.mail p {
-  top: 70%;
-  left: 6.7%;
-  margin: 0;
-  font-size: 2.12cqw;
-  line-height: 1.3;
-  max-width: 32%;
-  letter-spacing: -0.022em;
-  text-wrap: balance;
-}
-.cover .envelope {
-  width: 53%;
-  height: auto;
-  right: -0.1%;
-  top: 11%;
-}
-
-.cover .shore {
+.cover img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  inset: 0;
   object-fit: cover;
-  transform: scaleX(-1);
-  z-index: -1;
-  mask-image: linear-gradient(to bottom, transparent 14%, var(--basie-ink) 88%);
+  object-position: 50% 100%;
 }
 
-.cover .glass, .cover .reflection {
-  width: 35.5%;
-  height: auto;
-  right: 5.5%;
-}
-
-.cover .glass {
-  top: 10.5%;
-  filter: drop-shadow(0 1.6cqw 1.4cqw color-mix(in srgb, var(--basie-ember) 12%, transparent));
-}
-
-.cover .reflection {
-  top: 75%;
-  transform-origin: center top;
-  transform: scaleY(-0.52) translateY(-100%);
-  opacity: 0.37;
-  filter: blur(0.95cqw);
-  mask-image: linear-gradient(to top, var(--basie-ink), transparent 68%);
+.cover .basie-display {
+  position: absolute;
+  inset: auto 0 7%;
+  text-align: center;
+  font-size: 2.42cqw;
+  letter-spacing: var(--basie-heading-tracking);
+  font-variation-settings: var(--basie-headline-variation);
 }

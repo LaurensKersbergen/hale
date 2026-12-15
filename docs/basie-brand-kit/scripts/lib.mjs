@@ -15,7 +15,7 @@ export const fingerprints = (paths) => Object.fromEntries(paths.map((p) => [
 export const exportPaths = (brand) => [
   ...new Set(brand.exportsPng.flatMap((p) => [p.source, p.path])),
   'examples/cover.css', 'examples/basie.css', 'tokens/tokens.css', 'tokens/fonts.css',
-  brand.type.body.file, ...Object.values(brand.type.headline.files), brand.artwork.print, brand.artwork.backgrounds[0],
+  brand.type.body.file, ...Object.values(brand.type.headline.files), brand.artwork.dawn.print, brand.artwork.night.print,
 ];
 
 /* ---------- Tokens (Design Tokens Format Module 2025.10) ---------- */
@@ -139,34 +139,40 @@ export function oklch(hex) {
 
 /* ---------- The mark ---------- */
 
-// A point of the curve and its direction, for t from 0 to 2*pi.
-// z(t) = s * (e^(it) + a * e^(-3it)), turned by rotateDeg and moved to the centre.
-export function markPoint(m, stroke, t) {
-  const s = (m.outerRadius - stroke / 2) / (1 + m.a);
-  const rot = m.rotateDeg * Math.PI / 180;
-  const cos = Math.cos(rot), sin = Math.sin(rot);
-  const x = s * (Math.cos(t) + m.a * Math.cos(-3 * t));
-  const y = s * (Math.sin(t) + m.a * Math.sin(-3 * t));
-  const dx = s * (-Math.sin(t) + 3 * m.a * Math.sin(-3 * t));
-  const dy = s * (Math.cos(t) - 3 * m.a * Math.cos(-3 * t));
-  return {
-    x: m.centre[0] + x * cos - y * sin, y: m.centre[1] + x * sin + y * cos,
-    dx: dx * cos - dy * sin, dy: dx * sin + dy * cos,
-  };
-}
+// The lens and its counter are two closed paths. In print they form one
+// even-odd silhouette. The app icon paints the same two paths separately.
+export function markPaths(m) {
+  const { lobe: a, notch: s, halfTrace: [start, ...half] } = m;
+  const r = 1-a, b = a + Math.sqrt((r+s)**2 - a*a);
+  const angle = Math.atan2(a, b-a);
+  const coords = (values) => values.map((v) => +(m.grid/2 + v*m.outerRadius).toFixed(4)).join(' ');
+  const path = (origin, curves) => `M${coords(origin)}${curves.map((c) => `C${coords(c)}`).join('')}Z`;
+  const trace = path(start, [...half, ...half.map((curve) => curve.map((v) => -v))]);
 
-// The closed line as cubic Bézier curves: each piece starts and ends on the curve, in its direction.
-export function markPath(m, stroke = m.stroke) {
-  const n = m.segments, h = 2 * Math.PI / n;
-  const f = (v) => String(+v.toFixed(2));
-  let p = markPoint(m, stroke, 0);
-  let d = `M${f(p.x)} ${f(p.y)}`;
-  for (let i = 1; i <= n; i++) {
-    const q = markPoint(m, stroke, i * h);
-    d += `C${f(p.x + p.dx * h / 3)} ${f(p.y + p.dy * h / 3)} ${f(q.x - q.dx * h / 3)} ${f(q.y - q.dy * h / 3)} ${f(q.x)} ${f(q.y)}`;
-    p = q;
+  // Tangent circular arcs. Split each lobe into four small cubics so the
+  // outline matches the distance field in throughline.cpp at poster size.
+  const curves = [];
+  function arc(x, y, radius, from, to, count = 1) {
+    const step = (to-from)/count, k = 4/3*Math.tan(step/4);
+    const point = (t, scale) => [
+      x + radius*(Math.cos(t)-scale*Math.sin(t)),
+      y + radius*(Math.sin(t)+scale*Math.cos(t)),
+    ];
+    for (let i = 0; i < count; i++) {
+      const t = from+i*step;
+      curves.push([...point(t,k), ...point(t+step,-k), ...point(t+step,0)]);
+    }
   }
-  return d + 'Z';
+  arc(b, 0, s, Math.PI, Math.PI-angle);
+  arc(a, a, r, -angle, Math.PI/2+angle, 4);
+  arc(0, b, s, angle-Math.PI/2, -Math.PI/2);
+  const quarter = curves.length;
+  for (let i = 0; i < 3*quarter; i++) {
+    const [x, y, u, v, p, q] = curves[i];
+    curves.push([-y, x, -v, u, -q, p]);
+  }
+  const lens = path([b-s,0], curves);
+  return { lens, trace, path: lens + trace };
 }
 
 // Reads a path made of M, C and Z back into points, to measure it against the formula.
@@ -188,17 +194,12 @@ export function samplePath(d, perSegment = 24) {
   return pts;
 }
 
-// The largest distance from the drawn path to the true curve, in grid units. Each point of the
-// path is held against the point of the formula at the same place along the line, which can only
-// overstate the gap.
-export function markError(m, d, stroke = m.stroke, perSegment = 24) {
-  const pts = samplePath(d, perSegment);
-  let worst = 0;
-  pts.forEach(([x, y], i) => {
-    const p = markPoint(m, stroke, 2 * Math.PI * i / pts.length);
-    worst = Math.max(worst, Math.hypot(p.x - x, p.y - y));
-  });
-  return worst;
+// Signed distance from a point to the exact glass silhouette, in grid units.
+export function lensDistance(m, [x, y]) {
+  const [u, v] = [x, y].map(n => Math.abs(n-m.grid/2)).sort((p, q) => q-p);
+  const a = m.outerRadius*m.lobe, r = m.outerRadius-a, s = m.outerRadius*m.notch;
+  const b = a + Math.sqrt((r+s)**2-a*a);
+  return a*(u-b)+(b-a)*v > 0 ? Math.hypot(u-a,v-a)-r : s-Math.hypot(u-b,v);
 }
 
 /* ---------- Small helpers ---------- */

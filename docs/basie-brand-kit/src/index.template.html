@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="Meet {{name.value}}, a morning briefing on sleep, training and recovery. Open a sample note, try the identity and download the brand kit.">
+  <meta name="description" content="{{S.idea.lines.0}} Explore Throughline, the Basie identity, and try a sample record.">
   <title>{{name.value}} — Brand guide</title>
   <!-- {{GEN}} Template: src/index.template.html. -->
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="tokens/tokens.css">
   <link rel="stylesheet" href="examples/basie.css">
   <link rel="stylesheet" href="guide.css">
-  <script src="examples/dayglass.js" defer></script>
+  <script src="examples/throughline.js" defer></script>
   <script src="guide.js" defer></script>
 </head>
 <body id="top" class="basie-page">
@@ -23,14 +23,9 @@
   <symbol id="out" viewBox="0 0 24 24"><path d="M5.5 18.5 18 6M6.5 6H18v11.5"/></symbol>
   <symbol id="up" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></symbol>
   <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="12.5" rx="3"/><path d="M15.6 5V4.8A1.8 1.8 0 0 0 13.8 3H6a3 3 0 0 0-3 3v7.8a1.8 1.8 0 0 0 1.8 1.8H5"/></symbol>
-  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.8v2M12 20.2v2M1.8 12h2m16.4 0h2M4.8 4.8l1.4 1.4m11.6 11.6 1.4 1.4M4.8 19.2l1.4-1.4M17.8 6.2l1.4-1.4"/></symbol>
-  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 14.4A9.4 9.4 0 0 1 9.6 3 9.35 9.35 0 1 0 21 14.4Z"/></symbol>
-  <symbol id="turn" viewBox="0 0 24 24"><path d="M5 16.6C2.9 15.5 1.8 14 1.8 12c0-3.4 4.5-6 10.2-6s10.2 2.6 10.2 6S17.7 18 12 18H9m3.6-3.5L9 18l3.6 3.5"/></symbol>
   <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8.3 8.3 0 1 1 1.2 7M4 4.6V10h5.4"/></symbol>
   <symbol id="curve" viewBox="0 0 24 24"><path d="M3 17C12 21 11 3 21 7"/><circle cx="3" cy="17" r="1.5"/><circle cx="21" cy="7" r="1.5"/></symbol>
   <symbol id="fold" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
-  <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
-  <symbol id="letter" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="m4 7 7 5.2q1 .75 2 0L20 7"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to content</a>
 <header class="masthead">
@@ -38,8 +33,9 @@
     <a class="home" href="#top" aria-label="{{name.value}} brand guide">{{html.homeMark}}Brand guide</a>
     <button type="button" class="index-toggle" aria-controls="chapters" aria-expanded="false" hidden>Index <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></button>
     <nav aria-label="Brand guide" id="chapters">
+      <a href="#story">Story</a>
+      <a href="#character">Motion</a>
       <a href="#identity">Logo</a>
-      <a href="#character">Character</a>
       <a href="#colour">Colour</a>
       <a href="#type">Type</a>
       <a href="#voice">Voice</a>
@@ -49,41 +45,76 @@
   </div>
 </header>
 <main id="main" class="frame">
-    <section class="intro" aria-labelledby="line">
-      <div class="title-page">
-        <h1 id="line">{{html.wordmark}}<span class="sr-only"> Brand guide</span></h1>
-        <p class="basie-display">{{html.line}}</p>
-        <p class="description">{{S.idea.intro.0}}</p>
-        <a href="examples/morning.html" id="read-sample">
-          <span class="open-label"><svg class="ui" aria-hidden="true"><use href="#letter"/></svg>Read a sample briefing</span>
-          <span class="post" aria-hidden="true">
-            <img class="by-day" src="assets/letter-dawn.svg" alt="" width="600" height="460" fetchpriority="high" draggable="false">
-            <img class="by-night" src="assets/letter-night.svg" alt="" width="600" height="460" draggable="false">
-          </span>
-        </a>
+    <section class="intro" id="story" aria-labelledby="line">
+      {{html.film}}
+      <div class="promise">
+        <h1 class="basie-display" id="line"><span class="sr-only">Basie. </span>{{html.promise}}</h1>
+        <div>
+          <p>{{S.idea.intro.0}}</p>
+          <p>{{S.idea.intro.1}}</p>
+        </div>
       </div>
-      <div class="switch" role="group" aria-label="Guide appearance" hidden>
-        <button type="button" data-scene="light" aria-pressed="true"><svg class="ui" aria-hidden="true"><use href="#sun"/></svg>Dawn</button>
-        <button type="button" data-scene="dark" aria-pressed="false"><svg class="ui" aria-hidden="true"><use href="#moon"/></svg>Night</button>
-      </div>
+      <div class="audiences" aria-label="One sample record, three perspectives">{{html.audiences}}</div>
+      <details>
+        <summary>What works today and where we’re headed <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="resources">
+          <div><h3>Today</h3><p>{{S.positioning.today}}</p></div>
+          <div><h3>Our direction</h3><p>{{S.positioning.direction}}</p></div>
+        </div>
+      </details>
     </section>
 
-    <dialog id="morning" aria-labelledby="note-title">
-      <button type="button" id="close-note" aria-label="Close sample briefing" autofocus><svg class="ui" aria-hidden="true"><use href="#close"/></svg></button>
-      {{html.note}}
-    </dialog>
+    <section id="character" class="chapter">
+      <header class="chapter-head">
+        <h2 class="basie-heading">Throughline</h2>
+        <p>{{S.character.origin}} For a moment, even Basie disappears. The line stays.</p>
+      </header>
+      <div class="storyboard" aria-label="Download still frames">{{html.frames}}</div>
+      <div class="caption downloads">
+        <p class="subtle">Select a frame to save it. Downloads match the film’s theme.</p>
+        <a class="text-link" href="#story">Back to film <svg class="ui" aria-hidden="true"><use href="#up"/></svg></a>
+        <a class="text-link" download href="{{art.dawn.film}}" data-dawn="{{art.dawn.film}}" data-night="{{art.night.film}}">MP4 <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+        <a class="text-link" download href="{{art.dawn.print}}" data-dawn="{{art.dawn.print}}" data-night="{{art.night.print}}">Poster <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
+      </div>
+      <details>
+        <summary>Artwork and social covers <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
+        <div class="resources">
+          <div>
+            <h3>Editorial use</h3>
+            <p>{{S.artwork.use}}</p>
+            <a href="{{art.lens}}" download>Transparent PNG</a>
+            <a href="{{art.animation}}" download>Animated WebP</a>
+            <a href="examples/headline.html">Player example</a>
+          </div>
+          <div>
+            <h3>Film · {{html.seconds}} seconds, 1080p, {{art.fps}} fps</h3>
+            <p>{{S.character.motion}}</p>
+            <a href="{{art.dawn.film}}" download>Dawn MP4</a>
+            <a href="{{art.night.film}}" download>Night MP4</a>
+          </div>
+          <figure>
+            <a class="cover" href="examples/cover.html"><img src="assets/share.png" width="1200" height="630" loading="lazy" alt="Open the Dawn cover template"></a>
+            <figcaption><a href="assets/share.png" download>Save Dawn · 1200 × 630 PNG</a></figcaption>
+          </figure>
+          <figure>
+            <a class="cover" href="examples/glass-cover.html"><img src="assets/share-glass.png" width="1200" height="630" loading="lazy" alt="Open the Night cover template"></a>
+            <figcaption><a href="assets/share-glass.png" download>Save Night · 1200 × 630 PNG</a></figcaption>
+          </figure>
+        </div>
+      </details>
+    </section>
 
     <section id="identity" class="chapter">
       <header class="chapter-head">
         <h2 class="basie-heading">Logo</h2>
-        <p>{{name.value}} ({{name.say}}) is short for your personal baseline. One line joins the four petals: sleep, cardio, strength and recovery.</p>
+        <p>{{name.value}} ({{name.say}}) is short for your personal baseline. {{S.mark.description}}</p>
       </header>
       <div class="gallery">
         <figure>
           <div class="plate drafting" data-theme="light">
-            <svg class="construction" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="{{mark.outerRadius}}"/><path d="M32 0v64 M0 32h64 M0 0l64 64 M0 64 64 0"/></svg>
+            <svg class="construction" viewBox="0 0 64 64" aria-hidden="true">{{html.grid}}<path d="M32 0v64 M0 32h64"/></svg>
             {{html.mark}}
-            <button id="trace" class="small-control" type="button" hidden><svg class="ui" aria-hidden="true"><use href="#curve"/></svg>Trace</button>
+            <button id="trace" class="small-control" type="button" aria-pressed="false" hidden><svg class="ui" aria-hidden="true"><use href="#curve"/></svg>Grid</button>
           </div>
           <figcaption class="caption"><span>Mark</span><a download class="text-link" href="assets/mark-ink.svg" aria-label="Download regular mark SVG">SVG <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a></figcaption>
         </figure>
@@ -96,8 +127,8 @@
         </figure>
         <figure>
           <div class="plate tiles" data-theme="light">
-            <a download href="assets/app-icon-1024.png" aria-label="Download Dawn app icon PNG"><img src="assets/app-icon.svg" width="120" height="120" alt="Ink line on Dawn"></a>
-            <a download href="assets/app-icon-night-1024.png" aria-label="Download Night app icon PNG"><img src="assets/app-icon-night.svg" width="120" height="120" alt="Milk line on Night"></a>
+            <a download href="assets/app-icon-1024.png" aria-label="Download Dawn app icon PNG"><img src="assets/app-icon.svg" width="120" height="120" alt="Lens on Dawn"></a>
+            <a download href="assets/app-icon-night-1024.png" aria-label="Download Night app icon PNG"><img src="assets/app-icon-night.svg" width="120" height="120" alt="Lens on Night"></a>
           </div>
           <figcaption class="caption"><span>App icons</span><span class="subtle">1024 × 1024 PNG</span></figcaption>
         </figure>
@@ -116,66 +147,9 @@
             <p>See the lift in the e and the flattened dot on the i. Keep the letters together. Below {{S.lockup.minWidthPx}}px wide, use the mark alone.</p>
             <a download href="assets/wordmark-ink.svg">Ink wordmark</a>
             <a download href="assets/wordmark-milk.svg">Milk wordmark</a>
-            <a download href="assets/mark-master.svg">Original 5b</a>
+            <a download href="assets/mark-master.svg">Lens master</a>
           </div>
           <div class="asset-list">{{html.symbols}}</div>
-        </div>
-      </details>
-    </section>
-
-    <section id="character" class="chapter">
-      <header class="chapter-head">
-        <h2 class="basie-heading">Meet Daybreak</h2>
-        <p>The dot on Basie’s <i>i</i> peeks over a baseline. It’s a sunrise, the edge of a letter and a little hello. The expression changes with the moment, never with your numbers.</p>
-      </header>
-      <div class="poses">{{html.poses}}</div>
-      <div class="caption downloads">
-        <p class="subtle">The envelope</p>
-        <a download class="text-link" href="assets/letter-dawn.svg">Dawn SVG <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
-        <a download class="text-link" href="assets/letter-night.svg">Night SVG <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
-      </div>
-      <div class="studio">
-        <div>
-          <h3 class="basie-title">Dayglass</h3>
-          <p>A second look for the four petals. Use the glass on a cover or in a presentation. Keep the logo itself flat and still.</p>
-          <div class="file-links">
-            <a class="text-link" href="{{S.artwork.print}}" download>PNG <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
-            <a class="text-link" href="{{S.artwork.animation}}" download>Animated WebP <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
-            <a class="text-link" href="examples/headline.html">Example <svg class="ui" aria-hidden="true"><use href="#out"/></svg></a>
-          </div>
-        </div>
-        <figure class="scene" id="scene">
-          <div class="landscape">{{html.glass}}</div>
-          <figcaption class="caption">
-            <span class="turn-hint" aria-hidden="true"><svg class="ui"><use href="#turn"/></svg><span>Drag to turn</span></span>
-            <a class="text-link" href="assets/dayglass.webp" download>Still WebP <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
-          </figcaption>
-        </figure>
-      </div>
-      <details>
-        <summary>Landscapes and social covers <svg class="ui" aria-hidden="true"><use href="#fold"/></svg></summary>
-        <div class="resources">
-          <div>
-            <p>Shoreline backgrounds (9:16). Select a picture for the wide version.</p>
-            <a href="assets/shore-dawn-portrait.webp" download>Dawn</a>
-            <a href="assets/shore-night-portrait.webp" download>Night</a>
-          </div>
-          <div class="landscape-links">
-            <a download href="assets/shore-dawn.webp"><img loading="lazy" src="assets/shore-dawn.webp" width="2400" height="1120" alt="Download Dawn landscape"></a>
-            <a download href="assets/shore-night.webp"><img loading="lazy" src="assets/shore-night.webp" width="2400" height="1120" alt="Download Night landscape"></a>
-          </div>
-          <div>
-            <p>The morning note (1200 × 630)</p>
-            <a href="examples/cover.html">Open template</a>
-            <a href="assets/share.png" download>Download PNG</a>
-          </div>
-          <a class="cover" href="examples/cover.html"><img src="assets/share.png" width="1200" height="630" loading="lazy" alt="Open the {{name.value}} social cover template"></a>
-          <div>
-            <p>Dayglass (1200 × 630)</p>
-            <a href="examples/glass-cover.html">Open template</a>
-            <a href="assets/share-glass.png" download>Download PNG</a>
-          </div>
-          <a class="cover" href="examples/glass-cover.html"><img src="assets/share-glass.png" width="1200" height="630" loading="lazy" alt="Open the Dayglass social cover template"></a>
         </div>
       </details>
     </section>
@@ -183,7 +157,7 @@
     <section id="colour" class="chapter">
       <header class="chapter-head">
         <h2 class="basie-heading">Colour</h2>
-        <p>Use Ink on Milk for text. Keep Rose, Straw and Dusk for artwork. Select a colour to copy its hex value.</p>
+        <p>Ink and Milk carry the words. Sun and Coral light the lens. Keep colour out of judgements about someone’s health. Select a swatch to copy its hex value.</p>
       </header>
       <div class="palette">
         <div class="swatches main-paints" role="group" aria-label="Dawn palette">{{html.swatchesMain}}</div>
@@ -215,12 +189,12 @@
           <button id="italic" type="button" class="small-control" aria-pressed="false">Italic</button>
           <button id="restore" type="button" class="small-control" aria-label="Reset specimen"><svg class="ui" aria-hidden="true"><use href="#reset"/></svg><span>Reset</span></button>
         </div>
-        <textarea id="specimen" aria-label="Try your own headline" class="basie-display" placeholder="Type a headline" spellcheck="false" maxlength="120" rows="2">{{S.voice.greeting}}</textarea>
+        <textarea id="specimen" aria-label="Try your own headline" class="basie-display" placeholder="Type a headline" spellcheck="false" maxlength="120" rows="2">Your history stays.</textarea>
         <div class="caption"><label for="specimen">Edit the headline to try your own text</label></div>
       </div>
       <div class="geist">
         <div><span>Geist</span><span class="subtle">400 · 500 · 600</span></div>
-        <span class="basie-num">22:39 &nbsp; 6h34 &nbsp; 56 ms</span>
+        <span class="basie-num">{{demo.last}} &nbsp; {{demo.average}} &nbsp; {{demo.difference}}</span>
         <a class="text-link" href="tokens/fonts.css" download>Font CSS <svg class="ui" aria-hidden="true"><use href="#down"/></svg></a>
       </div>
     </section>
@@ -234,7 +208,7 @@
         <figure>
           {{html.briefing}}
           <figcaption class="caption">
-            <span class="subtle">Sample briefing</span>
+            <span class="subtle">Invented sleep data</span>
             <a class="text-link" href="examples/card.html">Both themes <svg class="ui" aria-hidden="true"><use href="#out"/></svg></a>
           </figcaption>
         </figure>
@@ -256,7 +230,7 @@
         </figure>
         <div>
           <h3 class="basie-title">In an integration</h3>
-          <p>Use “{{S.voice.partner.action}}” for the action. Explain what the tool can read before asking for permission. Keep the little face off this screen.</p>
+          <p>Use “{{S.voice.partner.action}}” for the proposed action. Explain who gets what, why, for which dates and for how long. {{S.voice.partner.revoke}}</p>
           <a class="text-link" href="examples/integration.html">See the integration example <svg class="ui" aria-hidden="true"><use href="#out"/></svg></a>
         </div>
       </div>
@@ -269,7 +243,7 @@
       </header>
       <div class="handoff">
         <div class="agent-pack">
-          <p id="brief">Read basie-brand-kit/AGENTS.md first. Use the Basie lettering and tokens. Let Daybreak greet people, never rate their health. Use the plain lockup for integrations. Verify both themes and reduced motion on mobile and desktop. Leave Hale untouched unless I ask.</p>
+          <p id="brief">Read basie-brand-kit/AGENTS.md first. Use brand.json and the supplied assets. The record belongs to the person. Keep the line steady as the tools change. Use the flat mark in UI. Distinguish the vision from current access and show gaps in the sample. Check both themes, keyboard and reduced motion. Leave Hale untouched unless I ask.</p>
           <button id="copy-brief" type="button" class="basie-button" data-copy-from="brief" hidden>
             <span class="copy-icon" aria-hidden="true"><svg class="ui"><use href="#copy"/></svg><svg class="ui"><use href="#check"/></svg></span>
             <span class="copy-label">Copy brief</span>
