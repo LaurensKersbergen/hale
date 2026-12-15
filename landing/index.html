@@ -9,7 +9,8 @@
     <meta property="og:description" content="Olna brings together what you notice, what your doctors learn and what your watch measures, so you can see what’s changed and whether what you tried helped." />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <!--
-      Olna's landing page, after the starter's editorial layout: static, no build step, no framework.
+      Olna's landing page: the starter's editorial type, tokens and waitlist form, in the section order of the
+      Torch reference (nav, hero with questions, four features, why, picture, questions, footer). Static, no build step.
       Deploy this folder as its own Vercel project (root directory: landing).
 
       Waitlist: set waitlist-endpoint to the app that runs the starter's /api/waitlist, and add this page's
@@ -87,7 +88,7 @@
         --serif-weight: 510;
         --serif-axes: "opsz" 18;
 
-        --measure: 930px;
+        --measure: 1080px;
         --gutter: max(18px, (100% - var(--measure)) / 2);
         --after-photo: 120px;
         --block: 100px;
@@ -120,8 +121,6 @@
       /* Type */
       .serif, h1, h2, h3 { font-family: var(--serif); font-weight: var(--serif-weight); font-variation-settings: var(--serif-axes); }
       h1 { max-width: 560px; font-size: 68px; line-height: 1; letter-spacing: -0.02em; text-wrap: balance; }
-      .statement { max-width: 640px; font-size: 36px; line-height: 1.1; letter-spacing: -0.025em; text-wrap: pretty; }
-      .statement span { display: block; color: var(--muted-large); }
       .lede { max-width: 470px; font-size: 20px; line-height: 1.4; color: var(--muted); }
 
       .btn, .pill, .field { border-radius: calc(var(--ui-radius-control) * 0.8); }
@@ -146,59 +145,98 @@
       }
       .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 40px; }
 
-      /* Header: the flat lens with the line cut out, and the name in type. */
-      .top { display: flex; justify-content: space-between; align-items: center; padding-top: 44px; }
+      /* Header: links left, the mark in the middle, the waitlist button right. */
+      .top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding-top: 28px; }
+      .top nav { display: flex; gap: 28px; font-size: 15px; font-weight: 500; }
+      .top nav a { text-decoration: none; }
+      .top .btn { justify-self: end; }
       .logo { display: inline-flex; align-items: center; gap: 9px; font: 600 23px/1 var(--sans); letter-spacing: -0.035em; text-decoration: none; }
       .logo svg { width: 30px; height: 30px; }
 
       /* Hero */
       .hero { display: flex; flex-direction: column; align-items: center; text-align: center; }
       .hero-text { display: flex; flex-direction: column; align-items: center; }
-      .hero h1 { margin-top: 72px; }
+      .hero h1 { margin-top: 84px; }
       .hero .lede { margin-top: 22px; }
-      .hero .actions { margin-top: 28px; justify-content: center; width: 100%; }
+      .hero .actions { margin-top: 30px; justify-content: center; width: 100%; }
       .hero .status { text-align: center; }
+      .reserve { font-size: 14px; color: var(--muted); }
 
-      /* Pictures: never narrower than 600px, so on phones the arch's sides run off the screen. */
-      .photo {
-        --w: max(min(100%, 1400px), 600px);
-        width: var(--w); margin-inline: calc((100% - var(--w)) / 2); aspect-ratio: 1400 / 871;
-        background: var(--photo) center / cover no-repeat, var(--card);
+      /* The lens with three questions floating around it. */
+      .stage { position: relative; width: min(100%, 1080px); margin: 28px auto 0; aspect-ratio: 16 / 9; border-radius: calc(var(--ui-radius-card) * 2); background: var(--photo) center / cover no-repeat, var(--card); }
+      .ask {
+        position: absolute; padding: 12px 18px; font: 500 17px/1.3 var(--sans); white-space: nowrap; color: var(--ink);
+        background: color-mix(in oklch, var(--card) 82%, transparent); border: 1px solid var(--line); border-radius: 999px;
+        box-shadow: 0 10px 30px color-mix(in oklch, var(--plum) 12%, transparent); backdrop-filter: blur(14px);
       }
-      .arch { border-radius: 9999px 9999px 0 0; }
-      .hero + .photo { margin-top: 48px; }
+      .ask b { font-weight: 600; color: var(--accent); }
+      .ask.a1 { left: 7%; top: 20%; }
+      .ask.a2 { right: 6%; top: 34%; }
+      .ask.a3 { left: 12%; bottom: 17%; }
+
       .p-hero { --photo: url(images/hero.webp); }
+      .p-watch { --photo: url(images/watch.webp); }
+      .p-phone { --photo: url(images/phone.webp); }
+      .p-app { --photo: url(images/app.webp); }
+      .p-line { --photo: url(images/line.webp); }
       @media (prefers-color-scheme: dark) {
         .p-hero { --photo: url(images/hero-night.webp); }
+        .p-watch { --photo: url(images/watch-night.webp); }
+        .p-phone { --photo: url(images/phone-night.webp); }
+        .p-app { --photo: url(images/app-night.webp); }
+        .p-line { --photo: url(images/line-night.webp); }
       }
 
-      /* Sections */
-      .block { padding-block: var(--block); }
-      .photo + .block { padding-top: var(--after-photo); }
-      .ruled { border-bottom: 1px solid var(--line); }
+      /* Four features: a label, a headline, a paragraph and a picture, on alternating sides. */
+      .feature { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 72px; align-items: center; padding-block: 60px; }
+      .feature:first-of-type { padding-top: 130px; }
+      .feature.flip .pic { order: -1; }
+      .eyebrow { font-size: 15px; font-weight: 600; color: var(--accent); }
+      .feature h2 { margin-top: 14px; font-size: 42px; line-height: 1.06; letter-spacing: calc(-0.03em + var(--serif-track)); text-wrap: balance; }
+      .feature .body { max-width: 440px; margin-top: 18px; font-size: 18px; line-height: 1.5; color: var(--muted); }
+      .pic { display: grid; place-items: center; aspect-ratio: 5 / 4; padding: 9%; border-radius: calc(var(--ui-radius-card) * 1.6); background: var(--photo) center / cover no-repeat, var(--card); }
+      .pic img { width: 100%; border-radius: var(--ui-radius-card); box-shadow: 0 18px 50px color-mix(in oklch, var(--plum) 22%, transparent); }
 
-      /* Today, next, yours: three plain columns */
-      .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; padding: 0; list-style: none; }
-      .cols h3 { font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; }
-      .cols p { margin-top: 12px; color: var(--muted); }
+      /* Why we built Olna */
+      .why { display: flex; flex-direction: column; align-items: center; padding-block: 130px 110px; text-align: center; }
+      .why h2 { font-size: 52px; line-height: 1; letter-spacing: calc(-0.03em + var(--serif-track)); }
+      .why p { max-width: 640px; margin-top: 26px; font: var(--serif-weight) 26px/1.3 var(--serif); font-variation-settings: var(--serif-axes); letter-spacing: -0.015em; text-wrap: pretty; }
+      .why p + p { color: var(--muted-large); }
+      .wide { width: min(100% - 2 * var(--gutter), 1080px); margin-inline: auto; aspect-ratio: 16 / 7; border-radius: calc(var(--ui-radius-card) * 2); background: var(--photo) center / cover no-repeat, var(--card); }
+
+      /* Ask us anything */
+      .faq { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 72px; padding-block: 130px; }
+      .faq h2 { font-size: 42px; line-height: 1.06; letter-spacing: calc(-0.03em + var(--serif-track)); }
+      .faq .intro p { max-width: 320px; margin-top: 16px; color: var(--muted); }
+      .faq .intro .pill { margin-top: 24px; }
+      details { border-top: 1px solid var(--line); }
+      details:last-child { border-bottom: 1px solid var(--line); }
+      summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 68px; padding-block: 14px; font-size: 18px; font-weight: 500; cursor: pointer; list-style: none; }
+      summary::-webkit-details-marker { display: none; }
+      summary::after { content: ""; flex: none; width: 11px; height: 11px; margin-right: 4px; border-right: 1.5px solid; border-bottom: 1.5px solid; rotate: 45deg; translate: 0 -3px; transition: rotate var(--hover-duration) var(--spring); }
+      details[open] summary::after { rotate: 225deg; translate: 0 3px; }
+      details p { max-width: 600px; padding-bottom: 22px; color: var(--muted); }
 
       /* Waitlist, in the hero */
       form { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; max-width: 440px; }
       .field {
-        flex: 1 1 200px; height: 40px; padding: 0 14px; font: 400 15px/20px var(--sans); color: inherit;
+        flex: 1 1 200px; height: 44px; padding: 0 16px; font: 400 15px/20px var(--sans); color: inherit;
         background: var(--card); border: 1px solid color-mix(in oklch, var(--ink) 46%, var(--bg)); box-shadow: var(--shadow);
       }
       .field::placeholder { color: var(--muted); }
+      form .btn { height: 44px; }
       form .btn:disabled { opacity: 0.6; cursor: default; }
       .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
-      .status { min-height: 20px; margin-top: 12px; font-size: 14px; color: var(--muted); }
+      .status { min-height: 20px; margin-top: 10px; font-size: 14px; color: var(--muted); }
       .status[data-tone="error"] { color: var(--ui-danger); }
 
-      footer { padding: 24px 0 100px; border-top: 1px solid var(--line); font-size: 14px; line-height: 20px; }
-      footer .wrap { display: flex; justify-content: space-between; align-items: center; gap: 16px 24px; flex-wrap: wrap; }
-      footer nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; }
-      footer nav a { font-weight: 600; text-decoration: none; }
-      .quiet { color: var(--muted); }
+      footer { padding: 64px 0 40px; border-top: 1px solid var(--line); font-size: 15px; }
+      .foot { display: grid; grid-template-columns: repeat(3, minmax(0, 180px)); gap: 32px; }
+      .foot h3 { font: 500 14px/20px var(--sans); letter-spacing: 0; color: var(--muted); font-variation-settings: normal; }
+      .foot ul { display: grid; gap: 4px; margin-top: 10px; padding: 0; list-style: none; }
+      .foot a { display: inline-block; padding-block: 3px; font-weight: 500; text-decoration: none; }
+      .wordmark { display: block; margin-top: 56px; font: 600 clamp(120px, 27vw, 330px)/0.8 var(--sans); letter-spacing: -0.07em; color: color-mix(in oklch, var(--ink) 9%, var(--bg)); user-select: none; }
+      .legal { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-top: 36px; font-size: 14px; color: var(--muted); }
 
       @media (prefers-reduced-motion: no-preference) {
         .js .enter { opacity: 0; scale: 0.97; translate: 0 8px; }
@@ -213,22 +251,35 @@
 
       /* Tablet */
       @media (max-width: 1199.98px) {
-        :root { --measure: 700px; --after-photo: 90px; --block: 80px; }
+        :root { --measure: 720px; }
+        .feature { gap: 40px; }
+        .feature h2, .faq h2 { font-size: 34px; }
+        .ask { font-size: 15px; padding: 10px 15px; }
+        .faq { grid-template-columns: 1fr; gap: 40px; }
       }
       /* Phone */
       @media (max-width: 809.98px) {
-        :root { --gutter: 18px; --after-photo: 60px; --block: 60px; }
-        .top { padding-top: 24px; }
+        :root { --gutter: 18px; }
+        .top { grid-template-columns: auto 1fr; padding-top: 18px; }
+        .top nav { display: none; }
+        .hero h1 { margin-top: 52px; }
         h1 { max-width: 340px; font-size: 44px; letter-spacing: -0.02em; }
         .lede { font-size: 18px; }
-        .statement { font-size: 30px; }
-        .hero h1 { margin-top: 48px; }
-        .cols { grid-template-columns: 1fr; gap: 28px; }
-        footer .wrap { flex-direction: column; align-items: flex-start; }
-      }
-      @media (pointer: coarse) {
-        .btn, .pill { height: 44px; }
-        .field { height: 44px; font-size: 16px; }
+        .stage { aspect-ratio: 4 / 5; border-radius: var(--ui-radius-card); }
+        .ask { font-size: 14px; padding: 9px 13px; }
+        .ask.a1 { left: 4%; top: 9%; }
+        .ask.a2 { right: 4%; top: auto; bottom: 21%; }
+        .ask.a3 { left: 4%; bottom: 10%; }
+        .feature { grid-template-columns: 1fr; gap: 28px; padding-block: 40px; }
+        .feature:first-of-type { padding-top: 80px; }
+        .feature .pic, .feature.flip .pic { order: 1; }
+        .feature .body { font-size: 17px; }
+        .why { padding-block: 80px 70px; }
+        .why h2 { font-size: 38px; }
+        .why p { font-size: 22px; }
+        .wide { aspect-ratio: 4 / 3; border-radius: var(--ui-radius-card); }
+        .faq { padding-block: 80px; }
+        .foot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       }
     </style>
   </head>
@@ -236,67 +287,146 @@
     <div class="dawn" aria-hidden="true"></div>
 
     <header class="wrap top enter" data-group="hero">
+      <nav aria-label="Main">
+        <a href="#overview">Overview</a>
+        <a href="#questions">Questions</a>
+      </nav>
       <a class="logo" href="/" aria-label="Olna, home">
         <svg viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M53.6478 32C53.6478 32.9941 54.0881 33.9372 54.8501 34.5756C57.9448 37.1682 59.8083 40.9413 59.986 44.9744C60.1638 49.0076 58.6393 52.93 55.7847 55.7847C52.93 58.6393 49.0076 60.1638 44.9744 59.986C40.9413 59.8083 37.1682 57.9448 34.5756 54.8501C33.9372 54.0881 32.9941 53.6478 32 53.6478C31.0059 53.6478 30.0628 54.0881 29.4244 54.8501C26.8318 57.9448 23.0587 59.8083 19.0256 59.986C14.9924 60.1638 11.07 58.6393 8.2153 55.7847C5.3607 52.93 3.8362 49.0076 4.014 44.9744C4.1917 40.9413 6.0552 37.1682 9.1499 34.5756C9.9119 33.9372 10.3522 32.9941 10.3522 32C10.3522 31.0059 9.9119 30.0628 9.1499 29.4244C6.0552 26.8318 4.1917 23.0587 4.014 19.0256C3.8362 14.9924 5.3607 11.07 8.2153 8.2153C11.07 5.3607 14.9924 3.8362 19.0256 4.014C23.0587 4.1917 26.8318 6.0552 29.4244 9.1499C30.0628 9.9119 31.0059 10.3522 32 10.3522C32.9941 10.3522 33.9372 9.9119 34.5756 9.1499C37.1682 6.0552 40.9413 4.1917 44.9744 4.014C49.0076 3.8362 52.93 5.3607 55.7847 8.2153C58.6393 11.07 60.1638 14.9924 59.986 19.0256C59.8083 23.0587 57.9448 26.8318 54.8501 29.4244C54.0881 30.0628 53.6478 31.0059 53.6478 32ZM19.4 29.928C21.64 29.928 22.424 28.864 23.572 27.436C24.608 26.148 25.728 24.636 27.884 24.636C31.496 24.636 32.84 27.968 33.96 31.328C34.8 33.848 35.388 35.22 36.116 35.22C36.648 35.22 37.124 34.604 37.796 33.764C39.196 32.014 40.904 29.928 44.6 29.928C45.7444 29.928 46.672 30.8556 46.672 32C46.672 33.1444 45.7444 34.072 44.6 34.072C42.36 34.072 41.576 35.136 40.428 36.564C39.392 37.852 38.272 39.364 36.116 39.364C32.504 39.364 31.16 36.032 30.04 32.672C29.2 30.152 28.612 28.78 27.884 28.78C27.352 28.78 26.876 29.396 26.204 30.236C24.804 31.986 23.096 34.072 19.4 34.072C18.2556 34.072 17.328 33.1444 17.328 32C17.328 30.8556 18.2556 29.928 19.4 29.928Z"/></svg>
         Olna
       </a>
-      <a class="pill" href="https://github.com/LaurensKersbergen/hale">
-        GitHub
-        <svg class="arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
-      </a>
+      <a class="btn" href="#start">Join waitlist</a>
     </header>
 
     <main>
       <section class="wrap hero" id="start">
         <div class="hero-text enter" data-group="hero">
-          <h1>Your lifelong health memory</h1>
-          <p class="lede">See what’s changed in your health, decide what to try next and look back to see whether it helped.</p>
+          <h1>Olna is your lifelong health memory</h1>
+          <p class="lede">What you notice, what your doctors learn and what your watch measures, all in one place. One history you can look back on and take with you.</p>
           <div class="actions">
             <form id="waitlist" novalidate>
               <label class="hp" aria-hidden="true">
                 Website <input type="text" name="website" tabindex="-1" autocomplete="off" />
               </label>
-              <input class="field" type="email" name="email" placeholder="you@example.com" aria-label="Email address" autocomplete="email" required />
-              <button class="btn" type="submit">Get early access</button>
+              <input class="field" type="email" name="email" placeholder="Enter email" aria-label="Email address" autocomplete="email" required />
+              <button class="btn" type="submit">Join waitlist</button>
             </form>
           </div>
           <p class="status" id="waitlist-status" role="status" aria-live="polite"></p>
+          <p class="reserve">Reserve your spot for the version you don’t have to host yourself.</p>
         </div>
+
+        <figure class="stage p-hero enter" aria-label="Three questions people ask Olna, around a glass lens holding one steady line.">
+          <p class="ask a1">Do I feel better after a <b>lunch walk</b>?</p>
+          <p class="ask a2">How’s my <b>sleep</b> this week?</p>
+          <p class="ask a3">What’s changed since I saw my <b>GP</b>?</p>
+        </figure>
       </section>
 
-      <figure class="photo arch p-hero enter" role="img" aria-label="A glass lens around a single steady line: the line is your health history."></figure>
+      <div id="overview">
+        <section class="wrap feature">
+          <div>
+            <p class="eyebrow">Connect</p>
+            <h2>Your health readings in one place.</h2>
+            <p class="body">Olna brings Apple Health and Fitbit together today, and keeps the source of every reading. When you change watches, your history comes with you instead of starting over.</p>
+          </div>
+          <div class="pic p-watch" role="img" aria-label="The same line inside a watch."></div>
+        </section>
 
-      <section class="wrap block ruled" aria-labelledby="why">
-        <h2 class="statement" id="why">Your watch can tell you how far you walked this morning. <span>Only you know it’s the first time you’ve made it to the end of the street since you came home from hospital.</span></h2>
+        <section class="wrap feature flip">
+          <div>
+            <p class="eyebrow">Explain</p>
+            <h2>Compared with what’s normal for you.</h2>
+            <p class="body">A new watch that measures differently shouldn’t look like a change in your health. Olna starts a new baseline when the method changes, and shows the evidence behind a conclusion instead of claiming a cause.</p>
+          </div>
+          <div class="pic p-line" role="img" aria-label="One steady line."></div>
+        </section>
+
+        <section class="wrap feature">
+          <div>
+            <p class="eyebrow">Visualize</p>
+            <h2>Four pillars, one daily briefing.</h2>
+            <p class="body">You shouldn’t have to make a hobby of tracking your health. Each morning Olna shows sleep, cardio, strength and recovery on one page, with what to focus on today.</p>
+          </div>
+          <div class="pic p-app"><img src="images/briefing.png" width="658" height="244" alt="Olna’s daily view with sample data: sleep 6h34 a night, cardio 117 minutes in 7 days, strength 1 day, recovery 56 ms." /></div>
+        </section>
+
+        <section class="wrap feature flip">
+          <div>
+            <p class="eyebrow">Keep &amp; share</p>
+            <h2>Yours to keep, yours to share.</h2>
+            <p class="body">Your archive runs on a server you choose and exports whenever you want. Connect an AI assistant to ask questions about it. You approve each one by name and can revoke it.</p>
+          </div>
+          <div class="pic p-phone" role="img" aria-label="The same line inside a phone."></div>
+        </section>
+      </div>
+
+      <section class="wrap why" aria-labelledby="why">
+        <h2 id="why">Why we’re building Olna</h2>
+        <p>Your watch can tell you how far you walked this morning. Only you know it’s the first time you’ve made it to the end of the street since you came home from hospital.</p>
+        <p>We want everyone to have more years of good health. Olna is there to help you see what’s changed, decide what to try next and look back to see whether it helped.</p>
       </section>
 
-      <section class="wrap block" aria-label="Where Olna is">
-        <ul class="cols">
-          <li>
-            <h3>Today</h3>
-            <p>Apple Health and Fitbit readings in one daily briefing on sleep, cardio, strength and recovery. Ask your own AI assistant about them if you like.</p>
-          </li>
-          <li>
-            <h3>Next</h3>
-            <p>Help finding a change worth sticking with, and help for families making sure the care they arranged arrives.</p>
-          </li>
-          <li>
-            <h3>Yours</h3>
-            <p>Open source, on a server you choose. Take your history with you when you change watches, doctors or assistants.</p>
-          </li>
-        </ul>
+      <figure class="wide p-hero" role="img" aria-label="A glass lens around a single steady line: the line is your health history."></figure>
+
+      <section class="wrap faq" id="questions">
+        <div class="intro">
+          <h2>Ask us anything</h2>
+          <p>Have more questions or need support? Open an issue and we’ll be happy to help.</p>
+          <a class="pill" href="https://github.com/LaurensKersbergen/hale/issues">Ask on GitHub</a>
+        </div>
+        <div>
+          <details>
+            <summary>Why use Olna?</summary>
+            <p>To keep one health history that outlives any single watch, app or assistant, and to see what’s changed over time. Olna doesn’t diagnose or give medical advice.</p>
+          </details>
+          <details>
+            <summary>What does Olna work with?</summary>
+            <p>Today: Apple Health through the iPhone app, Fitbit, and AI assistants that support the Model Context Protocol. It doesn’t connect to hospital or GP records yet.</p>
+          </details>
+          <details>
+            <summary>Is Olna private and secure?</summary>
+            <p>Your readings live on the server you pair with, in a separate database per person. Whoever runs and hosts that server can read the files, and an approved assistant can read your archive until you revoke it.</p>
+          </details>
+          <details>
+            <summary>How do I try Olna and what does it cost?</summary>
+            <p>Olna is open source and free to run on your own server today. The iPhone app isn’t in the App Store yet, so you build it once with Xcode. We haven’t set a price for a hosted version. Join the waitlist to hear when there is one.</p>
+          </details>
+          <details>
+            <summary>What happens if I stop using Olna?</summary>
+            <p>You export your history and take it with you. It’s your archive, on your server.</p>
+          </details>
+        </div>
       </section>
     </main>
 
     <footer>
       <div class="wrap">
-        <nav aria-label="Footer">
-          <span class="quiet">© <span data-year>2026</span> Olna, formerly Hale</span>
-          <a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/vision.md">Vision</a>
-          <a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/privacy.md">Privacy</a>
-          <a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/terms.md">Terms</a>
-        </nav>
-        <span class="quiet">Not a medical device. No cookies on this page.</span>
+        <div class="foot">
+          <div>
+            <h3>Company</h3>
+            <ul>
+              <li><a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/vision.md">Vision</a></li>
+              <li><a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/strategy.md">Strategy</a></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Product</h3>
+            <ul>
+              <li><a href="https://github.com/LaurensKersbergen/hale#set-up">Run it yourself</a></li>
+              <li><a href="https://github.com/LaurensKersbergen/hale">GitHub</a></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Legal</h3>
+            <ul>
+              <li><a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/privacy.md">Privacy</a></li>
+              <li><a href="https://github.com/LaurensKersbergen/hale/blob/main/docs/terms.md">Terms</a></li>
+            </ul>
+          </div>
+        </div>
+        <span class="wordmark" aria-hidden="true">olna</span>
+        <p class="legal"><span>© <span data-year>2026</span> Olna, formerly Hale</span><span>Not a medical device. No cookies on this page.</span></p>
       </div>
     </footer>
 
