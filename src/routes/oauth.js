@@ -141,7 +141,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     if (method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
       take('discovery', req);
       if (!served(req)) return oauthError(res, 503, 'temporarily_unavailable', NO_ADDRESS), true;
-      send(res, 200, { resource: resourceOf(req), authorization_servers: [baseUrl(req)], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'Hale' });
+      send(res, 200, { resource: resourceOf(req), authorization_servers: [baseUrl(req)], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'Olna' });
       return true;
     }
     if (method === 'GET' && path === '/.well-known/oauth-authorization-server') {
@@ -189,7 +189,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     // --- the browser arrives with a request --------------------------------------------------
     if (method === 'GET' && path === '/oauth/authorize') {
       take('authorize', req);
-      const plain = (status, why) => send(res, status, `Hale cannot handle this sign-in request.\n\n${why}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
+      const plain = (status, why) => send(res, status, `Olna cannot handle this sign-in request.\n\n${why}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
       if (!served(req)) return plain(503, NO_ADDRESS), true;
       const request = await check(req, url.search);
       // Without a client and a redirect address that fit together, nothing is sent anywhere.

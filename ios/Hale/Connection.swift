@@ -206,7 +206,7 @@ enum Server {
             if Task.isCancelled { throw CancellationError() }
             // Plain HTTP is only used for a server on the home network.
             let atHome = url.scheme == "http"
-                ? " It is on your home network: use the same Wi-Fi, and allow Hale under Settings › Privacy & Security › Local Network."
+                ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network."
                 : ""
             throw HaleError.message("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)")
         }

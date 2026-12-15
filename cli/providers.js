@@ -12,7 +12,7 @@ export default function commands(h) {
 
   // Only one provider exists, so naming it is a check that the user means this one.
   const fitbit = (verb) => {
-    if (!/^(fitbit|google-health|google)$/i.test(rest[0] || '')) fail(`Which provider? Hale knows one: node hale ${verb} fitbit`);
+    if (!/^(fitbit|google-health|google)$/i.test(rest[0] || '')) fail(`Which provider? Olna knows one: node hale ${verb} fitbit`);
   };
 
   return {
@@ -29,7 +29,7 @@ export default function commands(h) {
         if (asJson) return console.log(JSON.stringify(c));
         // The sign-in at Google has to start in the browser where you are signed in to Hale:
         // only that browser may finish it. So this prints a link to Hale, not to Google.
-        console.log(`Open this address in the browser where you are signed in to Hale. It takes you to Google;\nsign in there with the Google account your Fitbit uses:\n\n  ${c.start}\n`);
+        console.log(`Open this address in the browser where you are signed in to Olna. It takes you to Google;\nsign in there with the Google account your Fitbit uses:\n\n  ${c.start}\n`);
         console.log(`Google sends you back to ${c.redirect_uri},\nwhich must be listed as a redirect URI of your OAuth client.`);
       },
 
@@ -60,7 +60,7 @@ export default function commands(h) {
         fitbit('disconnect');
         const r = await api(ROUTE, { method: 'DELETE' });
         if (asJson) return console.log(JSON.stringify(r));
-        console.log(r.revoked ? 'Disconnected. Google has withdrawn the access; the data already fetched stays.' : 'Disconnected here; the data already fetched stays. Google did not confirm, so remove Hale under "Third-party apps" in your Google account as well.');
+        console.log(r.revoked ? 'Disconnected. Google has withdrawn the access; the data already fetched stays.' : 'Disconnected here; the data already fetched stays. Google did not confirm, so remove Olna under "Third-party apps" in your Google account as well.');
       },
     },
   };

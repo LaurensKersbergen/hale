@@ -9,7 +9,7 @@ import { fitbitRow } from './views.js';
 // ---------------------------------------------------------- pairing panel
 
 const REACH_NOTE = {
-  'this-device': 'This address only works on this computer. Open Hale through an address your iPhone can reach, then pair again.',
+  'this-device': 'This address only works on this computer. Open Olna through an address your iPhone can reach, then pair again.',
   network: 'This is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.',
 };
 
@@ -22,7 +22,7 @@ export function pairPanel({ onPaired } = {}) {
   const codeLine = h('code', { cls: 'pair-code' });
   const statusLine = h('div', { cls: 'live', 'aria-live': 'polite' });
   const reachLine = h('p', { cls: 'caption' });
-  const openLink = h('a', { cls: 'btn btn-primary btn-block' }, 'Open in the Hale app');
+  const openLink = h('a', { cls: 'btn btn-primary btn-block' }, 'Open in the Olna app');
   let paired = null;
   let timers = [];
 
@@ -34,7 +34,7 @@ export function pairPanel({ onPaired } = {}) {
       const matrix = qrMatrix(p.link);
       if (matrix) {
         const { d, size } = qrPath(matrix);
-        qrBox.replaceChildren(h('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Pairing code for the Hale iPhone app' }, h('path', { d })));
+        qrBox.replaceChildren(h('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Pairing code for the Olna iPhone app' }, h('path', { d })));
       } else {
         qrBox.replaceChildren(h('p', { cls: 'caption' }, 'This server address is too long for a code. Type the details in the app instead.'));
       }
@@ -76,7 +76,7 @@ export function pairPanel({ onPaired } = {}) {
   const el = onPhone
     ? h('div', { cls: 'pair is-phone' },
         openLink,
-        h('p', { cls: 'caption' }, 'iOS then asks what Hale may read from Health. The app sends every kind you allow there. No app yet? ', getApp),
+        h('p', { cls: 'caption' }, 'iOS then asks what Olna may read from Health. The app sends every kind you allow there. No app yet? ', getApp),
         statusLine,
         reachLine,
         more('Pair from another device', qrBox, manual),
@@ -85,8 +85,8 @@ export function pairPanel({ onPaired } = {}) {
         qrBox,
         h('div', { cls: 'pair-text' },
           h('ol', { cls: 'steps' },
-            h('li', {}, h('strong', {}, 'Install Hale on your iPhone.'), ' ', getApp),
-            h('li', {}, h('strong', {}, 'Point the camera at the code.'), ' ', h('span', { cls: 'muted' }, 'iOS then asks what Hale may read from Health. The app sends every kind you allow there.')),
+            h('li', {}, h('strong', {}, 'Install Olna on your iPhone.'), ' ', getApp),
+            h('li', {}, h('strong', {}, 'Point the camera at the code.'), ' ', h('span', { cls: 'muted' }, 'iOS then asks what Olna may read from Health. The app sends every kind you allow there.')),
           ),
           statusLine,
           reachLine,

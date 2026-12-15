@@ -218,7 +218,7 @@ export function readings(db, a = {}) {
       for (const [key, c] of acc) put(key, metric, display(metric, settle(c, type.agg)));
       continue;
     }
-    if (metric.startsWith('sleep_')) throw new RangeError(`${metric} is a day value Hale computes: ask for it with source best and a bucket of a day or longer. get_sleep shows nights.`);
+    if (metric.startsWith('sleep_')) throw new RangeError(`${metric} is a day value Olna computes: ask for it with source best and a bucket of a day or longer. get_sleep shows nights.`);
     if (metric === 'sleep' && !(bucket in STEP)) throw new RangeError('sleep holds the stages of each period. Use get_sleep for nights, or a bucket of raw to hour.');
 
     const rows = db.all(
@@ -349,7 +349,7 @@ export function sleepText(db, a = {}) {
       rows.push({ ...base, provider: p.provider, type: p.type, start: p.start, end: p.end, final: p.final ? 'yes' : 'no', details: Object.keys(p.details).length ? JSON.stringify(p.details) : '' });
     }
   }
-  const lines = [`Nights from ${from} to ${to}. The first columns are Hale's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours, which is part of sleep_min as well). The columns from provider are what a provider reported for that night.`, csv(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows)];
+  const lines = [`Nights from ${from} to ${to}. The first columns are Olna's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours, which is part of sleep_min as well). The columns from provider are what a provider reported for that night.`, csv(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows)];
   if (nights.some((n) => n.provider_reports.some((p) => !p.final))) lines.push('final = no: the provider may still change that night.');
   return lines.join('\n');
 }

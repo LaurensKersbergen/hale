@@ -1,6 +1,6 @@
 # Design
 
-How the web page of Hale looks and behaves, and why. Read this before adding a screen.
+How the web page of Olna looks and behaves, and why. Read this before adding a screen.
 There is no build step and no dependency. The content security policy allows no inline
 style and nothing from another server.
 
@@ -12,7 +12,7 @@ What a person does not need right now is not shown. It is reachable, one step aw
 | File | Holds |
 | --- | --- |
 | `public/tokens.css` | The tokens of the shared kit, copied as they are. Never edit it here. |
-| `public/brand.css` | Hale's own values: grey hue, accent, sidebar, corner radius, font. **Change the brand here and nowhere else.** |
+| `public/brand.css` | Olna's own values: grey hue, accent, sidebar, corner radius, font. **Change the brand here and nowhere else.** |
 | `public/style.css` | Every component, built from the tokens. |
 | `public/ui.js` | Elements (`h`), icons, buttons that show progress, copy, dialogs, toasts, command menu, shortcuts. |
 | `public/core.js` | State, the one `api`, formatters, names, the page frame, rows. |
@@ -101,7 +101,7 @@ Focus lands on the first field. Enter submits. The button that moves on wakes up
 step is complete (`gate`). One exception: the consent screens keep their button awake and
 say what is missing, because a sleeping button cannot explain itself.
 
-Pairing a phone: on a phone "Open in the Hale app" leads and the code is for another
+Pairing a phone: on a phone "Open in the Olna app" leads and the code is for another
 device. On a wide screen the code leads.
 
 ## Dialogs

@@ -1,6 +1,6 @@
 # Data model
 
-Hale 3.0 stores a personal history of readings, workouts and events. The daily briefing is one view of that history. A source’s readings, the values it calculates and the values Hale calculates are separate, so a change in how Hale computes a result need not rewrite the original reading.
+Olna 3.0 stores a personal history of readings, workouts and events. The daily briefing is one view of that history. A source’s readings, the values it calculates and the values Olna calculates are separate, so a change in how Olna computes a result need not rewrite the original reading.
 
 Each person has a SQLite file with schema version 4. The admin’s file is `data/hale.db`. Everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server generates. The [security page](security.md) explains who can read those files.
 
@@ -15,14 +15,14 @@ The [hospital-to-home handover](vision.md) is a proposed use of the health memor
 | `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
 | `events` | Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle. `category`, `type`, `start`, `end`, `day`, `final` (0 while the provider may still add to it), `details` (JSON) |
-| `daily` | Day values **Hale computed** from `samples`: the pillar metrics, the two kinds of HRV, active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`), and `sleep_nap_min` on a day with a nap |
+| `daily` | Day values **Olna computed** from `samples`: the pillar metrics, the two kinds of HRV, active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`), and `sleep_nap_min` on a day with a nap |
 | `frozen_daily` | The day values retention left behind when it removed their detail: `day`, `metric`. A value listed here is final (see Removing data) |
 | `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
 | `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type` (`*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
 | `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `skipped` (readings left out because their day value is frozen), `window_start`, `window_end`, `error`, `raw_id` |
 | `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`): deliveries from a phone or a send link, and fetches from Fitbit. Parsing can be redone from it. A record the source deleted later is removed from `samples`, `workouts` and `events`, and stays inside the payload it arrived in until that payload goes |
-| `connections` | An account at a provider that Hale fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
+| `connections` | An account at a provider that Olna fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
 | `tokens`, `settings` | Keys of agents and sources (hashed), and settings. `key_in_link` (`on` unless set to `off`) says whether a key may be part of a link, an agent link or a send link |
 | `oauth_grants` | An agent this person approved through OAuth sign-in: `client_id`, `client_name` (what the app called itself), `resource` (the MCP address its tokens are for), `scope` (`read`), `created`, `last_used` |
 | `oauth_tokens` | The tokens of a grant: `hash` (SHA-256, never the token), `grant_id`, `kind` (`access` or `refresh`), `expires`, `spent` (when a refresh token was traded in) |
@@ -31,7 +31,7 @@ Rules that keep the numbers honest:
 
 - **One code, one meaning, one unit.** `hrv` is SDNN in ms; RMSSD is `hrv_rmssd`. A device that measures something differently gets its own code, never a shared one.
 - **Percentages are 0 to 100.**
-- **Computed by Hale and computed by a provider never share a table.**
+- **Computed by Olna and computed by a provider never share a table.**
 - **A provider can only delete what it delivered itself.**
 - The kinds are an open list (`src/registry.js`). A HealthKit identifier or a new `snake_case` code that is not in the list is stored too, and registered with `known = 0`.
 
@@ -77,7 +77,7 @@ Two providers can send the same workout (same start and type). The one that deli
 
 A source that stops for good says so with `DELETE /api/token` and its own key: the key stops working and the delivery log records a disconnect, so "disconnected" can be told from "gone quiet".
 
-By default, Hale keeps deliveries from the phone and send links and fetches from Fitbit in `raw`. You can [turn this off and remove existing copies](#removing-data). A manual import doesn’t store the original file in `raw`.
+By default, Olna keeps deliveries from the phone and send links and fetches from Fitbit in `raw`. You can [turn this off and remove existing copies](#removing-data). A manual import doesn’t store the original file in `raw`.
 
 ## Agents that signed in
 
@@ -109,7 +109,7 @@ A member who lost their key gets a reset code from the admin (`POST /api/admin/u
 
 ## Getting everything out
 
-An export is for reading the history without Hale. A backup is for restoring the database. Neither file is encrypted by these commands.
+An export is for reading the history without Olna. A backup is for restoring the database. Neither file is encrypted by these commands.
 
 - `node hale export [file] [--raw]` or `GET /api/export[?raw=1]` returns gzipped JSON lines, `{"table": ..., "row": ...}`. Keys and credentials are left out. Original deliveries are included only on request and can contain readings later deleted at the source.
 - `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
@@ -121,7 +121,7 @@ An export is for reading the history without Hale. A backup is for restoring the
 
 ## Workouts in detail
 
-A source sends a session as a start, an end and a few totals. From the `heart_rate` readings inside that time Hale works out the average and maximum (the source's own `avg_hr` and `max_hr` count when it sent them), the minutes in the moderate zone (64 to 77% of maximum heart rate) and the vigorous zone (77% or more), and a curve of at most 60 points. The zones need a maximum heart rate (`node hale profile`); without one they are left out. Nothing of this is stored: it is worked out when asked for (`get_workouts` with `details`, `/api/workouts/detail`), so it follows the profile and the readings. `get_workouts` with `summary` and `/api/workouts/stats` add up a period per type.
+A source sends a session as a start, an end and a few totals. From the `heart_rate` readings inside that time Olna works out the average and maximum (the source's own `avg_hr` and `max_hr` count when it sent them), the minutes in the moderate zone (64 to 77% of maximum heart rate) and the vigorous zone (77% or more), and a curve of at most 60 points. The zones need a maximum heart rate (`node hale profile`); without one they are left out. Nothing of this is stored: it is worked out when asked for (`get_workouts` with `details`, `/api/workouts/detail`), so it follows the profile and the readings. `get_workouts` with `summary` and `/api/workouts/stats` add up a period per type.
 
 ## Meals and the menstrual cycle
 

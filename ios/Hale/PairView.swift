@@ -15,10 +15,10 @@ struct PairView: View {
             Spacer()
 
             Mark(size: 72)
-            Text("Hale")
+            Text("Olna")
                 .font(.largeTitle.weight(.semibold))
                 .padding(.top, 20)
-            Text("Sends your Apple Health data to the Hale server you pair with: every kind you allow on the Health permission screen, with sleep, workouts, meals and, when you allow them, the cycle log and pregnancy. What you do not allow there stays on this iPhone.")
+            Text("Sends your Apple Health data to the Olna server you pair with: every kind you allow on the Health permission screen, with sleep, workouts, meals and, when you allow them, the cycle log and pregnancy. What you do not allow there stays on this iPhone.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 8)
@@ -56,12 +56,12 @@ struct PairView: View {
             .disabled(model.isPairing)
             .padding(.top, 16)
 
-            Text("Open your Hale server in a browser and choose Pair iPhone to see the code.")
+            Text("Open your Olna server in a browser and choose Pair iPhone to see the code.")
                 .font(.footnote)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 20)
-            Text("The privacy statement of a Hale server is at its address, followed by /privacy.")
+            Text("The privacy statement of an Olna server is at its address, followed by /privacy.")
                 .font(.footnote)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -117,7 +117,7 @@ private struct ScanSheet: View {
                     ContentUnavailableView(
                         "The camera is not available",
                         systemImage: "camera",
-                        description: Text("Allow camera access for Hale in Settings, or enter the code by hand.")
+                        description: Text("Allow camera access for Olna in Settings, or enter the code by hand.")
                     )
                 }
             }

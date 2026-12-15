@@ -1,6 +1,6 @@
 # App Store: listing, review notes and privacy answers
 
-For the Hale iPhone app, version 3.0. Apple's pages were read on 2026-12-11. The App Review Guidelines then said "Last Updated: October 16, 2026". Read them again before you submit: <https://developer.apple.com/app-store/review/guidelines/>
+For the Olna iPhone app, version 3.0. Apple's pages were read on 2026-12-11. The App Review Guidelines then said "Last Updated: October 16, 2026". Read them again before you submit: <https://developer.apple.com/app-store/review/guidelines/>
 
 Describe the personal archive available today. The [hospital-to-home handover](../vision.md) and per-question sharing are outside this release.
 
@@ -14,10 +14,10 @@ Every `[DECISION: ...]` is for the owner. The limits behind the listing fields a
 **Name** (4 characters)
 
 ```
-Hale
+Olna
 ```
 
-App names on the App Store are unique, so this one may be taken. [DECISION: the app name if "Hale" is not free, for example "Hale: Your health history" (25 characters)]
+App names on the App Store are unique, so this one may be taken. [DECISION: the app name if "Olna" is not free, for example "Olna: Your health history" (25 characters)]
 
 **Subtitle** (26 characters)
 
@@ -36,26 +36,26 @@ Keep your Apple Health history on a server you choose. Read it yourself or conne
 **Description**
 
 ```
-Keep your health history when you change watches or AI assistants. Hale syncs the Apple Health data you choose to a personal archive on a server you trust. You can run the open-source server yourself or use the hosted service.
+Keep your health history when you change watches or AI assistants. Olna syncs the Apple Health data you choose to a personal archive on a server you trust. You can run the open-source server yourself or use the hosted service.
 
 WHAT THE APP DOES
-Scan a code to pair your iPhone with one server. Choose what Hale can read in Apple Health. Categories include sleep, activity, workouts, heart rate, body measurements, breathing, nutrition, meals and the cycle log, including pregnancy and pregnancy tests.
+Scan a code to pair your iPhone with one server. Choose what Olna can read in Apple Health. Categories include sleep, activity, workouts, heart rate, body measurements, breathing, nutrition, meals and the cycle log, including pregnancy and pregnancy tests.
 
 The app sends your history to the paired server, newest first, then syncs new data in the background. It never writes to Apple Health. It keeps no separate archive on your phone or in iCloud. It has no ads, analytics or tracking.
 
 WHAT YOU CAN DO ON THE SERVER
-Browse your history, see which device recorded a measurement and read a daily briefing on sleep, cardio, strength and recovery. You can export your history and read it without Hale.
+Browse your history, see which device recorded a measurement and read a daily briefing on sleep, cardio, strength and recovery. You can export your history and read it without Olna.
 
 You don’t need an AI assistant. If you connect one, it can read individual measurements and events beyond the briefing, including sensitive categories you’ve synced. It cannot change your readings. Access can continue after a chat ends.
 
 WHO CAN READ YOUR HISTORY
 The server operator and host can read the database. Choose a server you trust. Check how an AI provider handles your data before connecting it.
 
-Disconnect in the app stops future syncs from this phone. It doesn’t delete past readings or stop an assistant from reading them. On the server, use Connections to revoke access and Settings to delete readings or remove your member account. Hale can’t recall copies an assistant already received.
+Disconnect in the app stops future syncs from this phone. It doesn’t delete past readings or stop an assistant from reading them. On the server, use Connections to revoke access and Settings to delete readings or remove your member account. Olna can’t recall copies an assistant already received.
 
-Hale is for lifestyle and well-being. It is not a medical device and gives no medical advice. Talk to a doctor before you make a medical decision.
+Olna is for lifestyle and well-being. It is not a medical device and gives no medical advice. Talk to a doctor before you make a medical decision.
 
-Hale is open source (MIT). The code of the app and the server is public.
+Olna is open source (MIT). The code of the app and the server is public.
 
 Privacy statement: [DECISION: public address of the privacy statement]
 Terms of use: [DECISION: public address of the terms]
@@ -92,7 +92,7 @@ Paste this into *App Review Information › Notes*, with the decisions filled in
 
 ```
 WHAT HALE DOES
-Hale syncs health and fitness data to one server chosen at pairing. The server keeps a personal archive and provides a daily briefing. It works without an AI application. The iPhone app cannot read the archive back from the server.
+Olna syncs health and fitness data to one server chosen at pairing. The server keeps a personal archive and provides a daily briefing. It works without an AI application. The iPhone app cannot read the archive back from the server.
 
 WHY IT USES HEALTHKIT
 The app asks to read about 120 quantity types plus sleep, mindful sessions, workouts, meals and the cycle log, including pregnancy and pregnancy tests. The person chooses which types to allow in the iOS permission sheet. The archive covers more types than the briefing. The app never writes to HealthKit. It requests no share types and has no NSHealthUpdateUsageDescription.
@@ -100,25 +100,25 @@ The app asks to read about 120 quantity types plus sleep, mindful sessions, work
 OPTIONAL AI ACCESS
 The person can separately approve an assistant or issue an agent key on the server. This gives ongoing read access to measurements and events, including cycle entries if synced. It is not limited to one question or chat. Access can be revoked per connection. The provider handles data it receives under its own privacy policy.
 
-Hale does not sell HealthKit data or use it for advertising, marketing, data mining or training AI models. The app stores nothing in iCloud and contains no third-party SDK.
+Olna does not sell HealthKit data or use it for advertising, marketing, data mining or training AI models. The app stores nothing in iCloud and contains no third-party SDK.
 
 HOW TO TEST WITHOUT YOUR OWN SERVER
 The app needs a server to pair with. We run one for review.
 1. On a computer, open [DECISION: address of the review server].
 2. Sign in with [DECISION: review account sign-in, entered in the Sign-In Information fields].
 3. Choose Pair iPhone. A QR code and an 8-character code appear. A code works once and for 10 minutes. Choose Pair iPhone again for a fresh one.
-4. On the iPhone, open Hale and tap "Scan pairing code". Or tap "Enter the code by hand" and type the server address and the code shown on the page.
+4. On the iPhone, open Olna and tap "Scan pairing code". Or tap "Enter the code by hand" and type the server address and the code shown on the page.
 5. Allow access in the Health permission sheet.
 6. The app shows "Sending your history" and then "Up to date". The web page on the computer now shows the data.
 
-If the review device has no Health data, the app shows "Health shared no data". To see a sync, add a value by hand in the Health app (Browse › Activity › Steps › Add Data), then tap "Sync now" in Hale.
+If the review device has no Health data, the app shows "Health shared no data". To see a sync, add a value by hand in the Health app (Browse › Activity › Steps › Add Data), then tap "Sync now" in Olna.
 
 To end: tap Disconnect in the app. The app tells the server and deletes its key from the Keychain.
 
 PERMISSIONS
 • Health (read): the core function, see above.
 • Camera: only to scan the pairing QR code. No photo or video is kept. The code can also be typed.
-• The app needs local network access only for a Hale server at home. The review server does not require it.
+• The app needs local network access only for an Olna server at home. The review server does not require it.
 
 BACKGROUND
 • HealthKit background delivery wakes the app when Health has new data.
@@ -171,9 +171,9 @@ These are the remaining categories to check:
 
 `ios/Hale/PrivacyInfo.xcprivacy` declares the same four data types. After the first archive, make Xcode's privacy report (*Product › Archive*, then *Generate Privacy Report*) and compare it with this table. <https://developer.apple.com/documentation/bundleresources/describing-data-use-in-privacy-manifests>
 
-## The rules that apply to a HealthKit app, and where Hale stands
+## The rules that apply to a HealthKit app, and where Olna stands
 
-| Rule | Source | Where Hale stands |
+| Rule | Source | Where Olna stands |
 | --- | --- | --- |
 | Health data may not be used or given to third parties for advertising, marketing or data mining. | Guidelines 5.1.3(i) and 5.1.2(vi) | Met in code: no ads, no analytics, one destination. The operator must keep it so on the server. |
 | You must disclose the specific health data you collect from the device. | Guideline 5.1.3(i) | `docs/privacy.md` lists it. The permission sheet lists each type. |
@@ -186,7 +186,7 @@ These are the remaining categories to check:
 | Ask only for data the core function needs. | Guideline 5.1.1(iii) | The app asks for about 120 types. The reason is that the product is a full personal archive, and the person chooses per type. A reviewer may ask. The review notes explain it. |
 | An app that supports account creation must offer account deletion in the app. A link straight to a web page where the person can finish it is allowed. | Guideline 5.1.1(v); <https://developer.apple.com/support/offering-account-deletion-in-your-app/> | The app creates no account. The main screen of the paired app links to the settings page of the server (*Remove account and data*), where *Remove my account* is. The link was not tried on an iPhone. |
 | Give App Review full access: a demo account, a working back end, and a sample QR code where one is needed. | Guideline 2.1 and "Before You Submit" | See the review notes. Pairing codes last ten minutes, so the reviewer makes one with the review account. |
-| Medical apps get closer review. Remind people to check with a doctor. | Guideline 1.4.1 | Hale makes no medical claims. The description and the terms carry the reminder. |
+| Medical apps get closer review. Remind people to check with a doctor. | Guideline 1.4.1 | Olna makes no medical claims. The description and the terms carry the reminder. |
 | Describe required-reason API use in a privacy manifest. | <https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api> | Declared: UserDefaults, reason `CA92.1`. No other category is used in the code. |
 | Declare your trader status under the EU Digital Services Act. A trader's address, phone number and e-mail are shown on the product page in the EU. | <https://developer.apple.com/help/app-store-connect/manage-compliance-information/manage-european-union-digital-services-act-trader-requirements/> | [DECISION: trader or not, and the contact details to publish] |
 
@@ -205,4 +205,4 @@ Not checked, because no Mac was at hand:
 - Whether XcodeGen copies `PrivacyInfo.xcprivacy` into the app. `project.yml` lists no resources: it takes everything in `ios/Hale`. After `xcodegen`, look for the file under *Build Phases › Copy Bundle Resources*.
 - The exact names of the data type values in the manifest (`NSPrivacyCollectedDataTypeHealth`, `...Fitness`, `...OtherDataTypes`, `...OtherDiagnosticData`). Apple's page that lists them did not load. They follow the pattern in Apple's technote TN3184. Xcode shows the allowed values in its editor, and the privacy report shows whether they were understood. <https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest>
 - The text of reason `CA92.1`. Apple's page with the reason texts did not load. The code appears with the UserDefaults category in Apple's own example in TN3183. <https://developer.apple.com/documentation/technotes/tn3183-adding-required-reason-api-entries-to-your-privacy-manifest>
-- Whether "Hale" is free as an app name.
+- Whether "Olna" is free as an app name.

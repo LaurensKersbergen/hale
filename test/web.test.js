@@ -67,6 +67,7 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.fill('#owner-key', KEY);
     await page.click('button[type=submit]');
     await page.waitForSelector('.pillar');
+    assert.equal(await page.locator('.sidebar .brand').innerText(), 'Olna');
     // Alone on a server of their own: nobody is asked for consent.
     assert.equal(await page.locator('#data-consent').count(), 0);
   });
@@ -362,7 +363,8 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     assert.equal(await page.locator('.subnav').isVisible(), false);
     await page.locator('.crumb').click();
     await page.waitForFunction(() => location.hash === '#/settings');
-    assert.equal(await page.locator('.subnav').isVisible(), true);
+    // The URL changes before the settings view finishes rendering.
+    await page.locator('.subnav').waitFor({ state: 'visible', timeout: 5000 });
     for (const route of ['', 'data', 'sources', 'sources/deliveries', 'sources/priority', 'connections', 'settings', 'settings/general', 'settings/data', 'settings/account', 'settings/server']) {
       await go(route);
       await page.waitForTimeout(600);
@@ -439,7 +441,7 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.waitForSelector('#join-consent');
     // The next screen says what is stored, links to the papers, and says how consent is taken back.
     const told = await member.locator('main').innerText();
-    assert.match(told, /What Hale stores for you on this server/);
+    assert.match(told, /What Olna stores for you on this server/);
     assert.match(told, /every kind you allow in Apple Health/);
     assert.match(told, /take your consent back at any time by removing your account under Settings/);
     assert.deepEqual(await member.locator('.consent-data a').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), ['/privacy', '/terms']);
@@ -447,7 +449,7 @@ test('several people: the admin invites, a member joins and sees only their own 
     // The box is not ticked for them, and without it nobody joins.
     assert.equal(await member.isChecked('#join-consent'), false);
     await member.getByRole('button', { name: 'Join' }).click();
-    await member.getByText('Hale stores health data only with your consent. Tick the box to agree.').waitFor();
+    await member.getByText('Olna stores health data only with your consent. Tick the box to agree.').waitFor();
     assert.equal(await member.getByText('Save this key now.').count(), 0);
     assert.equal((await (await admin.request.get(`${base}/api/admin/users`)).json()).users.length, 1);
     await member.check('#join-consent');
@@ -494,7 +496,7 @@ test('several people: the admin invites, a member joins and sees only their own 
     assert.equal(await admin.locator('.shell').count(), 0, 'nothing else is shown until they answer');
     assert.equal(await admin.isChecked('#data-consent'), false);
     await admin.locator('#consent-continue').click();
-    await admin.getByText('Hale stores health data only with your consent. Tick the box to agree.').waitFor();
+    await admin.getByText('Olna stores health data only with your consent. Tick the box to agree.').waitFor();
     assert.equal((await (await admin.request.get(`${base}/api/me`)).json()).consent.needed, true);
     await admin.check('#data-consent');
     await admin.locator('#consent-continue').click();
@@ -634,7 +636,7 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal(await page.locator('#consent-client').innerText(), NAME);
     assert.equal(await page.locator('#consent-client *').count(), 0);
     assert.equal(await page.locator('main img[src=x]').count(), 0);
-    assert.equal(await page.title(), 'Hale');
+    assert.equal(await page.title(), 'Olna');
     assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
     const text = await page.locator('main').innerText();
     assert.match(text, /It cannot: change, add or delete anything/);

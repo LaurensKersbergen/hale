@@ -1,20 +1,20 @@
-# Running Hale on Railway
+# Running Olna on Railway
 
 One service, one volume. `railway.json` in this repository sets the build, the health check and the restart policy, so there is little to click.
 
 ## Set up
 
 1. **New project** › *Deploy from GitHub repo* › this repository.
-2. **Branch**: in the service settings, under *Source*, set the branch to `release`. Hale then deploys when you release a version, not every time something is merged. See [Releasing](#releasing).
+2. **Branch**: in the service settings, under *Source*, set the branch to `release`. Olna then deploys when you release a version, not every time something is merged. See [Releasing](#releasing).
 3. **Region**: pick an EU region in the service settings, before the first deploy.
-4. **Volume**: right-click the service › *Attach volume*, mount path `/data`. Without one the deploy fails and its log says why: nothing Hale stores would survive the next deploy.
+4. **Volume**: right-click the service › *Attach volume*, mount path `/data`. Without one the deploy fails and its log says why: nothing Olna stores would survive the next deploy.
 5. **Variable**: `OWNER_KEY`, a random value of 32 characters or more (`node hale rotate` prints one). It is your sign-in key. A short one or a placeholder stops the start. `TRUST_PROXY` needs no setting on Railway: see [Behind Railway's proxy](#behind-railways-proxy-trust_proxy).
-6. **Networking** › *Generate domain*. Hale picks the address up from `RAILWAY_PUBLIC_DOMAIN`. If you use a domain of your own, set `PUBLIC_URL` to it, for example `https://hale.example.com`. Hale needs one of the two: without a public address agents cannot sign in, and the log says so at start.
+6. **Networking** › *Generate domain*. Olna picks the address up from `RAILWAY_PUBLIC_DOMAIN`. If you use a domain of your own, set `PUBLIC_URL` to it, for example `https://hale.example.com`. Olna needs one of the two: without a public address agents cannot sign in, and the log says so at start.
 7. Open the address, sign in with `OWNER_KEY`, pair the phone.
 
 Two things you do not have to set:
 
-- `RAILWAY_RUN_UID`. Railway mounts a volume as root. Hale starts as root, gives `/data` to the user `node` and continues as that user, so it does not keep root's rights.
+- `RAILWAY_RUN_UID`. Railway mounts a volume as root. Olna starts as root, gives `/data` to the user `node` and continues as that user, so it does not keep root's rights.
 - `MASTER_KEY`. It is generated on the volume at first start. Set it as a variable only if you prefer to hold it yourself.
 
 From your own computer, every command works against the server:
@@ -27,9 +27,9 @@ node hale health      # version, disk, deliveries, and what needs attention
 
 ## Behind Railway's proxy: `TRUST_PROXY`
 
-Railway puts a proxy in front of the service, so every request reaches Hale from the proxy's address. Wrong sign-in keys, invitation codes and pairing codes are counted per address. An address that is over its limit is refused for 15 minutes, with the right key too. Without help, everyone would share one count, and eight wrong keys from a stranger would lock you out as well.
+Railway puts a proxy in front of the service, so every request reaches Olna from the proxy's address. Wrong sign-in keys, invitation codes and pairing codes are counted per address. An address that is over its limit is refused for 15 minutes, with the right key too. Without help, everyone would share one count, and eight wrong keys from a stranger would lock you out as well.
 
-So on Railway Hale trusts the proxy by default: it takes the caller's address from the last entry of `X-Forwarded-For`, which is the one the proxy wrote, and believes `X-Forwarded-Proto`. You do not have to set anything. `TRUST_PROXY=0` turns it off. On any other host the header is ignored unless you set `TRUST_PROXY=1`. Set that only when a proxy really is in front: on a server that is reached directly, anyone can write that header and pick a fresh address for every guess. Either way no more than a hundred wrong keys are accepted in 15 minutes in total. That total only refuses wrong keys: the right key still signs in from an address that is under its own limit.
+So on Railway Olna trusts the proxy by default: it takes the caller's address from the last entry of `X-Forwarded-For`, which is the one the proxy wrote, and believes `X-Forwarded-Proto`. You do not have to set anything. `TRUST_PROXY=0` turns it off. On any other host the header is ignored unless you set `TRUST_PROXY=1`. Set that only when a proxy really is in front: on a server that is reached directly, anyone can write that header and pick a fresh address for every guess. Either way no more than a hundred wrong keys are accepted in 15 minutes in total. That total only refuses wrong keys: the right key still signs in from an address that is under its own limit.
 
 ## Releasing
 
@@ -42,7 +42,7 @@ git push --follow-tags
 
 The *Release* workflow tests the tag once more, builds the Docker image and starts it the way Railway does, and only then moves the `release` branch. Railway sees that branch move and deploys. `https://<your-service>.up.railway.app/healthz` says which version runs.
 
-When a new version changes the database, Hale first puts a copy next to it as `/data/hale.db.before-upgrade`. To go back: restore that copy as `/data/hale.db` and tag the previous code as a new version. The copy needs as much room as the database, so `node hale health` warns when the disk is 85% full.
+When a new version changes the database, Olna first puts a copy next to it as `/data/hale.db.before-upgrade`. To go back: restore that copy as `/data/hale.db` and tag the previous code as a new version. The copy needs as much room as the database, so `node hale health` warns when the disk is 85% full.
 
 The copy is kept for 14 days and then removed by the server, because it holds everything from before the upgrade, also what a person has removed since. `node hale health` and `GET /api/health` show it (`upgrade_copy`, with the day it goes) for as long as it exists. Going back is possible in those 14 days; take the copy off the volume first if you want it longer. Deleting all health data removes the copy at once, and removing a person removes theirs.
 
@@ -93,5 +93,5 @@ Variables on a host can leak. `node hale rotate` prints fresh keys and the order
 ## Limits to know
 
 - A volume on the Hobby plan is 5 GB. Raw payloads are stored gzipped; `node hale status --json` shows how much they take (`archive.raw_bytes`). Raw storage can be turned off with `PUT /api/raw-storage {"enabled": false}`.
-- A service with a volume runs as one instance, and a volume belongs to one service. That is why fetching from providers runs inside Hale and not as a separate cron service. Long work, such as counting years of heart rate again, runs in slices between requests so the server keeps answering.
+- A service with a volume runs as one instance, and a volume belongs to one service. That is why fetching from providers runs inside Olna and not as a separate cron service. Long work, such as counting years of heart rate again, runs in slices between requests so the server keeps answering.
 - Moving away is copying one file: take a backup, start the same image anywhere with that file at `/data/hale.db`.

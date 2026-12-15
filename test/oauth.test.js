@@ -132,7 +132,7 @@ test('an agent finds out where to sign in, registers, and is told what the serve
     assert.match(refused.headers.get('www-authenticate'), /scope="read"/);
 
     const resource = (await s.call(new URL(where).pathname)).json;
-    assert.deepEqual(resource, { resource: `${s.base}/mcp`, authorization_servers: [s.base], scopes_supported: ['read'], bearer_methods_supported: ['header'], resource_name: 'Hale' });
+    assert.deepEqual(resource, { resource: `${s.base}/mcp`, authorization_servers: [s.base], scopes_supported: ['read'], bearer_methods_supported: ['header'], resource_name: 'Olna' });
     assert.deepEqual((await s.call('/.well-known/oauth-protected-resource')).json, resource);
 
     const meta = (await s.call('/.well-known/oauth-authorization-server')).json;

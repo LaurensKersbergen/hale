@@ -292,7 +292,7 @@ export async function completeConnect({ db, secrets, fetch = globalThis.fetch, b
   const existing = db.get('SELECT secret FROM connections WHERE provider = ?', PROVIDER);
   const previous = existing?.secret ? secrets.open(existing.secret).value : {};
   const tokens = tokensFrom(body, now, previous);
-  if (!tokens.refresh_token) throw new ProviderError('Google sent no refresh token, so Hale could not keep fetching. Remove Hale under "Third-party apps" in your Google account and connect again.', { status: 502 });
+  if (!tokens.refresh_token) throw new ProviderError('Google sent no refresh token, so Olna could not keep fetching. Remove Olna under "Third-party apps" in your Google account and connect again.', { status: 502 });
   const who = await accountOf(fetch, tokens.access_token);
   db.run(
     `INSERT INTO connections (provider, account, status, secret, scopes, cursor, connected, last_error) VALUES (?, ?, 'active', ?, ?, '{}', ?, ?)

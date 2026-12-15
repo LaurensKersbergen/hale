@@ -20,7 +20,7 @@ export function openapi(baseUrl) {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'Hale',
+      title: 'Olna',
       version: '1.0.0',
       description: "The owner's health data: a briefing on four longevity pillars (sleep, cardio, strength, recovery) and the archive of every reading behind it. Every path under /api/ also answers under /api/v1/. On a server with several people, a key reaches the data of the person who made it and nobody else's. These paths take a key as a Bearer token. An agent that signs in through OAuth uses the MCP address (/mcp) instead; its tokens are not accepted here.",
     },
@@ -99,7 +99,7 @@ export function openapi(baseUrl) {
                     },
                     daily: {
                       type: 'array',
-                      description: 'Day values the provider computed itself. Kept apart from the values Hale computes.',
+                      description: 'Day values the provider computed itself. Kept apart from the values Olna computes.',
                       items: {
                         type: 'object',
                         required: ['day', 'metric', 'value'],

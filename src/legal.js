@@ -47,7 +47,7 @@ export function legalHtml(markdown, name) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>${escape(title)} · Hale</title>
+<title>${escape(title)} · Olna</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/brand.css">
 <link rel="stylesheet" href="/tokens.css">
@@ -55,7 +55,7 @@ export function legalHtml(markdown, name) {
 </head>
 <body>
 <main class="doc">
-<p class="doc-nav"><a href="/">Hale</a> · ${nav}</p>
+<p class="doc-nav"><a href="/">Olna</a> · ${nav}</p>
 ${draft ? '<p class="notice is-warn doc-draft" role="note"><strong>Draft: not final.</strong> Parts of this page are still open. They are marked [DECISION].</p>' : ''}
 ${renderMarkdown(markdown, { linkFor })}
 </main>

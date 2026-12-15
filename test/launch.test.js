@@ -160,7 +160,7 @@ test('a page with an open decision says it is a draft, and a finished one does n
   assert.equal(privacyVersionOf('# P\n\nVersion: 2027-01\n\ntext'), '2027-01');
   assert.equal(privacyVersionOf('# P\n\ntext'), 'unversioned');
   // The title of the browser tab is text as well.
-  assert.match(legalHtml('# A <script>alert(1)</script>\n', 'x'), /<title>A &#60;script&#62;alert\(1\)&#60;\/script&#62; · Hale<\/title>/);
+  assert.match(legalHtml('# A <script>alert(1)</script>\n', 'x'), /<title>A &#60;script&#62;alert\(1\)&#60;\/script&#62; · Olna<\/title>/);
 });
 
 // ------------------------------------------------------------------ the pages
@@ -1016,10 +1016,10 @@ test('the monitor hands the alert address to curl on standard input, never on it
     const run = (alert) => new Promise((resolve) => execFile('sh', [fileURLToPath(new URL('../scripts/watch.sh', import.meta.url))], { env: { PATH: `${dir}:${process.env.PATH}`, HALE_URL: 'https://hale.example.com', ALERT_URL: alert } }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
     const out = await run(ALERT);
     assert.equal(out.code, 1);
-    assert.match(out.stdout, /^Hale at https:\/\/hale\.example\.com: /);
+    assert.match(out.stdout, /^Olna at https:\/\/hale\.example\.com: /);
     const args = readFileSync(join(dir, 'args'), 'utf8');
     assert.doesNotMatch(args, /secret-topic-93817|alerts\.example\.com/);
-    assert.match(args, /--data-binary Hale at https:\/\/hale\.example\.com: .* --config -/);
+    assert.match(args, /--data-binary Olna at https:\/\/hale\.example\.com: .* --config -/);
     assert.equal(readFileSync(join(dir, 'stdin'), 'utf8'), `url = "${ALERT}"\n`);
     // An address that could break out of the config line is not sent at all.
     rmSync(join(dir, 'stdin'));

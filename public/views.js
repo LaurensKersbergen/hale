@@ -285,11 +285,11 @@ function priorityPart() {
       });
       const resetAll = h('button', { cls: 'btn btn-small btn-quiet', type: 'button' }, 'Reset all');
       resetAll.addEventListener('click', async () => {
-        if (await confirmAction({ title: 'Reset every choice?', body: 'Hale goes back to counting a watch before a band, and a band before a phone.', action: 'Reset all' })) busy(resetAll, () => save([], 'All choices reset.').catch(failed));
+        if (await confirmAction({ title: 'Reset every choice?', body: 'Olna goes back to counting a watch before a band, and a band before a phone.', action: 'Reset all' })) busy(resetAll, () => save([], 'All choices reset.').catch(failed));
       });
       return h('div', { cls: 'stack' },
         shared.length ? form : null,
-        current.length ? h('ul', { cls: 'list' }, current) : h('div', { cls: 'empty empty-small' }, 'No choices yet. Hale counts a watch before a band, and a band before a phone.'),
+        current.length ? h('ul', { cls: 'list' }, current) : h('div', { cls: 'empty empty-small' }, 'No choices yet. Olna counts a watch before a band, and a band before a phone.'),
         current.length > 1 && h('div', { cls: 'more-row' }, resetAll),
       );
     },
@@ -587,12 +587,12 @@ export function fitbitRow() {
     });
     cancel.addEventListener('click', () => dialog.close());
     dialog = openDialog('Before you go to Google', h('div', { cls: 'disclosure', id: 'fitbit-disclosure' },
-      h('p', {}, 'Google will ask whether Hale may read your Fitbit data. This is what Hale does with it.'),
+      h('p', {}, 'Google will ask whether Olna may read your Fitbit data. This is what Olna does with it.'),
       h('ul', { cls: 'plain' },
-        h('li', {}, h('strong', {}, 'What Hale reads: '), 'three groups of data, read-only: activity and fitness, health metrics and measurements, and sleep. Of those it fetches steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. It also reads the e-mail address of your Google account, to show which account is connected.'),
-        h('li', {}, h('strong', {}, 'What Hale cannot do: '), 'change or delete anything at Google or Fitbit. Hale sends Google no health data.'),
-        h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Hale uses it for your daily briefing and keeps it in your archive. Each fetch is also kept in its original form, like a delivery from a phone, unless Keep original payloads is turned off under Settings. The sign-in Google gives Hale is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
-        h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect here under Connections. Hale asks Google to withdraw the access and forgets the sign-in. You can also remove Hale in your Google account.'),
+        h('li', {}, h('strong', {}, 'What Olna reads: '), 'three groups of data, read-only: activity and fitness, health metrics and measurements, and sleep. Of those it fetches steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. It also reads the e-mail address of your Google account, to show which account is connected.'),
+        h('li', {}, h('strong', {}, 'What Olna cannot do: '), 'change or delete anything at Google or Fitbit. Olna sends Google no health data.'),
+        h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Olna uses it for your daily briefing and keeps it in your archive. Each fetch is also kept in its original form, like a delivery from a phone, unless Keep original payloads is turned off under Settings. The sign-in Google gives Olna is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
+        h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect here under Connections. Olna asks Google to withdraw the access and forgets the sign-in. You can also remove Olna in your Google account.'),
         h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Forget under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
       ),
       h('p', { cls: 'caption' }, 'More in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy statement'), '.'),
@@ -634,7 +634,7 @@ export function fitbitRow() {
       if (again) again.addEventListener('click', () => (dialog.close(), disclose(manage)));
       const leave = h('button', { cls: 'btn btn-quiet-danger', type: 'button' }, 'Disconnect');
       leave.addEventListener('click', async () => {
-        if (!(await confirmAction({ title: 'Disconnect Fitbit?', body: 'Hale stops fetching and forgets the sign-in. Readings already stored are kept.', action: 'Disconnect', danger: true }))) return;
+        if (!(await confirmAction({ title: 'Disconnect Fitbit?', body: 'Olna stops fetching and forgets the sign-in. Readings already stored are kept.', action: 'Disconnect', danger: true }))) return;
         busy(leave, async () => {
           try {
             await api('/api/providers/google-health', { method: 'DELETE' });

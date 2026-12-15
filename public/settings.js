@@ -110,7 +110,7 @@ function dataPart() {
     h('p', { cls: 'caption' }, summary),
     h('ul', { cls: 'list' },
       row([rowName('Import from Apple Health'), importState], h('span', { cls: 'file-pick' }, file, h('label', { cls: 'btn btn-small', for: 'export-file', id: 'export-pick' }, 'Choose file'))),
-      row([rowName('Export everything'), rowSub('One file of JSON lines, gzipped. It needs no Hale to read.')], exportLink),
+      row([rowName('Export everything'), rowSub('One file of JSON lines, gzipped. It needs no Olna to read.')], exportLink),
     ),
     more('Advanced', h('ul', { cls: 'list' }, keepingRows(exportLink))),
     h('ul', { cls: 'list list-end' }, row([rowName('Delete all health data')], wipe)),
