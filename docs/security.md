@@ -1,6 +1,16 @@
 # Security
 
-How to report a problem, what Hale protects and how, and what it leaves to whoever runs the server. Written from the code of version 3.0.
+**Hale 3.0 stores your health history on the server you pair with.** The iPhone app sends the Apple Health categories you allow. It doesn’t keep a second archive on your phone. You can run the server yourself and use the briefing without connecting any AI application.
+
+Hale separates people’s accounts, but the server can read the contents of each database. HTTPS protects data on its way to the server. Encrypting the disk protects it when it’s offline. Neither keeps an operator with access to the running server from reading your data.
+
+## What an assistant can read
+
+An assistant gets read-only access to the data available through Hale’s tools. That includes individual measurements and events such as meals and cycle entries, even if they don’t appear in the briefing. Hale limits the size of individual responses. It doesn’t restrict a connection to one question, date range or category.
+
+The iPhone pairing code authorises a device to send data. It doesn’t approve an assistant. You approve each assistant separately. That permission can outlast the chat because the assistant can renew its access. A separate agent key can also remain active. Neither is suitable for sharing one result with a relative or a care professional.
+
+Under *Connections*, check both *Agents* and *Advanced › Agent keys*. Revoke any access you no longer want. The last use shown there isn’t a record of which facts left the server. The [privacy statement](privacy.md) explains what revoking access does and what copies can remain.
 
 ## Report a problem
 
@@ -26,7 +36,7 @@ Fixes go into the newest release. [DECISION: whether older versions get fixes]
 | Keys of agents and sources | Stored as a SHA-256 hash. The key itself is shown once and never stored. Each key is 32 random bytes. | `src/auth.js` |
 | The session cookie | Signed with a secret derived from the owner key. `HttpOnly`, `SameSite=Strict`, and `Secure` on HTTPS. Valid for 30 days. | `src/auth.js`, `src/app.js` |
 | The key on the iPhone | In the iOS Keychain, readable after the first unlock, on that device only. It can send data and nothing else. | `ios/Hale/Connection.swift` |
-| Backups | Encrypted with AES-256 (openssl, PBKDF2) only when `BACKUP_PASSPHRASE` is set. | `scripts/backup.sh` |
+| Backups made by the backup script | Encrypted with AES-256 (openssl, PBKDF2) only when `BACKUP_PASSPHRASE` is set. This setting does not encrypt downloads from the web page. | `scripts/backup.sh` |
 | Agent sign-in | Through OAuth. An agent gets a token of its own, stored as a hash, and no key sits in a link. A link with a key in it still exists for agents that cannot sign in; a person can turn those off under *Connections*. | `src/oauth.js`, `src/routes/oauth.js` |
 
 ## What is not encrypted
@@ -37,21 +47,23 @@ Be clear about this before you trust Hale with your data.
 - **The owner key and the master key.** They are plain values, in the host's variables or in the files `owner-key` and `master-key` in the data folder (readable by the service user only). When the master key file sits next to the database, a copy of the whole data folder holds both the sealed credentials and the key that opens them. Keep the master key in a variable at the host to keep them apart.
 - **Removed data, in backups.** In the database file itself a removed row is overwritten with zeros (`PRAGMA secure_delete`), so it cannot be read back from free space in the file. After every removal the server also empties the write-ahead log next to the file, in a person's own database and in the list of people. A download that is still running holds that up until it is done; if it cannot be done within ten minutes, the health report says so. Removed data does stay in older backups until those are replaced. It also stays in the copy made before an upgrade (`hale.db.before-upgrade`) for 14 days: the server removes that copy 14 days after the upgrade, at once when a person deletes all health data, and with the account when a person is removed. What the disk or the file system below SQLite keeps of overwritten blocks is outside Hale.
 - **Traffic, unless HTTPS is in front.** The server speaks plain HTTP and expects the host or a proxy to add HTTPS. The iPhone app uses HTTPS for every address outside a home network.
-- **Backups without a passphrase.**
+- **Downloads and backups:** A compressed export is still readable. A database downloaded from the web page or with `node hale backup` is a plain SQLite file. Protect these copies separately, even if the server’s disk is encrypted.
 
 There is no end-to-end encryption. The server has to read your data to work out the briefing and answer your agents.
 
 ## Who can do what
 
-- **Three kinds of access.** A person's own sign-in manages everything in their account. A source can only send. An agent can only read. A leaked agent access cannot change anything, and a leaked send key cannot read anything.
-- **One file per person.** Each person on a server has a database file of their own, and a sign-in reaches only that file.
+These rules apply to the current server:
+
+- **Account access:** Your sign-in manages your account. A source can send data but cannot read the archive. An agent can read data but cannot change your readings.
+- **Account separation:** Each person has a separate database. An invitation gives someone a new account, not permission to see another person’s history. There is no caregiver role.
 - **People join by invitation.** A code works once, for seven days. Joining needs a tick for the storing of health data, and the server keeps when it was given and for which version of the privacy statement.
 - **Pairing codes** work once, for ten minutes, and stop after ten wrong guesses.
 - **Sign-in** stops after eight wrong keys from one address, or a hundred in total, within 15 minutes.
 - **A source can only delete what it delivered itself.**
 - **The web page** refuses requests that come from another site and loads no scripts, styles or frames from elsewhere (Content-Security-Policy).
 - **The server process** gives up root rights at start, and creates its files readable by its own user only.
-- **Logs** hold counts, names and durations. Keys in a path are masked. No health value is logged.
+- **Logs:** Hale’s request log omits health readings and masks keys in paths. Hosting providers and proxies can keep separate logs. Check what they retain, especially if you allow links with keys in them. Don’t put health details in source names.
 - **A server on the internet refuses a weak owner key** and does not start.
 
 ## Backups

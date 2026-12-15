@@ -10,7 +10,9 @@ The Hale software itself is open source under the MIT licence. You may run it on
 
 ## What Hale is
 
-Hale keeps the health data you send it and shows it to you and to the AI agents and tools you connect. It also writes a short daily briefing from that data.
+Hale 3.0 keeps a personal archive of the health and fitness data you send to the server. You can read your history and daily briefing without connecting an AI assistant. If you do connect one, you give it read access to the data available through Hale’s tools.
+
+This version does not connect to hospital records or coordinate care. It cannot tell you whether a visit is arranged or a care team has accepted a change of plan. Confirm arrangements directly with the people providing your care.
 
 ## Hale is not a medical device and gives no medical advice
 
@@ -26,15 +28,18 @@ Hale keeps the health data you send it and shows it to you and to the AI agents 
 ## Your account
 
 - You need an invitation to make an account.
-- An account is for one person and holds that person's data only. Do not send another person's health data to your account.
+- An account is for one person and holds that person’s data only. An invitation creates a new account. It doesn’t give a family member or care provider access to yours. Do not send another person’s health data to your account.
 - You must be [DECISION: minimum age] or older.
 - A link or key that gives access is like a password. Whoever has it can use it until you revoke it. Keep it to yourself and revoke it under *Connections* when it may have leaked.
 - Tell us at [DECISION: contact address] when you think someone else got into your account.
 
 ## Agents and sources you connect
 
-- You decide which agents may read your data and which sources may send. You can end each one separately.
-- An AI agent is run by its own provider. What it reads from Hale is then handled under that provider's terms and privacy policy. Read those before you connect it.
+Connecting a source and allowing an assistant to read your archive are separate choices:
+
+- You decide which sources may send data. Disconnecting a source stops new deliveries but does not remove readings already stored.
+- An assistant can request data beyond your question, including new readings after you close the chat. You can revoke each connection or agent key under *Connections*.
+- The assistant’s provider handles the results under its own terms and privacy policy. Check them before you connect. Revocation and account removal cannot erase copies the provider has already received.
 - Fitbit data comes through your Google account and Google's terms.
 
 ## What you may not do
@@ -48,9 +53,9 @@ To report a weakness you found, see [security.md](security.md).
 
 ## Your data stays yours
 
-- You keep all rights to your data. We use it only to run the service for you, as the [privacy statement](privacy.md) says.
-- You can take out your data at any time with *Settings › Export everything*.
-- You can remove your account and everything in it at any time with *Settings › Remove my account*.
+You keep all rights to your data. We use it only to run the service for you. The [privacy statement](privacy.md) explains what remains in older backups and which registration details we keep after removal.
+
+You can export your history under *Settings › Data › Export everything*. To withdraw consent and remove your account, use *Settings › Account › Remove my account*. Deleting health data alone leaves the account and its connections in place.
 
 ## Availability
 

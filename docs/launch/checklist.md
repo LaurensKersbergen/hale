@@ -1,6 +1,6 @@
 # Launch checklist, version 3.0
 
-For the first public launch of the hosted service and the iPhone app, for people in Europe. Three groups: what the code already does, what only the owner can do, and what to check on the day. A fourth, short group lists what was found missing while writing these pages.
+Sections 1 to 4 cover the first European launch of the hosted personal archive and iPhone app. They do not cover clinical records, delegated access or care coordination. Those have [separate release requirements](#before-we-use-real-care-data).
 
 This is not legal advice. A lawyer should read `docs/privacy.md` and `docs/terms.md` before launch.
 
@@ -25,21 +25,21 @@ Checked by reading the code on 2026-12-11.
 - [x] A consistent backup while the server runs, with an integrity check and optional encryption (`scripts/backup.sh`).
 - [x] Delete all health data in one step (`DELETE /api/data`).
 - [x] A source can delete only what it delivered itself.
-- [x] No outgoing requests, except to Google once Fitbit is connected (`src/providers/google-health.js`).
-- [x] No analytics, no third-party scripts, one functional cookie.
+- [x] The server contacts Google for Fitbit and can fetch an agent’s public client metadata during sign-in (`src/providers/google-health.js`, `src/client-metadata.js`). It returns health data to authorised agents when they request it.
+- [x] The web page has no analytics or third-party scripts. The server sets `hale_session` for sign-in and `hale_connect` when connecting Fitbit.
 - [x] Removed rows are overwritten in the file (`PRAGMA secure_delete`, `src/db.js`). Every removal also empties the write-ahead log, in a person's database and in `system.db`, which has `secure_delete` too.
 - [x] The copy made before an upgrade is removed after 14 days, at once when all health data is deleted, and with the account. `/api/health` reports it while it exists (`src/db.js`, `src/health.js`).
 - [x] Forgetting one source has a button: *Sources › Forget* (`public/views.js`).
-- [x] Stored payloads can be switched off under *Settings › Keep original payloads*.
+- [x] You can turn off *Keep original payloads* under *Settings › Data › Advanced*.
 
 **Consent and the papers**
 
-- [x] The join screen says what is stored, links to the privacy statement and the terms, and has a box for health data that is not ticked in advance. The server refuses a join without it and stores when consent was given and for which version of the privacy statement (`src/accounts.js`, `POST /api/join`). `GET /api/me` reports it, and *Settings › Session* shows it.
+- [x] The join screen explains what is stored, links to the privacy statement and terms, and requires an explicit tick for health data. The server records when the person agreed and to which version of the statement (`src/accounts.js`, `POST /api/join`). `GET /api/me` reports it and *Settings › Account* shows it.
 - [x] The version is the line `Version:` in `docs/privacy.md`. Change it when the statement changes. People who agreed to an older version are not asked again by the code.
-- [x] People without a record are asked once after signing in, on a server with more than one person or with `HOSTED=1` (`POST /api/consent`). This is a screen, not a lock: their sources and agents keep working until they answer.
+- [x] On a server with more than one person or with `HOSTED=1`, the server blocks new deliveries, provider fetches and agent reads for anyone who hasn’t agreed. They can still export, revoke access or remove their data (`src/app.js`, `test/launch.test.js`).
 - [x] Taking consent back is removing the account, and the screens say so.
 - [x] `/privacy`, `/terms` and `/security` are served by the server from `docs/`, through a renderer that never passes a tag from the file on (`src/legal.js`, `src/markdown.js`). Linked at the foot of the page, on the sign-in and join screens and where an agent is approved.
-- [x] A page with a `[DECISION` in it says "Draft: not final". With `HOSTED=1`, `/api/health` tells the admin while the privacy statement has open decisions.
+- [x] A page with a `[DECISION` in it says "Draft: not final". With `HOSTED=1`, the server blocks new joins and alerts the admin through `/api/health` while the privacy statement is missing or has open decisions.
 - [x] Before Google: *Connections › Connect Fitbit* shows what Hale reads, where it is stored and how to disconnect and delete, and goes on only after *Continue to Google* (`public/views.js`).
 
 **iPhone app**
@@ -175,9 +175,9 @@ grep -rn "verify at release" docs SECURITY.md
 Checked, and the documents now say what the code does:
 
 - [x] **Several people per server, by invitation, one file per person.** A sign-in reaches only its own file. The privacy statement lists what an account and an invitation store.
-- [x] **Removal of the account by the person.** The whole folder goes: the database file, its `-wal` and `-shm` files, any `hale.db.before-upgrade` copy. The keys go too. One row without name or key stays in the list of people, and the privacy statement says so. The label is *Settings › Remove my account*.
-- [x] **Retention that removes old detail**, after the person confirms. The day values stay. The label is *Settings › How long to keep readings*.
-- [x] **Export by the person**, from the web page: *Settings › Export everything*. Keys and credentials are left out. So are the name and the record of consent, which *Settings › Session* shows.
+- [x] **Account removal:** *Settings › Account › Remove my account* removes the member’s keys and folder, including the database, its `-wal` and `-shm` files and any `hale.db.before-upgrade` copy. One row without a name or key stays in the list of people.
+- [x] **Retention:** *Settings › Data › Advanced › How long to keep readings* removes older detail after confirmation. Hale keeps the daily summaries it calculated.
+- [x] **Export:** *Settings › Data › Export everything* leaves out keys and credentials. Members can see their name and consent record under *Settings › Account*.
 - [x] **Forgetting one source**: *Sources › Forget*. Stored payloads and log lines of that provider go too.
 - [x] **Sign-in for agents through OAuth.** No key in a link. Links with a key still work, as the older way, until the person turns them off under *Connections*; `docs/security.md` and the privacy statement say so.
 - [x] **The key that `scripts/watch.sh` uses** is `OWNER_KEY`, the admin's.
@@ -185,6 +185,9 @@ Checked, and the documents now say what the code does:
 
 Still to do before the tag:
 
+- [ ] **Agent approval:** Check that the approval screen names sensitive events such as cycle entries and pregnancy tests, explains that access continues across chats and shows where to revoke it. The current screen lists readings, sleep, workouts and sources but doesn’t spell out these limits.
+- [ ] **Existing accounts:** Check which version of the privacy statement each person agreed to. Decide with counsel which changes require notice or fresh consent, and complete those steps before changing how we use the data. Updating the statement alone doesn’t ask anyone to agree again.
+- [ ] **Copies outside Hale:** Verify HTTPS, disk and backup encryption, and what the host and any proxy log. Confirm that requests, exports and backups match the [privacy statement](../privacy.md). Don’t describe the server as device-only or end-to-end encrypted.
 - [ ] **Backups with several people.** `scripts/backup.sh` copies only the file of the person whose key it runs with. Every person's file needs a copy; a copy of the whole data folder holds everyone. Try a restore of one person.
 - [ ] **A review account** on the review server that is no real person's. The marker in [app-store.md](app-store.md) stays until it exists.
 - [ ] **Whether the account e-mail has to be declared in App Privacy.** The code stores no e-mail address for an account. The marker in [app-store.md](app-store.md) stays with the decision next to it.
@@ -225,8 +228,31 @@ Each row was checked against the code on 2026-12-11. What is done has moved to "
 
 Not built, and worth knowing:
 
-- **The papers said the app does not ask for cycle tracking and pregnancy. It does** (`Cycle.kinds` in `ios/Hale/HealthReader.swift`, since version 2.3). `docs/privacy.md` is corrected. The Sensitive Info row in [app-store.md](app-store.md) is marked as an open point: the App Privacy answers, the privacy manifest and the purpose string in `ios/project.yml` need the owner's and the lawyer's eye. The store listing text does not name the cycle log.
-
-- Consent is asked on a screen. The server does not refuse deliveries or agents for a person who has not answered yet.
+- The app requests cycle tracking and pregnancy data. The purpose string, pairing screen and listing now name them. Confirm Apple’s Sensitive Info classification and the privacy manifest before submission, as described in [the App Store notes](app-store.md).
 - When the `Version:` line changes, people who agreed before are not asked again. `GET /api/me` shows both versions, so it can be seen who agreed to which.
 - A deletion in Apple Health of steps, energy or distance older than three days does not reach the server.
+
+## Before we use real care data
+
+These are requirements for the [health memory and hospital-to-home handover](../vision.md), not features of 3.0. Use fictional records until all checks pass. The privacy requirements apply to the whole memory, from sleep readings to discharge letters. Repeat the checks for every AI application and every way to share data.
+
+### What leaves the device
+
+Test with two fictional patients, each with a different discharge date. Give one a relative who is helping with transport and an existing 3.0 archive.
+
+- [ ] **Storage:** The patient’s copy stays encrypted on their device with keys they control. Neither Hale nor the host holds a central copy of the record or can decrypt it. Check temporary files, backups and recovery as well as the main store. An offline device never causes a fallback to a server copy.
+- [ ] **Moving from 3.0:** Let the patient decide which readings to bring over. Show what remains on the old server and how to remove it. Confirm that no existing assistant, key or sync connection can read the new memory. Moving the readings must never send care records back to the old server.
+- [ ] **Approval:** Connecting an AI app reveals no health data. For each question, show the named recipient, purpose, exact fields and time range on the patient’s device. Nothing leaves until they approve. Any pairing code works once and expires within five minutes. Pairing alone grants no access to the record.
+- [ ] **Minimum disclosure:** Ask whether Thursday’s pickup is confirmed. Only the approved answer leaves the device. The app gets no discharge letter, diagnosis, unrelated readings or facts about the other patient. A request for more information needs fresh approval.
+- [ ] **Expiry:** End access as soon as the question is answered, the conversation closes, the patient revokes access or a short fixed timeout passes, whichever happens first. Verify this after a lost connection too. No background reads, automatic renewals or access through existing agent keys are allowed.
+- [ ] **Delivery:** Encrypt each exchange end to end to the approved recipient and isolate each device’s session. A relay must not read, store, cache or log health data. Check error reports, analytics, notifications and backups for the same information. A visit time or the name of a care team can itself reveal something private.
+- [ ] **Accountability:** The patient can review an encrypted history on their device of who received which fields, for what purpose and when. Show how to revoke, export and delete, including what happens to backups. Explain the recipient’s retention, training and deletion rules before sharing. Do not use health data for ads, resale or model training. Verify the same limits with processors and participating AI providers.
+
+### Who takes the next step
+
+Move the discharge from Friday to Thursday after the home care team has confirmed Friday. Check the whole handover, including the case where nobody answers.
+
+- [ ] **Separate permissions:** Verify each participant’s identity and authority. The patient or their authorised representative can invite a relative for pickup only, set an end date and revoke access. The relative can decline. Verify that the relative sees only the pickup details and loses access when permission expires, even if the care team still needs access. Professional access has its own purpose, legal basis and limits.
+- [ ] **Human confirmation:** Friday’s agreement stays on Friday. Only affected arrangements need a new confirmation. An AI suggestion, a delivered message and silence never count as acceptance or completion. The team records the actual visit separately. The patient can see the source and time of each update.
+- [ ] **Follow-up:** The teams agree in advance who will call, by when and through which existing channel if information is missing, stale or conflicting. Try the handover without an AI app, a smartphone or a participating relative. A failed sync must never leave a family responsible by default or imply that discharge is safe.
+- [ ] **Review:** The care partners and privacy lead document who is responsible for each exchange, update the impact assessment and agree on retention, access and incident handling. Review the intended use, Dutch care obligations, provider agreements and privacy notices with counsel. Do not reuse consent for storing fitness readings as permission to coordinate care.

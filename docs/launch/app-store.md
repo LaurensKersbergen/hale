@@ -2,6 +2,8 @@
 
 For the Hale iPhone app, version 3.0. Apple's pages were read on 2026-12-11. The App Review Guidelines then said "Last Updated: October 16, 2026". Read them again before you submit: <https://developer.apple.com/app-store/review/guidelines/>
 
+Describe the personal archive available today. The [hospital-to-home handover](../vision.md) and per-question sharing are outside this release.
+
 Every `[DECISION: ...]` is for the owner. The limits behind the listing fields are Apple's:
 
 - Name: 2 to 30 characters. Subtitle: at most 30 characters. <https://developer.apple.com/help/app-store-connect/reference/app-information/app-information>
@@ -15,51 +17,41 @@ Every `[DECISION: ...]` is for the owner. The limits behind the listing fields a
 Hale
 ```
 
-App names on the App Store are unique, so this one may be taken. [DECISION: the app name if "Hale" is not free, for example "Hale: Health Data for Agents" (28 characters)]
+App names on the App Store are unique, so this one may be taken. [DECISION: the app name if "Hale" is not free, for example "Hale: Your health history" (25 characters)]
 
-**Subtitle** (30 characters)
+**Subtitle** (26 characters)
 
 ```
-Your health data for AI agents
+Your health history for AI
 ```
 
 For a listing that leads with running your own server: `Your health data, your server` (29 characters).
 
-**Promotional text** (146 characters)
+**Promotional text** (141 characters)
 
 ```
-Hale sends what Apple Health holds to a Hale server: the hosted one, or one you run yourself. There you and the AI agents you connect can read it.
+Keep your Apple Health history on a server you choose. Read it yourself or connect an AI assistant to ask about sleep, workouts and recovery.
 ```
 
 **Description**
 
 ```
-Hale reads your health and fitness data from Apple Health and sends it to a Hale server. From that server, you and the AI agents you choose can read it.
-
-You pick the server. Use the hosted Hale service, or run the open-source Hale server yourself, at home or at a host you trust.
+Keep your health history when you change watches or AI assistants. Hale syncs the Apple Health data you choose to a personal archive on a server you trust. You can run the open-source server yourself or use the hosted service.
 
 WHAT THE APP DOES
-• Pairs with a Hale server by scanning a code.
-• Reads the kinds of data you allow in Apple Health: sleep, activity, workouts, heart, body measurements, breathing, nutrition and more.
-• Sends new data by itself, about once an hour, when your iPhone has been unlocked.
-• Sends your history once, newest first.
+Scan a code to pair your iPhone with one server. Choose what Hale can read in Apple Health. Categories include sleep, activity, workouts, heart rate, body measurements, breathing, nutrition, meals and the cycle log, including pregnancy and pregnancy tests.
 
-WHAT THE APP DOES NOT DO
-• It never writes to Apple Health.
-• It sends your data to the server you paired with, and nowhere else.
-• It has no ads, no analytics and no tracking.
-• It keeps no copy of your health data on the phone and stores nothing in iCloud.
+The app sends your history to the paired server, newest first, then syncs new data in the background. It never writes to Apple Health. It keeps no separate archive on your phone or in iCloud. It has no ads, analytics or tracking.
 
-WHAT YOU GET ON THE SERVER
-• A daily briefing on four pillars: sleep, cardio, strength and recovery, against targets you can change.
-• An archive of everything the app sent, with the device that measured it.
-• Access for AI agents, read-only, that you can end per agent.
-• An export of everything in one file, and removal of everything when you want.
+WHAT YOU CAN DO ON THE SERVER
+Browse your history, see which device recorded a measurement and read a daily briefing on sleep, cardio, strength and recovery. You can export your history and read it without Hale.
 
-YOU STAY IN CHARGE
-• iOS asks which kinds of data Hale may read. You can change that at any time in Settings › Health › Data Access & Devices.
-• Disconnect in the app stops all sending.
-• The key the app holds can only send. It cannot read anything back from the server.
+You don’t need an AI assistant. If you connect one, it can read individual measurements and events beyond the briefing, including sensitive categories you’ve synced. It cannot change your readings. Access can continue after a chat ends.
+
+WHO CAN READ YOUR HISTORY
+The server operator and host can read the database. Choose a server you trust. Check how an AI provider handles your data before connecting it.
+
+Disconnect in the app stops future syncs from this phone. It doesn’t delete past readings or stop an assistant from reading them. On the server, use Connections to revoke access and Settings to delete readings or remove your member account. Hale can’t recall copies an assistant already received.
 
 Hale is for lifestyle and well-being. It is not a medical device and gives no medical advice. Talk to a doctor before you make a medical decision.
 
@@ -69,7 +61,7 @@ Privacy statement: [DECISION: public address of the privacy statement]
 Terms of use: [DECISION: public address of the terms]
 ```
 
-The lines about export, removal and access per agent describe the server as it is in version 3.0: *Settings › Export everything*, *Settings › Remove my account* and *Delete all health data*, and *Connections › Revoke* per agent.
+In 3.0, export and health data deletion are under *Settings › Data*. Members can remove their account under *Settings › Account*. The controls for signed-in assistants and separate agent keys are under *Connections › Agents* and *Connections › Advanced › Agent keys* respectively.
 
 **Keywords** (99 bytes)
 
@@ -100,12 +92,15 @@ Paste this into *App Review Information › Notes*, with the decisions filled in
 
 ```
 WHAT HALE DOES
-Hale is a sync app for health and fitness data. It reads Apple Health (read only) and sends the data to one Hale server that the user pairs it with. On that server the user sees a daily health briefing and can give their own AI assistants read access. The app has no other function.
+Hale syncs health and fitness data to one server chosen at pairing. The server keeps a personal archive and provides a daily briefing. It works without an AI application. The iPhone app cannot read the archive back from the server.
 
 WHY IT USES HEALTHKIT
-HealthKit is the app's core function. The app asks to read about 120 quantity types plus sleep, mindful sessions and workouts. The user chooses which of them to allow in the iOS permission sheet. The server is a personal archive of the user's own health data, which is why the list is wide. The app never writes to HealthKit: it requests no share types and has no NSHealthUpdateUsageDescription.
+The app asks to read about 120 quantity types plus sleep, mindful sessions, workouts, meals and the cycle log, including pregnancy and pregnancy tests. The person chooses which types to allow in the iOS permission sheet. The archive covers more types than the briefing. The app never writes to HealthKit. It requests no share types and has no NSHealthUpdateUsageDescription.
 
-HealthKit data is used only to show the user their own data and to give it to tools the user connects. It is not used for advertising, marketing or data mining, and it is not sold. Nothing is stored in iCloud. The app contains no third-party SDK.
+OPTIONAL AI ACCESS
+The person can separately approve an assistant or issue an agent key on the server. This gives ongoing read access to measurements and events, including cycle entries if synced. It is not limited to one question or chat. Access can be revoked per connection. The provider handles data it receives under its own privacy policy.
+
+Hale does not sell HealthKit data or use it for advertising, marketing, data mining or training AI models. The app stores nothing in iCloud and contains no third-party SDK.
 
 HOW TO TEST WITHOUT YOUR OWN SERVER
 The app needs a server to pair with. We run one for review.
@@ -123,7 +118,7 @@ To end: tap Disconnect in the app. The app tells the server and deletes its key 
 PERMISSIONS
 • Health (read): the core function, see above.
 • Camera: only to scan the pairing QR code. No photo or video is kept. The code can also be typed.
-• Local network: only when the user runs a Hale server at home. Not needed for the review server.
+• The app needs local network access only for a Hale server at home. The review server does not require it.
 
 BACKGROUND
 • HealthKit background delivery wakes the app when Health has new data.
@@ -131,7 +126,7 @@ BACKGROUND
 In the background the app does one thing: read new Health data and send it to the paired server.
 
 ACCOUNTS
-The app creates no account and has no sign-in. An account on the hosted server is made on the web. It is removed there by the user: [DECISION: direct address of the account removal page].
+The app creates no account and has no sign-in. People create and remove their hosted account on the web: [DECISION: direct address of the account removal page].
 
 CONTACT
 [DECISION: name, phone and e-mail of the review contact]
@@ -160,13 +155,14 @@ Why each one:
 - **Other Diagnostic Data.** With each upload the app says what made it sync (new data in Health, the app being opened, a background task, the phone being unlocked, the network coming back), whether it is history or new data, and one id per sync. The server keeps this in its delivery log to trace a gap in the data.
 - **Other Data Types.** With each reading: the name of the device or app that measured it, its model, maker, software version and app id, as Apple Health reports them. At pairing: the name of the iPhone. This is a judgement call. It is declared because a device name can hold a first name.
 
-Not collected by the app:
+**Open question for submission:** The app requests the cycle log, including menstrual flow, ovulation and pregnancy test results, contraception, pregnancy and lactation (`Cycle.kinds` in `ios/Hale/HealthReader.swift`). It can also read basal body temperature. The permission text and pairing screen name cycle tracking and pregnancy. Confirm whether Apple requires a separate Sensitive Info declaration and a change to `PrivacyInfo.xcprivacy` before submitting. Do not mark it as absent by default.
+
+These are the remaining categories to check:
 
 | Data type | Why not |
 | --- | --- |
 | Contact Info (name, e-mail, phone, address) | The app has no form for them. If the account on the hosted server needs an e-mail address, that is given on the web, not in the app. [DECISION: confirm with Apple's definitions whether the account e-mail has to be declared for the app as well] <!-- verify at release --> |
 | Location | Not read. Workout routes are not requested. |
-| Sensitive Info | **Open point, found on 2026-12-11: this row was wrong.** The app does request the cycle log: menstrual flow, ovulation and pregnancy test results, contraceptive, pregnancy and lactation (`Cycle.kinds` in `ios/Hale/HealthReader.swift`), and basal body temperature as a reading. Sexual activity and clinical records are not requested. Apple names pregnancy in its list for Sensitive Info, so check this answer against Apple's definitions before filling in App Privacy, and check the four collected data types in `PrivacyInfo.xcprivacy` with it. The purpose string in `ios/project.yml` does not name the cycle log either. |
 | Identifiers (User ID, Device ID) | The app sends no advertising or device identifier. It holds a random key the server gave it at pairing. If you prefer to read that key as a User ID, declare User ID, linked, App Functionality. |
 | Usage Data, Purchases, Financial Info, Contacts, User Content, Browsing and Search History | Not read and not sent. |
 | Crash data, performance data | The app has no crash reporter and no analytics. |
@@ -182,7 +178,7 @@ Not collected by the app:
 | Health data may not be used or given to third parties for advertising, marketing or data mining. | Guidelines 5.1.3(i) and 5.1.2(vi) | Met in code: no ads, no analytics, one destination. The operator must keep it so on the server. |
 | You must disclose the specific health data you collect from the device. | Guideline 5.1.3(i) | `docs/privacy.md` lists it. The permission sheet lists each type. |
 | No false data written into HealthKit. No personal health information stored in iCloud. | Guideline 5.1.3(ii) | The app never writes to HealthKit. It stores no readings on the phone. The Keychain item is marked for this device only. The app's settings hold sync progress (dates and Health's own bookmarks), no readings. |
-| HealthKit is used for health and fitness purposes, and that is clear in the marketing text and in the app. | Guideline 2.5.1; <https://developer.apple.com/documentation/healthkit/protecting-user-privacy> | The description above says so. **Open point:** the first screen of the app says it sends "the few Apple Health measurements that matter". It sends every kind the person allows. That text must change before review. |
+| HealthKit is used for health and fitness purposes, and that is clear in the marketing text and in the app. | Guideline 2.5.1; <https://developer.apple.com/documentation/healthkit/protecting-user-privacy> | The listing and pairing screen describe what the app sends to the server and how the person chooses the categories. |
 | Purpose strings are required and must describe the use clearly and completely. | Guideline 5.1.1(ii); the HealthKit page above | `NSHealthShareUsageDescription` in `ios/project.yml` says what is read, where it goes and why. No update string, because the app does not write. |
 | Information from HealthKit may not go to a third party without the person's express permission. Even with permission, only to a third party that also provides a health or fitness service to that person. | The HealthKit page above | The app sends to one server. On the hosted service that is the developer's own server. **Open point:** from that server the person can give an AI agent read access. The person sets that up, per agent, and can end it. Whether Apple reads a general AI assistant as "a health or fitness service to the user" is not something these pages answer. Say plainly in the review notes what happens, as above. |
 | HealthKit data may not be sold to advertising platforms, data brokers or information resellers. | The HealthKit page above | Not done. `docs/privacy.md` says so. |
