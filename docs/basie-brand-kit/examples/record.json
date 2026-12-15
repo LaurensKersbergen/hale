@@ -1,0 +1,14 @@
+{
+  "fixture": "Invented nights, in wake-date order. Not a production schema.",
+  "method": "Time asleep, excluding awake intervals. Both watches use this definition here.",
+  "nights": [
+    { "date": "2026-12-08", "source": "Watch A", "asleepMinutes": 396 },
+    { "date": "2026-12-09", "source": null,      "asleepMinutes": null },
+    { "date": "2026-12-10", "source": "Watch A", "asleepMinutes": 426 },
+    { "date": "2026-12-11", "source": "Watch A", "asleepMinutes": 420 },
+    { "date": "2026-12-12", "source": "Watch B", "asleepMinutes": 390 },
+    { "date": "2026-12-13", "source": null,      "asleepMinutes": null },
+    { "date": "2026-12-14", "source": "Watch B", "asleepMinutes": 408 },
+    { "date": "2026-12-15", "source": "Watch B", "asleepMinutes": 372 }
+  ]
+}

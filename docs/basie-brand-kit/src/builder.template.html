@@ -1,0 +1,25 @@
+<main class="basie-integration">
+  <header>{{html.lockup}}<span class="basie-small basie-muted">Developer example · invented data</span></header>
+  <h1 class="basie-heading">Two watches, one calculation</h1>
+  <p>{{demo.comparison}}</p>
+  <section class="basie-card">
+    <h2 class="basie-label">Time asleep · {{html.range}}</h2>
+    <ol class="history basie-num">{{html.nights}}</ol>
+    <details>
+      <summary>Check the arithmetic</summary>
+      <pre class="basie-excerpt">{{html.arithmetic}}
+{{html.mean}}
+{{html.delta}}</pre>
+      <p>Don’t compare across a change in measurement method. Show the break and explain it.</p>
+    </details>
+  </section>
+  <section>
+    <h2 class="basie-title">Try it without Basie</h2>
+    <p>Save <a class="basie-link" download href="record.json">record.json</a> and <a class="basie-link" download href="review.mjs">review.mjs</a> in one folder. Run <code>node review.mjs</code> there with Node 22 or newer. No server or packages required.</p>
+    {{html.excerpt}}
+    <p>{{answer}}</p>
+    <p class="basie-small basie-muted">{{demo.note}}</p>
+  </section>
+  <footer><a class="basie-link basie-small" href="morning.html">Check the answer</a>
+    <a class="basie-link basie-small" href="integration.html">Review a sample request</a></footer>
+</main>

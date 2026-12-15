@@ -1,0 +1,22 @@
+<main class="basie-integration">
+  <header>{{html.lockup}}<span class="basie-small basie-muted">Sample answer · invented data</span></header>
+  <article class="basie-note">
+    <p class="basie-label">{{html.range}}</p>
+    <h1 class="basie-title">{{S.voice.greeting}}</h1>
+    <p class="answer">{{answer}}</p>
+    <p class="basie-small basie-muted">{{demo.coverage}}</p>
+    <details>
+      <summary>Which nights counted?</summary>
+      <p>{{demo.comparison}}</p>
+      {{html.excerpt}}
+      <p><a class="basie-link" href="builder.html">See the nights and the calculation</a></p>
+    </details>
+    <details>
+      <summary>What could my assistant read today?</summary>
+      <p>{{S.voice.partner.scope}}</p>
+      <p>{{S.voice.partner.revoke}}</p>
+    </details>
+  </article>
+  <footer><a class="basie-link basie-small" href="builder.html">Reproduce this result</a>
+    <a class="basie-link basie-small" href="integration.html">Review a sample request</a></footer>
+</main>

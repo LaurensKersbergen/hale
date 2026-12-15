@@ -1,0 +1,118 @@
+{
+  "shape": {
+    "lobe": 0.486,
+    "notch": 0.12,
+    "halfTrace": [
+      [
+        -0.45,
+        -0.074
+      ],
+      [
+        -0.37,
+        -0.074,
+        -0.342,
+        -0.112,
+        -0.301,
+        -0.163
+      ],
+      [
+        -0.264,
+        -0.209,
+        -0.224,
+        -0.263,
+        -0.147,
+        -0.263
+      ],
+      [
+        -0.018,
+        -0.263,
+        0.03,
+        -0.144,
+        0.07,
+        -0.024
+      ],
+      [
+        0.1,
+        0.066,
+        0.121,
+        0.115,
+        0.147,
+        0.115
+      ],
+      [
+        0.166,
+        0.115,
+        0.183,
+        0.093,
+        0.207,
+        0.063
+      ],
+      [
+        0.257,
+        0.0005,
+        0.318,
+        -0.074,
+        0.45,
+        -0.074
+      ],
+      [
+        0.49087,
+        -0.074,
+        0.524,
+        -0.04087,
+        0.524,
+        0
+      ],
+      [
+        0.524,
+        0.04087,
+        0.49087,
+        0.074,
+        0.45,
+        0.074
+      ]
+    ]
+  },
+  "durationMs": 9000,
+  "fps": 60,
+  "colours": {
+    "ink": "#251D2B",
+    "milk": "#F7F3EE",
+    "straw": "#F3D2A2",
+    "dusk": "#A5B0E6",
+    "apricot": "#FFA583",
+    "sun": "#FFB041",
+    "coral": "#FA4054",
+    "icon-mid": "#CFACE7",
+    "night": "#191520",
+    "night-card": "#2D2738"
+  },
+  "stills": {
+    "watch": 2100,
+    "phone": 3600,
+    "app": 5250,
+    "record": 6800
+  },
+  "sha256": {
+    "scripts/throughline.cpp": "13b26fd630423edb0f83f760095397b76c871017c82603a084fa2c1b4a9ac65e",
+    "scripts/render-throughline.py": "6eb139190a84ce850e31424ad7d0fe6784ec5f5eb1538fa7000cd2e355f75a89",
+    "assets/wordmark-ink.png": "af4b9e62b8b25ca915826d761e4d7f17208602b12bc6281737673fe445d05274",
+    "assets/wordmark-milk.png": "19f196254b22e4e0ecfa66544c2ba19a4cf9ce53e2c0740d4d500449397e4c4b",
+    "assets/throughline-lens.png": "59a30d208099c0f215a2068c48d8b534ba1082d56bf3499c6e67f11bd47bc20d",
+    "assets/throughline.webp": "9a9bd47d29cc2ca930010ab8352d6f3db275897aac13da73abeff76c332cd46e",
+    "assets/throughline.png": "d7a273a1fd20edcffc7866a86c9f119386382f55d0a77edc89e781c003cf6f03",
+    "assets/throughline-poster.webp": "894ef4756fe972379e9a779de5f9a5d848f20ccf8cf62c4c0a719c5c393cc318",
+    "assets/throughline.mp4": "99593dc7cf7eb04581a971ffc3503a36448bcf8d483e46f9cbce25526dc4da3e",
+    "assets/throughline-watch.webp": "50be991ee406be49738d15e4d12335e098e8a239fddfe58b752b5678d32cc202",
+    "assets/throughline-phone.webp": "42e18c999458ec46b5c235bb2adc5f63a106bb6de30cf1b2aedacfe9951951f7",
+    "assets/throughline-app.webp": "67169c17ede0a917bde597b97566c10a66bac587a3e9fd219890783a0d83e045",
+    "assets/throughline-record.webp": "871ca618268bebe8a1af2bbf5808332a8a5efe808562e512ccc6839465a69611",
+    "assets/throughline-night.png": "ba61f2078a9b2d0f2ac9b2923478bdb1ebfa6b613d2ef93f6ba418870c8a5ec8",
+    "assets/throughline-night-poster.webp": "1da576630df035698ca23a2b3e42cc87331d81383ba171307d94bf8ab030abf9",
+    "assets/throughline-night.mp4": "233d0434d301b91744e5a0d58de9f9b2eeab08100afbd4c3b0e4cda683601c0e",
+    "assets/throughline-watch-night.webp": "539b488ee09ffb27d33db79ee6f6320243b0a60e8596e8f13a1b8c3fbae2c7c2",
+    "assets/throughline-phone-night.webp": "48760aaf13c0749804f12e355f9ee8257bbe37dbff159be07edea316c331f26a",
+    "assets/throughline-app-night.webp": "746feab1ea251d1189704a53205aac7eedcd5bc4c7a6e3c493096420eb264f3e",
+    "assets/throughline-record-night.webp": "2d4a652dd60302f37fa9fb73fdda2ac1b2c98f829ebfabbfd2fad3413815e24d"
+  }
+}
