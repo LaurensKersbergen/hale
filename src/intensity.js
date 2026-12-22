@@ -82,13 +82,14 @@ export function activeMinutes(readings, maxHr) {
   return { active, vigorous };
 }
 
-// The heart rate of one day comes from one source: the preferred one, and when the user has
-// no preference the one that recorded most of the day.
-function oneSource(rows, prefs) {
+// The heart rate of a day or a session comes from one source: the preferred one, and when the
+// user has no preference the one with the most readings. Two devices averaged together would
+// count a minute twice and smooth away the peaks.
+export function oneSource(rows, prefs) {
   const bySource = new Map();
   for (const r of rows) {
     const key = `${r.provider ?? ''}\u0000${r.source}`;
-    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, 'heart_rate', { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' }) });
+    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, 'heart_rate', r) });
     bySource.get(key).rows.push(r);
   }
   return [...bySource.values()].sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length)[0].rows;

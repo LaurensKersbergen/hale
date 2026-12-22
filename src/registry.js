@@ -133,7 +133,6 @@ export function resolveType(name, { unit = '', agg } = {}) {
   return { code, unit: u, agg: guessed, category: 'other', hk: hk ? name : null, known: false };
 }
 
-export const knownType = (code) => BY_CODE.get(code) || null;
 
 export function registerType(db, type, now) {
   db.run('INSERT INTO metric_types (code, unit, agg, category, known, first_seen) VALUES (?, ?, ?, ?, 0, ?) ON CONFLICT(code) DO NOTHING', type.code, type.unit, type.agg, type.category, Math.round(now));

@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { KNOWN_TYPES } from './registry.js';
+import * as logger from './log.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS samples (
@@ -260,6 +261,7 @@ function migrate(db, from) {
     CREATE INDEX IF NOT EXISTS samples_external ON samples (external_id) WHERE external_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS samples_time ON samples (metric, start);
     CREATE INDEX IF NOT EXISTS workouts_external ON workouts (external_id) WHERE external_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS events_external ON events (external_id);
   `);
   add('sync_runs', 'skipped', 'INTEGER NOT NULL DEFAULT 0');
   if (from < 4) freezeLeftBehind(db);
@@ -355,7 +357,7 @@ function copyBeforeUpgrade(db, path) {
     return copy;
   } catch (err) {
     // No room for a copy must not keep the server down; say so and go on.
-    console.error(`[warn] No copy could be made before the upgrade: ${err.message}`);
+    logger.warn(`No copy could be made before the upgrade: ${err.message}`);
     return null;
   }
 }
@@ -445,7 +447,7 @@ export function openDb(path) {
     // rows are in no file any more. True when that is done. While a download still reads,
     // it tries again until the reader is finished, for at most giveUpMs; after that it
     // says so once through onFail, and logState() keeps saying it until a later try works.
-    foldLog({ everyMs = FOLD_EVERY_MS, giveUpMs = FOLD_GIVE_UP_MS, onFail = (message) => console.error(`[warn] ${message}`) } = {}) {
+    foldLog({ everyMs = FOLD_EVERY_MS, giveUpMs = FOLD_GIVE_UP_MS, onFail = (message) => logger.warn(message) } = {}) {
       clearTimeout(foldTimer);
       foldTimer = null;
       if (closed) return true;

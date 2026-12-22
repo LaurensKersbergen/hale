@@ -167,6 +167,10 @@ export function summarizeNight(day, all) {
   };
 }
 
+// How much a sample is wanted, higher is better: the configured preference first, the ingest
+// prio as the tie-breaker. The archive merge in read.js must agree with the daily totals here.
+export const samplePref = (prefs, metric, r) => (1e6 - preference(prefs, metric, r)) * 10 + Math.min(r.prio || 0, 9);
+
 // The samples of one metric on one day. With priorities that apply, each sample also carries
 // pref (higher is better): the configured preference first, the ingest prio as the tie-breaker.
 function dayRows(db, metric, day, prefs) {
@@ -177,7 +181,7 @@ function dayRows(db, metric, day, prefs) {
      WHERE s.metric = ? AND s.day = ? ORDER BY s.start`,
     metric, day,
   );
-  for (const r of rows) r.pref = (1e6 - preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' })) * 10 + Math.min(r.prio || 0, 9);
+  for (const r of rows) r.pref = samplePref(prefs, metric, r);
   return rows;
 }
 

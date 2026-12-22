@@ -424,3 +424,14 @@ test('a session that two apps both saved is listed once', () => {
     { day: '2026-11-27', start_time: '18:02', type: 'Traditional Strength Training', strength: true, minutes: 46 },
   ]);
 });
+
+test('a send with more items than a function call takes arguments is stored, with its window', () => {
+  const db = openDb(':memory:');
+  const t0 = Date.parse('2026-01-01T00:00:00Z');
+  const samples = Array.from({ length: 150_000 }, (_, i) => ({ metric: 'heart_rate', start: new Date(t0 + i * 60_000).toISOString(), value: 70 }));
+  const out = ingest(db, { samples }, { provider: 'apple_health', now: Date.now() / 1000 });
+  assert.equal(out.received.heart_rate, 150_000);
+  const run = db.get('SELECT window_start, window_end FROM sync_runs ORDER BY started DESC LIMIT 1');
+  assert.equal(run.window_start, t0 / 1000);
+  assert.equal(run.window_end, t0 / 1000 + 149_999 * 60);
+});
