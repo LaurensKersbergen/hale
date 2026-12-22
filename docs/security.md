@@ -16,17 +16,16 @@ Under *Connections*, check both *Agents* and *Advanced › Agent keys*. Revoke a
 
 Found a way to read, change or remove data you should not reach? Tell us in private first.
 
-- Write to [DECISION: security contact address].
-- Or use *Security › Report a vulnerability* on the GitHub repository, if the owner has turned on private reporting there. [DECISION: turn on private vulnerability reporting for the repository, or leave it off and remove this line]
+- Use *Security › Report a vulnerability* on the [GitHub repository](https://github.com/LaurensKersbergen/hale/security/advisories/new). Only the maintainer sees the report.
 - Do not open a public issue for it.
 
 Please include: what you did, what happened, the version (`/healthz` shows it), and whether it was the hosted service or a server of your own.
 
 While testing: use an account of your own, stop as soon as you see data of someone else, and do not keep or share it.
 
-What we do: [DECISION: how soon a report is answered, and how soon a confirmed problem is fixed]. We tell you when it is fixed. We credit you if you want that.
+What we do: we answer within 7 days, and we aim to fix a confirmed serious problem within 30 days. Olna is kept by one person, so a smaller problem can take longer. We tell you when it is fixed. We credit you if you want that.
 
-Fixes go into the newest release. [DECISION: whether older versions get fixes]
+Fixes go into the newest release. Older versions do not get fixes: update to the newest one.
 
 ## What is encrypted or hashed
 
