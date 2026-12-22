@@ -19,14 +19,14 @@
 //   DELETE /api/providers/google-health           owner   revoke and forget
 import { randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
+import { escape as escapeHtml } from '../markdown.js';
 import { PROVIDER, ProviderError, completeConnect, consentUrl, disconnect, dropState, listConnections, stateInfo, syncGoogleHealth } from '../providers/google-health.js';
 
 const BASE = `/api/providers/${PROVIDER}`;
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // A page without scripts or inline styles: the content security policy allows neither. It
-// uses the stylesheet of the web page, so it looks like the rest of Hale.
+// uses the stylesheet of the web page, so it looks like the rest of Olna.
 // head and more are HTML made here, never text from a request.
 const page = (title, text, { head = '', more = '' } = {}) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">${head}<title>${escapeHtml(title)} · Olna</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head><body><main class="doc"><p class="doc-nav"><a href="/">Olna</a></p><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${more}</main></body></html>`;

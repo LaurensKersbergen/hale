@@ -2,22 +2,14 @@
 // A source sends a session as a start, an end and a few totals. The heart rate readings of
 // that time are in the archive anyway, so the rest is worked out from them here: the average
 // and the maximum, the minutes in each zone, and a curve short enough for an agent to read.
-import { MODERATE, VIGOROUS, activeMinutes, getProfile, maxHeartRate } from './intensity.js';
-import { preference } from './priorities.js';
+import { MODERATE, VIGOROUS, activeMinutes, getProfile, maxHeartRate, oneSource } from './intensity.js';
+import { listedSessions } from './query.js';
 import { csv, range } from './read.js';
 import { hhmm } from './time.js';
 
 const CURVE_POINTS = 60;
 // A curve costs a few hundred characters. In a list only the newest sessions get one.
 const CURVES_IN_A_LIST = 50;
-
-// Two apps often save the same session. The rule is the one of workouts() in query.js: sessions
-// that overlap for at least half of the shorter one are one session, under the name that says most.
-function sameSession(a, b) {
-  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start);
-  return overlap > 0 && overlap >= Math.min(a.end - a.start, b.end - b.start) / 2;
-}
-const says = (w) => (w.strength === 1 ? 2 : 0) + (/^(other|workout)$/i.test(w.type) ? 0 : 1);
 
 function present(w) {
   return {
@@ -33,33 +25,8 @@ function present(w) {
   };
 }
 
-// The sessions of a range of days, each listed once, oldest first.
-function sessions(db, from, to) {
-  const out = [];
-  for (const w of db.all(
-    `SELECT w.day, w.start, w.end, w.tz, w.type, w.strength, w.minutes, w.details, so.provider
-     FROM workouts w LEFT JOIN sources so ON so.id = w.source_id WHERE w.day >= ? AND w.day <= ? ORDER BY w.start`,
-    from, to,
-  )) {
-    const last = out.at(-1);
-    if (!last || !sameSession(last, w)) out.push(w);
-    else if (says(w) > says(last) || (says(w) === says(last) && w.minutes > last.minutes)) out[out.length - 1] = w;
-  }
-  return out.map(present);
-}
-
-// The heart rate of a session comes from one source, like the active minutes of a day: the
-// preferred one, then the one with the most readings. Two devices averaged together would
-// count a minute twice and smooth away the peaks.
-function oneSource(rows, prefs) {
-  const bySource = new Map();
-  for (const r of rows) {
-    const key = `${r.provider ?? ''}\u0000${r.source}`;
-    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, 'heart_rate', { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' }) });
-    bySource.get(key).rows.push(r);
-  }
-  return [...bySource.values()].sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length)[0].rows;
-}
+// The sessions of a range of days, each listed once (the rule of listedSessions() in query.js), oldest first.
+const sessions = (db, from, to) => listedSessions(db, from, to).map(present);
 
 // At most 60 points of [minutes since the start, average bpm]. A stretch is never shorter
 // than a minute, so a short session has fewer points, and a stretch without readings has none.

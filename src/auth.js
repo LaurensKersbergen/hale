@@ -140,3 +140,9 @@ export function createAuth(db, ownerKey) {
     },
   };
 }
+
+// Characters that do not show, or that change the direction of the text around them: control
+// characters, zero-width characters and the bidi marks and overrides. A name is plain text.
+const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+export const tidy = (name) => (typeof name === 'string' ? name : '').replace(HIDDEN, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();

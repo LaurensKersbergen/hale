@@ -7,7 +7,7 @@
 // file. A tag in the Markdown is shown as text, never as a tag. A link gets an address only
 // when it starts with http:// or https://, or when linkFor() names a page of this server.
 
-const escape = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escape = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const WEB_ADDRESS = /^https?:\/\/[^\s<>"'`\\]+$/i;
 

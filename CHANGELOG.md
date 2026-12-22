@@ -10,6 +10,8 @@ For an app or a website that reads your archive with a read key:
 
 - `/api/workouts` takes `from` and `to`, like the other read endpoints, and with `details=true` gives each session its start and end, the source, what it sent (distance, energy, average and maximum heart rate) and what the heart rate readings inside it show. Without `details` the answer is what it was.
 - `/api/sleep` gives `onset_at` and `wake_at` next to `onset` and `wake`: the same moments with their date, so you can tell a night that began before midnight from one that began after it.
+- A send of more than about 120,000 items is stored. It used to fail and store nothing, although the limit is 200,000. The iPhone app sends 10,000 at a time and was never affected.
+- Listing the kinds of data and syncs that remove many records are faster on a large archive.
 - Core (light) sleep is a day value of its own, `sleep_core_min`, and `/api/sleep` shows it as `core_min`. The nights already stored get it once, in the background, after the upgrade. A night whose readings retention removed before this version keeps no core value: `core_min` is empty there, not zero.
 
 ## 3.0

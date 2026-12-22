@@ -51,7 +51,7 @@ export function series(db, metric, from, to, { fill = false } = {}) {
   const rankOfDay = new Map();
   for (const r of theirs) {
     if (ownDays.has(r.day)) continue;
-    const rank = preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' });
+    const rank = preference(prefs, metric, r);
     if (!rankOfDay.has(r.day) || rank < rankOfDay.get(r.day)) {
       rankOfDay.set(r.day, rank);
       byDay.set(r.day, { day: r.day, value: r.value });
@@ -69,9 +69,8 @@ function sameSession(a, b) {
 
 const says = (w) => (w.strength === 1 ? 2 : 0) + (/^(other|workout)$/i.test(w.type) ? 0 : 1);
 
-// With details: true each session also says who recorded it and carries the detail columns
-// (energy_kcal, distance_m, avg_hr, max_hr, elevation_m, ...) the source sent.
-export function workouts(db, from, to, { details = false } = {}) {
+// The stored sessions of a range of days, each listed once, oldest first, as rows.
+export function listedSessions(db, from, to) {
   const sessions = [];
   for (const w of db.all(
     `SELECT w.day, w.start, w.end, w.tz, w.type, w.strength, w.minutes, w.details, so.provider
@@ -83,7 +82,13 @@ export function workouts(db, from, to, { details = false } = {}) {
     if (!last || !sameSession(last, w)) sessions.push(w);
     else if (says(w) > says(last) || (says(w) === says(last) && w.minutes > last.minutes)) sessions[sessions.length - 1] = w;
   }
-  return sessions.map((w) => ({
+  return sessions;
+}
+
+// With details: true each session also says who recorded it and carries the detail columns
+// (energy_kcal, distance_m, avg_hr, max_hr, elevation_m, ...) the source sent.
+export function workouts(db, from, to, { details = false } = {}) {
+  return listedSessions(db, from, to).map((w) => ({
     day: w.day,
     start_time: hhmm((w.start + w.tz * 60) / 60),
     type: w.type,

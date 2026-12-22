@@ -2,7 +2,7 @@
 // They are the Markdown files in docs/, shown as simple HTML at /privacy, /terms and /security.
 import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { renderMarkdown, stripComments, withoutCode } from './markdown.js';
+import { escape, renderMarkdown, stripComments, withoutCode } from './markdown.js';
 
 const DOCS_DIR = fileURLToPath(new URL('../docs/', import.meta.url));
 
@@ -16,7 +16,6 @@ export const LEGAL_PAGES = {
 const OWN_LINKS = { 'privacy.md': '/privacy', 'terms.md': '/terms', 'security.md': '/security' };
 const linkFor = (href) => OWN_LINKS[href.replace(/^(?:\.\/|docs\/)/, '')] || null;
 
-const escape = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // A sentence the owner of the service still has to write is marked like this in the files.
 // A marker inside a comment is a note for the editor and does not count: the page does not

@@ -14,7 +14,7 @@ import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { PAIRING_ALPHABET, PAIRING_MAX_FAILURES, PAIRING_TTL_MS, SESSION_DAYS, TOKEN_RE, createAuth, safeEqual, sha256 } from './auth.js';
+import { PAIRING_ALPHABET, PAIRING_MAX_FAILURES, PAIRING_TTL_MS, SESSION_DAYS, TOKEN_RE, createAuth, safeEqual, sha256, tidy } from './auth.js';
 import { dbFile, openDb } from './db.js';
 import { ACCESS_RE, REFRESH_RE, createClients, createGrants } from './oauth.js';
 import { createFailureGate } from './ratelimit.js';
@@ -86,11 +86,6 @@ CREATE TABLE IF NOT EXISTS meta (
 ) WITHOUT ROWID;
 `;
 
-// Characters that do not show, or that change the direction of the text around them: control
-// characters, zero-width characters and the bidi marks and overrides. A name is plain text.
-const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
-const tidy = (name) => (typeof name === 'string' ? name : '').replace(HIDDEN, '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
 // The name of a key: anything that is not text counts as no name.
 const cleanName = (name) => tidy(name).slice(0, 40);
 // The name of a person: text of 1 to 40 characters, or null.

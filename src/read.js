@@ -3,7 +3,7 @@ import { addDays, dayDiff, dayStartLocal, hhmm, weekdayIndex } from './time.js';
 import { clampDays, display, requestedDay } from './query.js';
 import { listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
-import { CORE_DAILY, NAP_DAILY, dedupedPieces } from './aggregate.js';
+import { CORE_DAILY, NAP_DAILY, dedupedPieces, samplePref } from './aggregate.js';
 import { listPriorities, preference } from './priorities.js';
 
 // What the agents read, shared by the MCP tools and the REST endpoints: the kinds that have
@@ -44,7 +44,7 @@ export const csv = (columns, rows) => [columns.join(','), ...rows.map((r) => col
 
 export function metricTypes(db) {
   const providers = new Map();
-  for (const r of db.all('SELECT s.metric, so.provider FROM samples AS s LEFT JOIN sources so ON so.id = s.source_id GROUP BY s.metric, s.source_id')) {
+  for (const r of db.all('SELECT g.metric, so.provider FROM (SELECT DISTINCT metric, source_id FROM samples) AS g LEFT JOIN sources so ON so.id = g.source_id')) {
     if (!providers.has(r.metric)) providers.set(r.metric, new Set());
     providers.get(r.metric).add(r.provider || 'unknown');
   }
@@ -132,7 +132,7 @@ function bestPerDay(rows, metric, prefs) {
   for (const r of rows) {
     if (!byDay.has(r.day)) byDay.set(r.day, new Map());
     const own = byDay.get(r.day);
-    if (!own.has(r.source_id)) own.set(r.source_id, { id: r.source_id, rank: preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' }), prio: 0, n: 0 });
+    if (!own.has(r.source_id)) own.set(r.source_id, { id: r.source_id, rank: preference(prefs, metric, r), prio: 0, n: 0 });
     const o = own.get(r.source_id);
     o.prio = Math.max(o.prio, r.prio || 0);
     o.n++;
@@ -149,7 +149,7 @@ function bestPerDay(rows, metric, prefs) {
 function mergedPieces(rows, metric, prefs) {
   const byDay = new Map();
   for (const r of rows) {
-    const pref = (1e6 - preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' })) * 10 + Math.min(r.prio || 0, 9);
+    const pref = samplePref(prefs, metric, r);
     if (!byDay.has(r.day)) byDay.set(r.day, []);
     byDay.get(r.day).push({ ...r, pref });
   }
@@ -275,7 +275,7 @@ function providerDay(db, metric, from, to, source, prefs, units, addColumn, put)
     use = [];
     const days = new Map();
     for (const r of rows) {
-      const rank = preference(prefs, metric, { provider: r.provider ?? '', device_type: r.device_type ?? 'unknown' });
+      const rank = preference(prefs, metric, r);
       const have = days.get(r.day);
       if (!have || rank < have.rank || (rank === have.rank && r.source_id < have.row.source_id)) days.set(r.day, { rank, row: r });
     }
