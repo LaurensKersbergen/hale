@@ -158,17 +158,8 @@
       .status { font-size: 14px; color: var(--muted); }
       .status:not(:empty) { margin-top: 12px; }
       .status[data-tone="error"] { color: var(--ui-danger); }
-      /* Under the form: three people and a place kept free for you, then two short lines. The faces are placeholder stock portraits (randomuser.me) for the concept: replace them before launch. */
+      /* Under the form: two short lines. */
       .reserve { display: flex; align-items: center; gap: 10px; margin-top: 32px; text-align: left; font: 500 12px/1.25 var(--sans); letter-spacing: 0; }
-      .reserve .people { display: flex; flex: none; }
-      .reserve i { display: grid; place-items: end center; overflow: hidden; width: 32px; height: 32px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
-      .reserve i + i { margin-left: -5px; }
-      .reserve i:nth-child(1) { background: color-mix(in oklch, var(--rose) 55%, var(--card)); }
-      .reserve i:nth-child(2) { background: color-mix(in oklch, var(--straw) 70%, var(--card)); }
-      .reserve i:nth-child(3) { background: color-mix(in oklch, var(--dusk) 75%, var(--card)); }
-      .reserve i:nth-child(4) { place-items: center; background: var(--ink); color: var(--bg); }
-      .reserve img { width: 100%; height: 100%; object-fit: cover; }
-      .reserve i:nth-child(4) svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 
       /* Waitlist: a 275px field and the button, 400px together. */
       form { display: flex; gap: 12px; width: 100%; max-width: 400px; }
@@ -408,7 +399,7 @@
             <button class="btn" type="submit">Join waitlist</button>
           </form>
           <p class="status" id="waitlist-status" role="status" aria-live="polite"></p>
-          <p class="reserve"><span class="people" aria-hidden="true"><i><img src="images/avatar-men-32.jpg" alt="" width="32" height="32" loading="lazy" /></i><i><img src="images/avatar-women-44.jpg" alt="" width="32" height="32" loading="lazy" /></i><i><img src="images/avatar-men-75.jpg" alt="" width="32" height="32" loading="lazy" /></i><i><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></i></span><span>Reserve your spot.<br />We’ll write when it’s ready to try.</span></p>
+          <p class="reserve"><span>Reserve your spot.<br />We’ll write when it’s ready to try.</span></p>
         </div>
 
         <figure class="stage enter" aria-label="Asking about your own health history on an iPhone, with three example questions.">
