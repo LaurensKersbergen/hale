@@ -419,14 +419,21 @@ export function ingest(db, body, opts = {}) {
     }
 
     const spans = [...samples, ...workouts, ...events];
+    // One pass, not Math.min(...spans): a send of 200k items is more arguments than a call takes.
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const s of spans) {
+      if (s.start < lo) lo = s.start;
+      if (s.end > hi) hi = s.end;
+    }
     recordRun(db, {
       ...run,
       ended: opts.now == null ? Date.now() / 1000 : now,
       status: 'ok',
       received,
       deleted: removed,
-      window_start: spans.length ? Math.min(...spans.map((s) => s.start)) : null,
-      window_end: spans.length ? Math.max(...spans.map((s) => s.end)) : null,
+      window_start: spans.length ? lo : null,
+      window_end: spans.length ? hi : null,
       raw_id: rawId,
       skipped,
     });

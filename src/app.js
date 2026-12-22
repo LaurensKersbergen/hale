@@ -57,6 +57,10 @@ const CONSENT_FREE = [
   ['POST', /^\/api\/account\/key$/],
   [null, /^\/api\/admin\//],
 ];
+// The browser's session lives in one cookie, readable by the server only.
+const sessionOf = (req) => /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+const sessionCookie = (session, maxAge, https) => `hale_session=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${https ? '; Secure' : ''}`;
+const CLEAR_SESSION = 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0';
 const consentFree = (method, path) => CONSENT_FREE.some(([m, re]) => (m == null || m === method) && re.test(path));
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -325,7 +329,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       // Some agent platforms add "Bearer" themselves and some send the value as typed, so the
       // key is whatever comes last: "Bearer <key>", "Bearer Bearer <key>" and "<key>" all work.
       const bearer = /(\S+)\s*$/.exec(req.headers.authorization || '')?.[1];
-      const cookie = /(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+      const cookie = sessionOf(req);
       // An access token is only looked at in the header, and only for the address it was made for.
       who = people.identify({ token: pathToken || bearer, cookie, resource: tokens && !pathToken ? oauth.resourceOf(req) : null });
       // The database is given back when the answer is out, also when it is a long download.
@@ -487,13 +491,12 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       const result = people.login(key, clientAddress(req));
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.', { 'Retry-After': String(result.retryAfter ?? 900) });
       if (result.error) throw new HttpError(401, people.multi ? 'Wrong key.' : 'Wrong owner key.');
-      const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `hale_session=${result.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${result.maxAge}${secure}` });
+      return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(result.session, result.maxAge, baseUrl(req).startsWith('https://')) });
     }
     if (method === 'POST' && path === '/api/logout') {
       // The session ends on the server as well: a copy of the cookie is worth nothing after this.
-      people.endSession(/(?:^|;\s*)hale_session=([^;]+)/.exec(req.headers.cookie || '')?.[1]);
-      return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+      people.endSession(sessionOf(req));
+      return send(res, 200, { ok: true }, { 'Set-Cookie': CLEAR_SESSION });
     }
 
     // --- joining with an invitation code ----------------------------------------
@@ -602,8 +605,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         }
         const made = people.changeKey(user);
         const session = people.login(made.key, clientAddress(req));
-        const secure = baseUrl(req).startsWith('https://') ? '; Secure' : '';
-        return send(res, 200, { ok: true, key: made.key, ...(endAgents ? { ended: endAccess(made.user) } : {}) }, { 'Set-Cookie': `hale_session=${session.session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${session.maxAge}${secure}` });
+        return send(res, 200, { ok: true, key: made.key, ...(endAgents ? { ended: endAccess(made.user) } : {}) }, { 'Set-Cookie': sessionCookie(session.session, session.maxAge, baseUrl(req).startsWith('https://')) });
       }
 
       // Someone who was here before consent was asked gives it once, on the screen the page
@@ -632,7 +634,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           throw new HttpError(401, 'That is not your key. Nothing was removed.');
         }
         people.removeUser(user.id);
-        return send(res, 200, { ok: true }, { 'Set-Cookie': 'hale_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+        return send(res, 200, { ok: true }, { 'Set-Cookie': CLEAR_SESSION });
       }
 
       // --- the admin: who is on this server. Never what is in their data. ----------

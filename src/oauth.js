@@ -6,7 +6,7 @@
 // hashes. An access token works for an hour. A refresh token works once: trading it in gives
 // a new pair, and a refresh token that shows up a second time ends the whole grant.
 import { createHash, randomBytes } from 'node:crypto';
-import { safeEqual, sha256 } from './auth.js';
+import { safeEqual, sha256, tidy } from './auth.js';
 
 export const ACCESS_TTL = 3600;
 export const REFRESH_TTL = 60 * 86400;
@@ -107,8 +107,7 @@ export function pkceMatches(verifier, challenge) {
 
 // The name an app gives itself is shown to the person who approves it, so it is plain text:
 // no control characters, and none of the characters that hide or turn the text around them.
-const HIDDEN = /[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
-const cleanName = (name) => (typeof name === 'string' ? name : '').replace(HIDDEN, '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+const cleanName = (name) => tidy(name).slice(0, 80);
 
 // What a client says about itself, checked. Used for a registration and for a client
 // metadata document alike.
