@@ -69,6 +69,12 @@ const unionSeconds = (intervals) => mergeIntervals(intervals).reduce((n, [a, b])
 // Sleep in the daytime, as a day value of its own. It stays part of sleep_min as well: the
 // briefing reads that total and must not change because a nap is now told apart.
 export const NAP_DAILY = 'sleep_nap_min';
+
+// Core (light) sleep, as the source staged it. Sleep a source did not stage is in sleep_min only,
+// so this can be less than sleep_min - deep - REM. Like the nap it is in none of the default
+// tables, so those keep their columns.
+export const CORE_DAILY = 'sleep_core_min';
+
 const NAP_FROM = 9 * 3600;
 const NAP_UNTIL = 20 * 3600;
 const NAP_SHORTER_THAN = 3 * 3600;
@@ -152,6 +158,7 @@ export function summarizeNight(day, all) {
     sleep_min: unionSeconds(asleep) / 60,
     sleep_deep_min: unionSeconds(by([SLEEP_STAGE.deep])) / 60,
     sleep_rem_min: unionSeconds(by([SLEEP_STAGE.rem])) / 60,
+    [CORE_DAILY]: unionSeconds(by([SLEEP_STAGE.core])) / 60,
     sleep_awake_min: unionSeconds(awake) / 60,
     sleep_onset: (main[0] + tz * 60 - midnight) / 60,
     sleep_wake: (main[1] + tz * 60 - midnight) / 60,
@@ -215,6 +222,11 @@ export function recompute(db, touched) {
           if (night) upsert(day, key, night[key]);
           else remove(day, key);
         }
+        // A night frozen before core sleep was a day value has none that could be marked frozen.
+        // Its readings are gone, or half gone while retention runs, so it goes by the total.
+        if (frozen(day, 'sleep_min')) continue;
+        if (night) upsert(day, CORE_DAILY, night[CORE_DAILY]);
+        else remove(day, CORE_DAILY);
       }
       for (const day of napDays) {
         if (frozen(day, NAP_DAILY)) continue;
@@ -267,9 +279,9 @@ export function recomputeFor(db, metrics) {
 
 // Naps exist as a day value since version 2.3. For the nights that were already stored they
 // are worked out once, in slices; the other sleep values come out as they were. Level 2 is
-// the nap on its own calendar day. Day values that retention has frozen in the meantime are
+// the nap on its own calendar day, level 3 adds core sleep. Day values that retention has frozen in the meantime are
 // skipped by recompute, so this can share the server with a retention run.
-export const NAPS_LEVEL = 2;
+export const NAPS_LEVEL = 3;
 export function* napBackfillSteps(db, slice = 40) {
   if (db.getSetting('derived_naps', 0) >= NAPS_LEVEL) return;
   const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'sleep'").map((r) => r.day);

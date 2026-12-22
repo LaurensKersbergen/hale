@@ -355,6 +355,8 @@ curl https://<your-address>/mcp/<agent-key>                                     
 curl -H "Authorization: Bearer <agent-key>" https://<your-address>/api/briefing   # the briefing as JSON
 curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/metrics?metrics=steps,sleep_min&days=30"
 curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts?days=30"
+curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts?from=2026-01-01&to=2026-12-31&details=true"   # with heart rate and distance
+curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/sleep?days=400"   # nights with stages, and onset and wake with their date
 ```
 
 ## Security
