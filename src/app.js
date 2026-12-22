@@ -18,12 +18,13 @@ import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
-import { clampDays, metricsTable, today, workouts } from './query.js';
+import { metricsTable, workouts } from './query.js';
 import { createFailureGate, createRateLimiter } from './ratelimit.js';
+import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
 import { handle as readRoutes } from './routes/read.js';
 import { handle as replayRoutes } from './routes/replay.js';
-import { addDays } from './time.js';
+import { workoutsDetailed } from './workouts.js';
 
 // Each part of Hale outside the core keeps its routes in a file of its own.
 const EXTENSIONS = [readRoutes, providerRoutes, replayRoutes];
@@ -452,9 +453,10 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     }
     if (method === 'GET' && path === '/api/workouts') {
       const { db } = need(identify(req), 'read');
-      const to = today(db);
-      const from = addDays(to, -(clampDays(url.searchParams.get('days'), 14) - 1));
-      return send(res, 200, { from, to, workouts: workouts(db, from, to) });
+      const q = Object.fromEntries(url.searchParams);
+      const { from, to } = range(db, q, 14);
+      const details = q.details === 'true' || q.details === '1';
+      return send(res, 200, { from, to, workouts: details ? workoutsDetailed(db, from, to) : workouts(db, from, to) });
     }
 
     // --- phone app: trade a pairing code for a write-only token --------------

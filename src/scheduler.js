@@ -17,7 +17,7 @@ export function upkeep(db, start = startJob) {
   // The copy from before an upgrade is taken away once it is two weeks old.
   removeUpgradeCopy(db.path, { upgradedAt: db.getSetting(UPGRADED_AT, null) });
   const started = [];
-  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('tell naps apart in stored nights', napBackfillSteps(db)));
+  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('work out naps and core sleep in stored nights', napBackfillSteps(db)));
   if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));
   return started;
 }

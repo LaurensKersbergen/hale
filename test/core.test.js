@@ -82,6 +82,7 @@ test('a night adds up the time asleep without counting overlap twice, with onset
   assert.equal(night.sleep_min, 7 * 60 + 20 + 30);
   assert.equal(night.sleep_deep_min, 60);
   assert.equal(night.sleep_rem_min, 260);
+  assert.equal(night.sleep_core_min, 120 + 30);
   assert.equal(night.sleep_awake_min, 10);
   assert.equal(night.sleep_onset, -60);
   assert.equal(night.sleep_wake, 390);
@@ -109,8 +110,8 @@ test('two trackers that record the same night do not add up: one source is used 
     ['Ring', '27T04:45', '27T06:45', 'REM'],
   ];
   const phone = [['Sam’s iPhone', '26T23:00', '27T07:00', 'In bed']];
-  const watchOnly = { sleep_min: 400, sleep_deep_min: 60, sleep_rem_min: 90, sleep_awake_min: 20, sleep_onset: -30, sleep_wake: 390 };
-  const ringOnly = { sleep_min: 440, sleep_deep_min: 70, sleep_rem_min: 120, sleep_awake_min: 15, sleep_onset: -50, sleep_wake: 405 };
+  const watchOnly = { sleep_min: 400, sleep_deep_min: 60, sleep_rem_min: 90, sleep_core_min: 250, sleep_awake_min: 20, sleep_onset: -30, sleep_wake: 390 };
+  const ringOnly = { sleep_min: 440, sleep_deep_min: 70, sleep_rem_min: 120, sleep_core_min: 250, sleep_awake_min: 15, sleep_onset: -50, sleep_wake: 405 };
 
   assert.deepEqual(night(watch), watchOnly);
   assert.deepEqual(night(ring), ringOnly);
