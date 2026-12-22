@@ -121,10 +121,10 @@ test('the daily round of housekeeping starts retention only when it is set', () 
   const started = [];
   const start = (name, steps) => (started.push(name), [...steps]);
   upkeep(db, start);
-  assert.deepEqual(started, ['tell naps apart in stored nights']);
+  assert.deepEqual(started, ['work out naps and core sleep in stored nights']);
   setRetention(db, 365, { confirm: true });
   upkeep(db, start);
-  assert.deepEqual(started, ['tell naps apart in stored nights', 'apply retention']);
+  assert.deepEqual(started, ['work out naps and core sleep in stored nights', 'apply retention']);
   assert.equal(retentionStatus(db).last_run != null, true);
 });
 
@@ -235,12 +235,12 @@ test('a nap is told apart while the total of the day stays what it was', () => {
   send(db, { samples: NIGHT });
   const sleepValues = () => Object.fromEntries(db.all("SELECT metric, value FROM daily WHERE day = '2026-12-04' AND metric LIKE 'sleep_%' ORDER BY metric").map((r) => [r.metric, r.value]));
   // A night without a nap has no nap value at all, so nothing is added to days that had none.
-  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_deep_min: 240, sleep_min: 480, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
+  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_core_min: 240, sleep_deep_min: 240, sleep_min: 480, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
 
   send(db, { samples: [NAP] });
   // sleep_min is all sleep of the day, the nap included, as it was before naps were told apart;
   // onset and wake are still those of the night.
-  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_deep_min: 240, sleep_min: 520, sleep_nap_min: 40, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
+  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_core_min: 240, sleep_deep_min: 240, sleep_min: 520, sleep_nap_min: 40, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
 
   assert.equal(sleepNights(db, { from: '2026-12-04', to: '2026-12-04' }).nights[0].nap_min, 40);
   const text = callTool(db, 'get_sleep', { from: '2026-12-04', to: '2026-12-04' });
@@ -277,6 +277,114 @@ test('naps in nights that were already stored are worked out once', () => {
   assert.equal(dayValue(db, '2026-12-04', 'sleep_nap_min'), 40);
   assert.deepEqual(db.all("SELECT metric, value FROM daily WHERE metric != 'sleep_nap_min' ORDER BY metric"), before);
   assert.deepEqual([...napBackfillSteps(db)], []);
+});
+
+test('core sleep is what the source staged as core, and is in no default table', () => {
+  const db = openDb(':memory:');
+  send(db, { samples: [...NIGHT, NAP] });
+  // The nap was not staged: it is in the total, and in none of the stages.
+  const range = { from: '2026-12-04', to: '2026-12-04' };
+  const [night] = sleepNights(db, range).nights;
+  assert.deepEqual([night.sleep_min, night.core_min, night.deep_min, night.rem_min, night.nap_min], [520, 240, 240, 0, 40]);
+  assert.deepEqual(readings(db, { metrics: ['sleep_core_min'], ...range }).rows, [{ day: '2026-12-04', sleep_core_min: 240 }]);
+  assert.ok(!readings(db, range).columns.includes('sleep_core_min'));
+  assert.doesNotMatch(callTool(db, 'get_metrics', { days: 3650 }), /sleep_core_min/);
+  // It goes when the night goes.
+  send(db, { deleted: ['n1', 'n2', 'nap'] });
+  assert.equal(dayValue(db, '2026-12-04', 'sleep_core_min'), undefined);
+});
+
+test('core sleep in nights that were already stored is worked out once, but never for a frozen night', () => {
+  const db = openDb(':memory:');
+  // An hour of core sleep before each night's seven hours of unstaged sleep.
+  oldNights(db, NOW, (t) => [{ metric: 'sleep', start: t - 3600, end: t, value: 'core', source: 'Watch' }]);
+  const complete = allDaily(db);
+  // As a database from the version before: naps are done, core sleep is not there.
+  const asBefore = () => {
+    db.run("DELETE FROM daily WHERE metric = 'sleep_core_min'");
+    db.setSetting('derived_naps', 2);
+  };
+  asBefore();
+  for (const _ of napBackfillSteps(db)) void _;
+  assert.deepEqual(allDaily(db), complete);
+
+  // Now retention has frozen every night and removed some readings, and is not done. Fifty
+  // nights have lost readings, so core sleep worked out now would be too little, or nothing.
+  asBefore();
+  const before = allDaily(db);
+  setRetention(db, 30, { confirm: true });
+  const run = retentionSteps(db, { now: NOW, slice: 50 });
+  assert.equal(run.next().value, 50);
+  for (const _ of napBackfillSteps(db)) void _;
+  assert.deepEqual(allDaily(db), before);
+  assert.equal(count(db, 'daily', "metric = 'sleep_core_min'"), 0);
+  // Such a night says it is not known, which is not the same as no core sleep.
+  const { day } = db.get('SELECT day FROM daily ORDER BY day LIMIT 1');
+  const [night] = sleepNights(db, { from: day, to: day }).nights;
+  assert.deepEqual([night.sleep_min, night.core_min], [480, null]);
+});
+
+test('onset_at and wake_at say on which day a night began and ended', () => {
+  const db = openDb(':memory:');
+  send(db, {
+    samples: [
+      ...NIGHT,
+      // To bed after midnight, on a phone in New York.
+      { metric: 'sleep', start: '2026-12-02T00:20:00-05:00', end: '2026-12-02T07:05:00-05:00', value: 'asleep', source: 'Watch' },
+      // Up before midnight and rounded to it: 23:59:40 is 00:00 of the next day in both.
+      { metric: 'sleep', start: '2026-11-30T23:59:40+01:00', end: '2026-12-01T06:00:00+01:00', value: 'asleep', source: 'Watch' },
+    ],
+  });
+  const { nights } = sleepNights(db, { from: '2026-12-01', to: '2026-12-04' });
+  assert.deepEqual(nights.map((n) => [n.day, n.onset, n.onset_at, n.wake, n.wake_at]), [
+    ['2026-12-01', '00:00', '2026-12-01 00:00', '06:00', '2026-12-01 06:00'],
+    ['2026-12-02', '00:20', '2026-12-02 00:20', '07:05', '2026-12-02 07:05'],
+    ['2026-12-04', '23:00', '2026-12-03 23:00', '07:00', '2026-12-04 07:00'],
+  ]);
+});
+
+test('/api/workouts lists a range, and with details what each session holds', async () => {
+  const s = await boot();
+  try {
+    send(s.db, {
+      samples: Array.from({ length: 30 }, (_, i) => ({ metric: 'heart_rate', start: at(7, i), value: 140 + (i % 2) * 20, source: 'Watch' })),
+      workouts: [
+        { type: 'Running', start: at(7), end: at(7, 30), source: 'Watch', details: { distance_m: 5200 } },
+        { type: 'Cycling', start: at(9, 0, '02'), end: at(10, 0, '02'), source: 'Watch', details: { avg_hr: 121, max_hr: 150 } },
+        { type: 'Walking', start: at(9, 0, '20', '11'), end: at(9, 30, '20', '11'), source: 'Watch' },
+      ],
+    }, 'watch');
+    const headers = await s.bearer('read', 'Website');
+    const get = async (query) => (await s.call(`/api/workouts?${query}`, { headers })).json;
+
+    // Without details the answer is what it was.
+    const plain = await get('from=2026-12-01&to=2026-12-04');
+    assert.deepEqual(plain, {
+      from: '2026-12-01',
+      to: '2026-12-04',
+      workouts: [
+        { day: '2026-12-02', start_time: '09:00', type: 'Cycling', strength: false, minutes: 60 },
+        { day: '2026-12-04', start_time: '07:00', type: 'Running', strength: false, minutes: 30 },
+      ],
+    });
+    assert.deepEqual(await get('from=2026-12-01&to=2026-12-04&details=false'), plain);
+
+    const [ride, run] = (await get('from=2026-12-01&to=2026-12-04&details=true')).workouts;
+    // The ride has the source's own numbers, the run what its heart rate readings show.
+    assert.deepEqual([ride.heart.avg_hr, ride.heart.max_hr, ride.heart.hr_from], [121, 150, 'source']);
+    assert.deepEqual([run.heart.avg_hr, run.heart.max_hr, run.heart.hr_from, run.details.distance_m], [150, 160, 'readings', 5200]);
+    assert.deepEqual([run.start, run.end, run.start_time, run.source], [epoch(at(7)), epoch(at(7, 30)), '07:00', 'watch']);
+
+    const refused = await s.call('/api/workouts?from=soon', { headers });
+    assert.deepEqual([refused.status, refused.json.error], [400, 'from must be a date as YYYY-MM-DD']);
+    // Days back from today still works, and is two weeks unless asked otherwise.
+    const two = await get('');
+    assert.equal(Math.round((Date.parse(two.to) - Date.parse(two.from)) / 86400000), 13);
+    const hundred = await get('days=100');
+    assert.equal(Math.round((Date.parse(hundred.to) - Date.parse(hundred.from)) / 86400000), 99);
+  } finally {
+    s.close();
+  }
 });
 
 const MEAL = { category: 'meal', type: 'lunch', start: at(12, 30), id: 'meal-1', source: 'Health', details: { food: 'Lentil soup', dietary_energy_consumed_kcal: 420, dietary_protein_g: 24 } };
@@ -569,7 +677,7 @@ test('housekeeping for real: telling naps apart and retention together lose no d
   // active minutes because the profile changed, all asked for at the same moment.
   const jobs = upkeep(db);
   setProfile(db, { max_hr: 185 }, { later: (steps) => jobs.push(startJob('count active minutes again', steps)) });
-  assert.deepEqual(jobs.map((j) => j.name), ['tell naps apart in stored nights', 'apply retention', 'count active minutes again']);
+  assert.deepEqual(jobs.map((j) => j.name), ['work out naps and core sleep in stored nights', 'apply retention', 'count active minutes again']);
   assert.deepEqual(jobs.slice(1).map((j) => j.status), ['waiting', 'waiting']);
   await Promise.all(jobs.map((j) => j.finished));
   assert.deepEqual(jobs.map((j) => j.status), ['done', 'done', 'done']);
@@ -861,7 +969,7 @@ test('a number of days saved before removing existed is not acted on until it is
 
     assert.equal(applyRetention(s.db, { now: NOW }), null);
     assert.deepEqual([...retentionSteps(s.db, { now: NOW })], []);
-    assert.deepEqual(upkeep(s.db, (name) => name), ['tell naps apart in stored nights']);
+    assert.deepEqual(upkeep(s.db, (name) => name), ['work out naps and core sleep in stored nights']);
     const applied = await s.owner('/api/retention/apply', { method: 'POST', body: {} });
     assert.deepEqual([applied.status, applied.json.applied], [200, false]);
     assert.match(applied.json.message, /^Retention is set to 30 days but not confirmed; nothing is removed until you confirm\./);

@@ -156,9 +156,9 @@ export function openapi(baseUrl) {
       '/api/workouts': {
         get: {
           operationId: 'getWorkouts',
-          summary: 'Recorded workouts with type, duration and whether they count as strength training.',
-          parameters: [{ name: 'days', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 1100 }, description: 'Days back from today. Default 14.' }],
-          responses: ok('List of workouts.'),
+          summary: 'Recorded workouts with type, duration and whether they count as strength training. Default 14 days. With details also start and end in epoch seconds, the source, what it sent (distance_m, energy_kcal, avg_hr, max_hr, ...) and what the heart rate readings show.',
+          parameters: [...range, q('details', 'true adds start, end, source, details and heart to each workout. Default false.', { type: 'boolean' })],
+          responses: ok('List of workouts. With details, heart.avg_hr and heart.max_hr are the source\'s own numbers when it sent them, otherwise worked out from the readings; heart.curve is null for all but the newest 50.'),
         },
       },
       '/api/metric-types': {
@@ -186,7 +186,7 @@ export function openapi(baseUrl) {
       '/api/sleep': {
         get: {
           operationId: 'getSleep',
-          summary: 'Nights: minutes asleep, deep, REM, awake, nap_min for sleep in the daytime, onset and wake, with what a provider reported for each night and whether that report is final.',
+          summary: 'Nights: minutes asleep, deep, REM, core, awake, nap_min for sleep in the daytime, onset and wake as HH:MM, onset_at and wake_at with their date (YYYY-MM-DD HH:MM, local time), with what a provider reported for each night and whether that report is final.',
           parameters: range,
           responses: ok('List of nights.'),
         },

@@ -1,9 +1,9 @@
 import { DAILY_METRICS, SLEEP_DAILY } from './metrics.js';
-import { addDays, dayDiff, hhmm, weekdayIndex } from './time.js';
+import { addDays, dayDiff, dayStartLocal, hhmm, weekdayIndex } from './time.js';
 import { clampDays, display, requestedDay } from './query.js';
 import { listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
-import { NAP_DAILY, dedupedPieces } from './aggregate.js';
+import { CORE_DAILY, NAP_DAILY, dedupedPieces } from './aggregate.js';
 import { listPriorities, preference } from './priorities.js';
 
 // What the agents read, shared by the MCP tools and the REST endpoints: the kinds that have
@@ -25,9 +25,9 @@ export const MAX_EVENTS = 500;
 export const EVENTS_BUDGET_BYTES = 256 * 1024;
 export const EVENT_DETAILS_BYTES = 4000;
 const EVENT_DETAILS_CHARS = 1000;
-// Every day value Hale computes. The nap is in none of the default tables: asking for it by
-// name, or get_sleep, shows it.
-const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY];
+// Every day value Hale computes. The nap and core sleep are in none of the default tables:
+// asking for them by name, or /api/sleep, shows them.
+const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY, CORE_DAILY];
 const SOURCES_HELP = 'source must be best, all or the name of a provider';
 
 const iso = (t) => (t == null ? null : new Date(t * 1000).toISOString().slice(0, 16) + 'Z');
@@ -304,20 +304,27 @@ export function readingsText(db, a = {}) {
 // --- sleep ----------------------------------------------------------------------------------
 
 // Nights from Hale's own day values, each with what a provider reported for it. A report is
-// not final while the provider may still add to it.
+// not final while the provider may still add to it. onset and wake are clock times; onset_at and
+// wake_at are the same moments with their date, in local time like a report's start and end.
+// core_min is null for a night whose readings were removed before core sleep was a day value.
 export function sleepNights(db, a = {}) {
   const { from, to } = range(db, a, 7);
   const nights = new Map();
   const night = (day) => {
-    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, deep_min: null, rem_min: null, awake_min: null, nap_min: null, onset: null, wake: null, provider_reports: [] });
+    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, deep_min: null, rem_min: null, core_min: null, awake_min: null, nap_min: null, onset: null, wake: null, onset_at: null, wake_at: null, provider_reports: [] });
     return nights.get(day);
   };
-  const names = { sleep_min: 'sleep_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', sleep_awake_min: 'awake_min', [NAP_DAILY]: 'nap_min' };
-  const wanted = [...SLEEP_DAILY, NAP_DAILY];
+  const names = { sleep_min: 'sleep_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', [CORE_DAILY]: 'core_min', sleep_awake_min: 'awake_min', [NAP_DAILY]: 'nap_min' };
+  const wanted = [...SLEEP_DAILY, NAP_DAILY, CORE_DAILY];
   for (const r of db.all(`SELECT day, metric, value FROM daily WHERE metric IN (${wanted.map(() => '?').join(',')}) AND day >= ? AND day <= ?`, ...wanted, from, to)) {
     const n = night(r.day);
     if (names[r.metric]) n[names[r.metric]] = Math.round(r.value);
-    else n[r.metric === 'sleep_onset' ? 'onset' : 'wake'] = hhmm(r.value);
+    else {
+      const name = r.metric === 'sleep_onset' ? 'onset' : 'wake';
+      n[name] = hhmm(r.value);
+      // Minutes from midnight of this day, negative before it. Rounded as hhmm does, so the two agree.
+      n[`${name}_at`] = local(dayStartLocal(r.day) + Math.round(r.value) * 60, 0);
+    }
   }
   for (const e of db.all(
     `SELECT e.day, e.type, e.start, e.end, e.tz, e.final, e.details, e.updated, so.provider, so.name

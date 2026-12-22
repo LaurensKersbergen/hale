@@ -6,6 +6,12 @@ What you can do with each version of Olna, newest first. The history of the repo
 
 Olna (formerly Hale) has a new name. The mark and app icon stay the same. Keep your existing server address, data folder, pairing links and `node hale` commands.
 
+For an app or a website that reads your archive with a read key:
+
+- `/api/workouts` takes `from` and `to`, like the other read endpoints, and with `details=true` gives each session its start and end, the source, what it sent (distance, energy, average and maximum heart rate) and what the heart rate readings inside it show. Without `details` the answer is what it was.
+- `/api/sleep` gives `onset_at` and `wake_at` next to `onset` and `wake`: the same moments with their date, so you can tell a night that began before midnight from one that began after it.
+- Core (light) sleep is a day value of its own, `sleep_core_min`, and `/api/sleep` shows it as `core_min`. The nights already stored get it once, in the background, after the upgrade. A night whose readings retention removed before this version keeps no core value: `core_min` is empty there, not zero.
+
 ## 3.0
 
 The first version meant for a service that other people join.
