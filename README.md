@@ -82,9 +82,14 @@ node hale agent Claude    # for an agent that cannot sign in: prints a link with
 node hale source Garmin   # prints a send link for a source that is not the iPhone
 node hale status          # what is connected, and when it last synced
 node hale briefing        # the same briefing your agents get
+node hale sleep           # your nights; also: workouts, workouts stats, metrics steps hrv, events
 ```
 
 `node hale` lists the rest: links, revoke, targets, profile, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
+
+**Reading your data.** `sleep`, `workouts`, `workouts stats`, `metrics <code ...>` and `events` print the same text an assistant gets, for the last 7 to 30 days. Add `days=90`, or `from=2026-01-01 to=2026-01-31`, for another period. `node hale metrics` without a code lists the kinds you have, and `metrics` also takes `bucket=week` and `source=all`.
+
+**Waiting for the phone in a script.** In a terminal `node hale pair` waits until the phone has paired and its first data is stored. A script gets the code and goes on, unless it adds `--wait`. `node hale pair --json --wait` prints one JSON object per line: the pairing, then `{"event":"paired","id","name"}`, then `{"event":"first_data","id","name","records","received","window_start","window_end"}`. When nothing arrives within 5 minutes the last line is `{"event":"no_data_yet",...}` and the status is still 0, because the phone is paired. An expired code ends with status 1. The first data is not the whole history: the phone sends the last few days first and more follows.
 
 ## The four pillars
 

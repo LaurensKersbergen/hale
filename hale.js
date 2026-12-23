@@ -13,6 +13,7 @@ import { newKey } from './src/secrets.js';
 import contextCli from './cli/context.js';
 import profileCli from './cli/profile.js';
 import providersCli from './cli/providers.js';
+import dataCli from './cli/data.js';
 import readCli from './cli/read.js';
 import replayCli from './cli/replay.js';
 import usersCli from './cli/users.js';
@@ -21,12 +22,17 @@ import memoryCli from './cli/memory.js';
 const USAGE = `Usage: node hale <command>
 
   status                      where the server is, when it last synced, what it holds
-  pair                        show the code that pairs an iPhone, and wait for it
+  pair [--wait]               show the code that pairs an iPhone, then wait for the phone and
+                              its first data. A script gets the code only, unless it adds
+                              --wait. With --json --wait, one JSON object per line: the
+                              pairing, then "event":"paired", then "event":"first_data"
+                              (or "no_data_yet" after 5 minutes)
   agent [name]                show the address an agent signs in at; with a name, create a
                               key for an agent that cannot sign in (the older way). With
                               --areas=sleep,workouts the key reads only those areas; with
                               --write=memory it may also remember things for you,
-                              --write=memory,settings also change your targets
+                              --write=memory,settings also change your targets.
+                              --json without a name: mcp_url, reach, openapi, key_in_link
   allow <id> <areas|all>      change what an agent or a key may read, for example:
                               node hale allow a3 briefing,sleep,workouts. The areas are
                               briefing, profile, sleep, workouts, readings, events (meals,
@@ -176,6 +182,42 @@ const REACH = {
   public: 'reachable from anywhere',
 };
 
+// How long "pair" waits. The first data comes once the person has gone through the Health
+// permission screen, so it gets more than the minute or two a sync takes.
+const POLL_MS = 2000;
+const FIRST_DATA_SECONDS = 300;
+// For the tests: divides every wait of "pair".
+const HURRY = Number(process.env.HALE_TEST_HURRY) || 1;
+
+// Looks every two seconds until there is something, or the time is up. Null means it was.
+async function poll(seconds, look) {
+  const until = Date.now() + (seconds * 1000) / HURRY;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, POLL_MS / HURRY));
+    const found = await look();
+    if (found) return found;
+  }
+  return null;
+}
+
+// What a source delivered since it was connected, or null while no record of it is stored.
+// The server files deliveries under the name of the source, so older ones of an earlier phone
+// with the same name are left out by their time.
+async function arrivedFrom({ name, created }) {
+  const { runs } = await api(`/api/sync-runs?limit=500&provider=${encodeURIComponent(name)}`);
+  const received = {};
+  let from = null;
+  let to = null;
+  for (const r of runs) {
+    if (r.status !== 'ok' || r.started < created) continue;
+    for (const [kind, n] of Object.entries(r.received)) received[kind] = (received[kind] ?? 0) + n;
+    if (r.window_start != null) from = Math.min(from ?? Infinity, r.window_start);
+    if (r.window_end != null) to = Math.max(to ?? -Infinity, r.window_end);
+  }
+  const records = Object.values(received).reduce((a, b) => a + b, 0);
+  return records ? { records, received, window_start: from, window_end: to } : null;
+}
+
 // How to connect each assistant, from public/agents.js: the web page shows the same.
 async function connectApp() {
   const s = await api('/api/status');
@@ -233,23 +275,40 @@ const commands = {
   async pair() {
     const before = new Set((await api('/api/status')).tokens.map((t) => t.id));
     const p = await api('/api/pairing', { method: 'POST', body: {} });
-    if (asJson) return console.log(JSON.stringify(p));
-    const matrix = process.stdout.isTTY ? qrMatrix(p.link) : null;
-    if (matrix) console.log(`\n${qrBlock(matrix)}\n`);
-    console.log('Open the Olna app on your iPhone and scan this code, or enter it by hand:\n');
-    console.log(table([['Server', p.server.replace(/^https?:\/\//, '')], ['Code', `${p.code.slice(0, 4)}-${p.code.slice(4)}`], ['Link', p.link]]));
-    if (p.reach === 'this-device') console.log('\nThis address only works on this computer. Set HALE_URL to an address your iPhone can reach.');
-    if (p.reach === 'network') console.log('\nThis is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.');
-    if (!process.stdout.isTTY) return;
-
-    console.log('\nWaiting for your iPhone…');
-    const until = Date.now() + p.expires_in * 1000;
-    while (Date.now() < until) {
-      await new Promise((r) => setTimeout(r, 2000));
-      const phone = (await api('/api/status')).tokens.find((t) => t.scope === 'write' && !before.has(t.id));
-      if (phone) return console.log(`Paired with ${phone.name}. Its history arrives within a minute or two.`);
+    // A script that does not ask to wait gets the code and goes on.
+    const wait = flags.has('--wait') || (process.stdout.isTTY && !asJson);
+    const tell = (event, text) => console.log(asJson ? JSON.stringify(event) : text);
+    if (asJson) console.log(JSON.stringify(p));
+    else {
+      const matrix = process.stdout.isTTY ? qrMatrix(p.link) : null;
+      if (matrix) console.log(`\n${qrBlock(matrix)}\n`);
+      console.log('Open the Olna app on your iPhone and scan this code, or enter it by hand:\n');
+      console.log(table([['Server', p.server.replace(/^https?:\/\//, '')], ['Code', `${p.code.slice(0, 4)}-${p.code.slice(4)}`], ['Link', p.link]]));
+      if (p.reach === 'this-device') console.log('\nThis address only works on this computer. Set HALE_URL to an address your iPhone can reach.');
+      if (p.reach === 'network') console.log('\nThis is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.');
     }
-    fail('The code has expired. Run "node hale pair" again.');
+    if (!wait) return;
+
+    if (!asJson) console.log('\nWaiting for your iPhone…');
+    const phone = await poll(p.expires_in, async () => (await api('/api/status')).tokens.find((t) => t.scope === 'write' && !before.has(t.id)));
+    if (!phone) fail('The code has expired. Run "node hale pair" again.');
+    const { id, name } = phone;
+    tell({ event: 'paired', id, name }, `Paired with ${name}. Allow Olna to read your health data on the phone and keep the app open. Waiting for its first data…`);
+
+    // A first sync comes in many deliveries, the last few days first, and nothing the phone
+    // sends says which one is the last. So this reports what is in, never that it is all.
+    const first = await poll(FIRST_DATA_SECONDS, () => arrivedFrom(phone));
+    if (!first) {
+      return tell(
+        { event: 'no_data_yet', id, name, waited_seconds: FIRST_DATA_SECONDS },
+        `${name} is paired, but no data from it is stored after ${FIRST_DATA_SECONDS / 60} minutes. Open Olna on the phone and see what it says; it sends once it may read your health data. "node hale runs" shows what arrives.`,
+      );
+    }
+    const day = new Date((first.window_start ?? 0) * 1000).toLocaleDateString('sv-SE');
+    tell(
+      { event: 'first_data', id, name, ...first },
+      `The first data from ${name} is in: ${plural(first.records, 'record')}${first.window_start == null ? '' : `, going back to ${day}`}.\nMore of its history may still follow, so keep Olna open on the phone for a few minutes. "node hale status" shows how far back it reaches.`,
+    );
   },
 
   async agent() {
@@ -258,7 +317,9 @@ const commands = {
     const areas = option('areas');
     const writes = writeOption();
     // Without a name: the address an agent signs in at. No key is made.
-    if (rest.length === 0 && !asJson && !areas && !writes) {
+    const wanted = rest.join(' ').trim();
+    if (!wanted && !areas && !writes) {
+      if (asJson) return console.log(JSON.stringify({ mcp_url: `${s.base_url}/mcp`, reach: s.reach, openapi: `${s.base_url}/openapi.json`, key_in_link: s.key_in_link }));
       console.log(`MCP address for an agent that can sign in:\n\n  ${s.base_url}/mcp\n`);
       console.log('Paste it where your agent asks for an MCP server or connector. It opens the web page, where you sign in and approve it.');
       console.log('You choose what it may read, and whether it may remember things for you, when you approve it. Change that with "node hale allow", and end it under Connections or with "node hale revoke".\n');
@@ -266,7 +327,7 @@ const commands = {
       if (s.reach !== 'public') console.log(cloud);
       return;
     }
-    const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Agent', scope: 'read', ...(areas ? { areas: areas === 'all' ? 'all' : areas.split(',') } : {}), ...(writes ? { writes } : {}) } });
+    const t = await api('/api/tokens', { method: 'POST', body: { name: wanted || 'Agent', scope: 'read', ...(areas ? { areas: areas === 'all' ? 'all' : areas.split(',') } : {}), ...(writes ? { writes } : {}) } });
     s = await api('/api/status');
     const reads = `${t.areas ? ` It may read ${readsText(t.areas, s.areas)} only.` : ''}${t.writes?.length ? ' It may also remember things for you (see "node hale memories").' : ''}`;
     const inLink = s.key_in_link !== 'off';
@@ -543,7 +604,7 @@ const commands = {
 
 // Each part of Hale outside the core brings its own commands.
 let moreUsage = '';
-for (const part of [readCli, profileCli, memoryCli, contextCli, providersCli, replayCli, usersCli]) {
+for (const part of [readCli, dataCli, profileCli, memoryCli, contextCli, providersCli, replayCli, usersCli]) {
   // earlier: the commands so far, for a part that adds to one of the same name (forget).
   const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base, earlier: { ...commands } });
   Object.assign(commands, added.commands);

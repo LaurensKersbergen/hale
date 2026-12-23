@@ -17,6 +17,7 @@ export function openapi(baseUrl) {
     q('from', 'YYYY-MM-DD, first day. With to, a range of any length instead of days and end.'),
     q('to', 'YYYY-MM-DD, last day.'),
   ];
+  const text = q('format', 'text answers with { "text": ... } instead: the same data as an assistant reads it from the matching MCP tool.', { type: 'string', enum: ['text'] });
   return {
     openapi: '3.1.0',
     info: {
@@ -261,7 +262,7 @@ export function openapi(baseUrl) {
         get: {
           operationId: 'getWorkouts',
           summary: 'Recorded workouts with type, duration and whether they count as strength training. Default 14 days. With details also start and end in epoch seconds, the source, what it sent (distance_m, energy_kcal, avg_hr, max_hr, ...) and what the heart rate readings show.',
-          parameters: [...range, q('details', 'true adds start, end, source, details and heart to each workout. Default false.', { type: 'boolean' })],
+          parameters: [...range, q('details', 'true adds start, end, source, details and heart to each workout. Default false.', { type: 'boolean' }), text],
           responses: ok('List of workouts. With details, heart.avg_hr and heart.max_hr are the source\'s own numbers when it sent them, otherwise worked out from the readings; heart.curve is null for all but the newest 50.'),
         },
       },
@@ -283,6 +284,7 @@ export function openapi(baseUrl) {
             ...range,
             q('source', 'best (default), all, or the name of a provider.'),
             q('computed_by', 'hale (default) calculates from the readings; provider shows what a provider computed (bucket day only).', { type: 'string', enum: ['provider', 'hale'] }),
+            text,
           ],
           responses: ok('Table: from, to, bucket, units, columns, rows, total_rows, capped.'),
         },
@@ -291,7 +293,7 @@ export function openapi(baseUrl) {
         get: {
           operationId: 'getSleep',
           summary: 'Nights: night_min asleep, sleep_min with naps, deep, REM, core, awake, nap_min for sleep in the daytime, onset and wake as HH:MM, onset_at and wake_at with their date (YYYY-MM-DD HH:MM, local time), with what a provider reported for each night and whether that report is final.',
-          parameters: range,
+          parameters: [...range, text],
           responses: ok('List of nights.'),
         },
       },
@@ -299,7 +301,7 @@ export function openapi(baseUrl) {
         get: {
           operationId: 'getWorkoutStats',
           summary: 'Statistics over a period: per type the number of sessions, total minutes, distance and energy when known, the longest session and the highest average heart rate, and the same for all types together. Default 30 days.',
-          parameters: range,
+          parameters: [...range, text],
           responses: ok('types, total, longest, highest_avg_hr.'),
         },
       },
@@ -318,7 +320,7 @@ export function openapi(baseUrl) {
         get: {
           operationId: 'getEvents',
           summary: 'Meals with nutrients (category meal), the menstrual cycle (menstrual_cycle), nights as a provider summarised them (sleep), with details. At most 500 events and 256 KB of details, the newest; capped, details_cut and note say what was left out or cut and how to get it. Default 30 days.',
-          parameters: [q('category', 'meal, menstrual_cycle, sleep or another category a source sent. Defaults to all.'), ...range],
+          parameters: [q('category', 'meal, menstrual_cycle, sleep or another category a source sent. Defaults to all.'), ...range, text],
           responses: ok('from, to, categories, events, total, capped, details_cut, note.'),
         },
       },
