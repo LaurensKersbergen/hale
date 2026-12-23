@@ -10,6 +10,8 @@ For an assistant that reads your data over MCP:
 - An answer fits in a conversation: at most about 48,000 characters. A longer one is cut, says so, and says how to go on.
 - Trends over years of heart rate work by day, week and month, and are faster. More than 400,000 readings used to be refused.
 - Answers explain themselves: the units are always there, a week or month says whether it is a total or an average, stages of sleep have their names, and "no data" says whether there is any at another time.
+- Assistants that speak the newest version of MCP, 2026-07-28, are served in it. Older ones connect as before. A version the server does not know is refused with the ones it does.
+- Another website cannot use your signed-in browser to read through the MCP address.
 
 ## 3.2
 

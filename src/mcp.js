@@ -4,7 +4,14 @@ import { MAX_DAYS, requestedDay, today, workouts } from './query.js';
 import { eventsText, metricTypesText, pillarText, range, readingsText, sleepText, sourcesText, workoutsText } from './read.js';
 import { workoutStatsText, workoutsDetailed } from './workouts.js';
 
+// Versions that begin with an initialize handshake, and the one that has none: there every
+// request carries its version and the client's capabilities in _meta.
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const STATELESS_VERSION = '2026-07-28';
+const SUPPORTED_VERSIONS = [STATELESS_VERSION, ...PROTOCOL_VERSIONS];
+const META = 'io.modelcontextprotocol/';
+// The list of tools changes with a new version of the server only.
+const CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'private' };
 
 const INSTRUCTIONS =
   "Read-only access to the user's own health data. " +
@@ -203,11 +210,26 @@ export function callTool(db, name, args = {}) {
   return undefined;
 }
 
+const serverInfo = (version) => ({ name: 'hale', title: 'Olna (Apple Health)', version });
+const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } });
+
+// The result of tools/call, or null when there is no such tool.
+function toolResult(db, params) {
+  const tool = TOOLS.find((t) => t.name === params?.name);
+  if (!tool) return null;
+  try {
+    return { content: [{ type: 'text', text: callTool(db, tool.name, readArguments(tool, params.arguments)) }], isError: false };
+  } catch (err) {
+    if (!(err instanceof RangeError)) throw err;
+    return { content: [{ type: 'text', text: err.message }], isError: true };
+  }
+}
+
 // Minimal stateless MCP server (Streamable HTTP, JSON responses).
-function handleMessage(db, msg) {
+function handleMessage(db, msg, version) {
   const isNotification = msg?.id === undefined || msg?.id === null;
   const reply = (result) => ({ jsonrpc: '2.0', id: msg.id, result });
-  const fail = (code, message) => ({ jsonrpc: '2.0', id: msg?.id ?? null, error: { code, message } });
+  const fail = (code, message) => rpcError(msg?.id, code, message);
 
   // Responses sent by the client need no answer.
   if (msg && msg.jsonrpc === '2.0' && msg.method === undefined && ('result' in msg || 'error' in msg)) return null;
@@ -220,7 +242,7 @@ function handleMessage(db, msg) {
       return reply({
         protocolVersion: PROTOCOL_VERSIONS.includes(wanted) ? wanted : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'hale', title: 'Olna (Apple Health)', version: '1.0.0' },
+        serverInfo: serverInfo(version),
         instructions: INSTRUCTIONS,
       });
     }
@@ -229,15 +251,8 @@ function handleMessage(db, msg) {
     case 'tools/list':
       return reply({ tools: TOOLS });
     case 'tools/call': {
-      const name = msg.params?.name;
-      const tool = TOOLS.find((t) => t.name === name);
-      if (!tool) return fail(-32602, `Unknown tool: ${name}`);
-      try {
-        return reply({ content: [{ type: 'text', text: callTool(db, name, readArguments(tool, msg.params.arguments)) }], isError: false });
-      } catch (err) {
-        if (!(err instanceof RangeError)) throw err;
-        return reply({ content: [{ type: 'text', text: err.message }], isError: true });
-      }
+      const result = toolResult(db, msg.params);
+      return result ? reply(result) : fail(-32602, `Unknown tool: ${msg.params?.name}`);
     }
     case 'resources/list':
       return reply({ resources: [] });
@@ -249,11 +264,62 @@ function handleMessage(db, msg) {
 }
 
 // Returns the JSON-RPC response body, or null when nothing has to be sent back.
-export function handleMcp(db, body) {
+export function handleMcp(db, body, { version = '' } = {}) {
   if (Array.isArray(body)) {
-    if (body.length === 0) return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
-    const out = body.map((m) => handleMessage(db, m)).filter(Boolean);
+    if (body.length === 0) return rpcError(null, -32600, 'Invalid Request');
+    const out = body.map((m) => handleMessage(db, m, version)).filter(Boolean);
     return out.length ? out : null;
   }
-  return handleMessage(db, body);
+  return handleMessage(db, body, version);
+}
+
+// A header value that is not plain text travels as =?base64?...?=.
+function headerText(value) {
+  const encoded = /^=\?base64\?(.*)\?=$/.exec(value ?? '');
+  return encoded ? Buffer.from(encoded[1], 'base64').toString('utf8') : value;
+}
+
+// A request of version 2026-07-28: what it says about itself is checked first, against the
+// headers that repeat it, so that a proxy that reads the headers and this server never see
+// two different requests.
+function answerStateless(db, msg, headers, version) {
+  const fail = (status, code, message, data) => ({ status, body: rpcError(msg?.id, code, message, data) });
+  if (!msg || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fail(400, -32600, 'Invalid Request: send one JSON-RPC request.');
+  if (msg.id === undefined || msg.id === null) return { status: 202, body: null };
+
+  const meta = msg.params?._meta;
+  const asked = meta?.[`${META}protocolVersion`];
+  if (typeof asked !== 'string') return fail(400, -32602, `Invalid params: _meta needs ${META}protocolVersion.`);
+  const repeated = [['MCP-Protocol-Version', asked], ['Mcp-Method', msg.method], ...(msg.method === 'tools/call' ? [['Mcp-Name', msg.params.name]] : [])];
+  for (const [name, value] of repeated) {
+    const sent = headers[name.toLowerCase()];
+    if (sent === undefined) return fail(400, -32020, `Header mismatch: the ${name} header is missing.`);
+    if ((name === 'Mcp-Name' ? headerText(sent) : sent) !== value) return fail(400, -32020, `Header mismatch: the ${name} header does not match the body.`);
+  }
+  if (asked !== STATELESS_VERSION) return fail(400, -32022, 'Unsupported protocol version', { supported: SUPPORTED_VERSIONS, requested: asked });
+  const can = meta[`${META}clientCapabilities`];
+  if (!can || typeof can !== 'object' || Array.isArray(can)) return fail(400, -32602, `Invalid params: _meta needs ${META}clientCapabilities.`);
+
+  const reply = (result) => ({ status: 200, body: { jsonrpc: '2.0', id: msg.id, result: { resultType: 'complete', ...result, _meta: { [`${META}serverInfo`]: serverInfo(version) } } } });
+  if (msg.method === 'server/discover') return reply({ supportedVersions: SUPPORTED_VERSIONS, capabilities: { tools: {} }, instructions: INSTRUCTIONS, ...CACHE });
+  if (msg.method === 'tools/list') return reply({ tools: TOOLS, ...CACHE });
+  if (msg.method === 'tools/call') {
+    const result = toolResult(db, msg.params);
+    return result ? reply(result) : fail(200, -32602, `Unknown tool: ${msg.params.name}`);
+  }
+  return fail(404, -32601, `Method not found: ${msg.method}`);
+}
+
+// The answer to one POST: { status, body }, body null when there is nothing to say. Which
+// kind of client is asking shows in the request itself: the version in _meta, or in the
+// MCP-Protocol-Version header. Clients from before that header send neither.
+export function answerMcp(db, body, headers = {}, { version = '' } = {}) {
+  const inBody = body?.params?._meta?.[`${META}protocolVersion`];
+  const inHeader = headers['mcp-protocol-version'];
+  if (inBody !== undefined || inHeader === STATELESS_VERSION) return answerStateless(db, body, headers, version);
+  if (inHeader !== undefined && !PROTOCOL_VERSIONS.includes(inHeader)) {
+    return { status: 400, body: rpcError(body?.id, -32022, 'Unsupported protocol version', { supported: SUPPORTED_VERSIONS, requested: inHeader }) };
+  }
+  const out = handleMcp(db, body, { version });
+  return { status: out == null ? 202 : 200, body: out };
 }

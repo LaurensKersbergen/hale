@@ -13,7 +13,7 @@ import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { handleMcp } from './mcp.js';
+import { answerMcp } from './mcp.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -422,8 +422,11 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       }
       if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
       const { db } = reader();
-      const out = handleMcp(db, await readJson(req));
-      return out == null ? send(res, 202, null) : send(res, 200, out);
+      // A key or a token is something another website cannot have. Without one the browser's own
+      // session is what gives access, and that counts for this server's own pages only.
+      if (!who.token) sameOrigin(req);
+      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION });
+      return send(res, status, body);
     }
 
     // --- sources: ingest ---------------------------------------------------

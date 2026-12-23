@@ -454,7 +454,7 @@ src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
-src/mcp.js           MCP server (Streamable HTTP, stateless)
+src/mcp.js           MCP server (Streamable HTTP, stateless; versions 2024-11-05 to 2026-07-28)
 src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
 src/client-metadata.js  fetching a client's metadata document, guarded
 src/auth.js          owner key, pairing codes, tokens
