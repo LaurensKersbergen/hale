@@ -145,13 +145,15 @@ const commands = {
     if (asJson) return console.log(JSON.stringify(s));
     const first = [...s.coverage.map((c) => c.first), s.workouts.first].filter(Boolean).sort()[0];
     const days = first ? Math.round((Date.now() - Date.parse(first + 'T00:00:00Z')) / 86400000) + 1 : 0;
-    const named = (scope) => s.tokens.filter((t) => t.scope === scope).map((t) => `${t.name} (${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'})`);
+    const named = (keep) => s.tokens.filter(keep).map((t) => `${t.name} (${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'})`);
+    const readers = named((t) => t.limited_to);
     console.log(table([
       ['Server', `${s.base_url}, ${REACH[s.reach]}`],
       ['Last sync', ago(s.last_sync)],
       ['History', first ? `${plural(days, 'day')} since ${first}, ${plural(s.workouts.n, 'workout')}` : 'no health data yet'],
-      ['Sources', named('write').join(', ') || 'none: run "node hale pair" for an iPhone'],
-      ['Agents', named('read').join(', ') || 'none: run "node hale agent"'],
+      ['Sources', named((t) => t.scope === 'write').join(', ') || 'none: run "node hale pair" for an iPhone'],
+      ['Agents', named((t) => t.scope === 'read' && !t.limited_to).join(', ') || 'none: run "node hale agent"'],
+      ...(readers.length ? [['Readers', readers.join(', ')]] : []),
     ]));
   },
 
