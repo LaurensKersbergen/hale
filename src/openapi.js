@@ -129,7 +129,7 @@ export function openapi(baseUrl) {
               },
             },
           },
-          responses: ok('What was received, and warnings about anything that was skipped.'),
+          responses: { ...ok('What was received, and warnings about anything that was skipped.'), 503: { description: 'Too much to store right now, and nothing of this was. Send it again after the number of seconds in Retry-After.' } },
         },
       },
       '/api/briefing': {

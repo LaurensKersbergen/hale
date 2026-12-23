@@ -14,14 +14,18 @@ final class Refusals: URLProtocol {
     nonisolated(unsafe) private static var status = 0
     nonisolated(unsafe) private static var _given = 0
     nonisolated(unsafe) private static var counted = Set<Data>()
+    nonisolated(unsafe) private static var busyFor = 0
     static var given: Int { lock.withLock { _given } }
 
     /// Refuses the nth delivery of history from now with this status, and no other.
-    static func refuse(_ nth: Int, with code: Int) { lock.withLock { countdown = nth; status = code; _given = 0; counted = [] } }
+    static func refuse(_ nth: Int, with code: Int) { lock.withLock { countdown = nth; status = code; _given = 0; counted = []; busyFor = 0 } }
+    /// A server that is too busy: the next deliveries of history all hear to come back in a second.
+    static func busy(for deliveries: Int) { lock.withLock { busyFor = deliveries; status = 503; _given = 0 } }
 
     override class func canInit(with request: URLRequest) -> Bool {
         guard request.value(forHTTPHeaderField: "X-Hale-Sync-Type") == "historical", request.value(forHTTPHeaderField: "X-Refused") == nil else { return false }
         return lock.withLock {
+            if busyFor > 0 { return true }
             // URLSession may ask more than once about one request; only the chosen one is answered.
             guard countdown > 0 else { return false }
             // On Linux it asks twice about every request, which must not count as two.
@@ -32,7 +36,12 @@ final class Refusals: URLProtocol {
     }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Refusals.lock.withLock { Refusals._given += 1 }
+        let busy = Refusals.lock.withLock {
+            Refusals._given += 1
+            Refusals.busyFor -= 1
+            return Refusals.busyFor >= 0
+        }
+        if busy { return answer(["Retry-After": "1"]) }
         // Late, so that the deliveries that left after this one are stored before it fails.
         #if canImport(Darwin)
         Thread.sleep(forTimeInterval: 1)
@@ -42,8 +51,8 @@ final class Refusals: URLProtocol {
         DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self.answer() }
         #endif
     }
-    private func answer() {
-        let response = HTTPURLResponse(url: request.url!, statusCode: Refusals.lock.withLock { Refusals.status }, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+    private func answer(_ extra: [String: String] = [:]) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: Refusals.lock.withLock { Refusals.status }, httpVersion: "HTTP/1.1", headerFields: extra.merging(["Content-Type": "application/json"]) { $1 })!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(#"{"error":"Refused by the check."}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -411,7 +420,11 @@ struct Check {
         Refusals.refuse(30, with: 500)
         await model.sync(.backgroundProcessing)
         expect(Refusals.given == 1 && model.problem == "Refused by the check.", "a delivery the server refuses ends the sync and says why", "\(Refusals.given) \(String(describing: model.problem))")
+        // The server is then too busy for a while: six rounds of three deliveries, where the app
+        // gives up after five tries when nobody says when to come back.
+        Refusals.busy(for: 18)
         await model.sync(.backgroundProcessing)
+        expect(Refusals.given >= 18 && model.problem == nil, "a busy server that says when to come back is asked again until it has time", "\(Refusals.given) \(String(describing: model.problem))")
         UIApplication.shared.applicationState = .active
         rows = await values()
         expect(health.historyServed > historyBefore9, "the history is sent in a background processing task")
