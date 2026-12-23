@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { Readable, pipeline } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
-import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
