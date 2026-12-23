@@ -7,6 +7,7 @@ import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
+import { createAssets, packed } from './assets.js';
 import { HttpError, TAKES_GZIP, parseBody } from './body.js';
 import { healthReport } from './health.js';
 import { LEGAL_PAGES, createLegal } from './legal.js';
@@ -302,17 +303,26 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
   };
 
   const send = (res, status, body, headers = {}) => {
-    const payload = body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+    const { payload, headers: packing } = packed(res.req, body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body));
     res.writeHead(status, {
       ...SECURITY_HEADERS,
       'Cache-Control': 'no-store',
+      ...packing,
       ...(body != null && typeof body !== 'string' ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
       ...headers,
     });
     res.end(payload);
   };
 
-  const page = (res) => send(res, 200, readFileSync(PUBLIC_DIR + STATIC['/'][0], 'utf8'), { 'Content-Type': STATIC['/'][1], 'Cache-Control': 'no-cache' });
+  const asset = createAssets(PUBLIC_DIR);
+  const sendFile = async (res, path) => {
+    const [file, type] = STATIC[path];
+    const { status, headers, body } = await asset(res.req, file, type);
+    // A font does not change between versions of the page. The rest is asked for every time.
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Cache-Control': type === 'font/woff2' ? 'public, max-age=604800' : 'no-cache', ...headers });
+    res.end(body);
+  };
+  const page = (res) => sendFile(res, '/');
   const oauth = createOAuth({
     people,
     baseUrl,
@@ -393,15 +403,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       return promise;
     };
 
-    if (method === 'GET' && STATIC[path]) {
-      const [file, type] = STATIC[path];
-      if (type === 'font/woff2') {
-        // A font is bytes, not text, and does not change between versions of the page.
-        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' });
-        return res.end(readFileSync(PUBLIC_DIR + file));
-      }
-      return send(res, 200, readFileSync(PUBLIC_DIR + file, 'utf8'), { 'Content-Type': type, 'Cache-Control': 'no-cache' });
-    }
+    if (method === 'GET' && STATIC[path]) return sendFile(res, path);
     // For the host's health check: says the server is up and which version it is, nothing more.
     if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true, version: VERSION });
     if (method === 'GET' && path === '/openapi.json') return send(res, 200, openapi(baseUrl(req)));
