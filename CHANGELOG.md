@@ -2,7 +2,7 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Unreleased
+## 3.1
 
 Olna (formerly Hale) has a new name. The mark and app icon stay the same. Keep your existing server address, data folder, pairing links and `node hale` commands.
 
