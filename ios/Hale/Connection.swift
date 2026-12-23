@@ -14,11 +14,17 @@ enum HaleError: LocalizedError, Equatable {
     case message(String)
     /// The server no longer accepts this phone's token.
     case revoked
+    /// No answer, or the answer of a proxy that could not reach the server (502, 503, 504):
+    /// the server is restarting, or the network is away. Nothing was stored, and nothing is
+    /// wrong with what was sent, so it is sent again later. retryAfter is what the server
+    /// asked for, in seconds, when it said.
+    case unreachable(String, retryAfter: TimeInterval?)
 
     var errorDescription: String? {
         switch self {
         case .message(let text): return text
         case .revoked: return "This iPhone was disconnected on the server. Pair it again."
+        case .unreachable(let text, _): return text
         }
     }
 }
@@ -115,6 +121,8 @@ enum SyncCause: String, Sendable {
     case backgroundProcessing = "bg_processing"
     case unlock
     case network
+    /// Another try after the server could not be reached.
+    case retry
 }
 
 /// How one upload is described to the server, in the X-Hale-Sync headers.
@@ -240,7 +248,8 @@ enum Server {
                 if answer == 401 { throw HaleError.revoked }
                 status = answer
                 comeBackAfter = seconds
-                problem = HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
+                problem = Server.restarting(answer, retryAfter: seconds, from: connection.server)
+                    ?? HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
             } catch let error as HaleError where error != .revoked {
                 status = 0
                 problem = error
@@ -313,8 +322,17 @@ enum Server {
             let atHome = url.scheme == "http"
                 ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network."
                 : ""
-            throw HaleError.message("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)")
+            throw HaleError.unreachable("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)", retryAfter: nil)
         }
+    }
+
+    /// 502 and 504 come from a proxy in front of the server that got no answer from it, 503 from
+    /// a server that is starting, stopping or too busy. During a deploy that lasts a minute or so.
+    /// The send loop first waits as the server asks; this is what it reports once it gives up,
+    /// so the app tries again later instead of showing an error. Nil for any other status.
+    static func restarting(_ status: Int, retryAfter: Double?, from server: URL) -> HaleError? {
+        guard [502, 503, 504].contains(status) else { return nil }
+        return HaleError.unreachable("The server at \(server.host ?? "that address") is not answering right now (status \(status)).", retryAfter: retryAfter)
     }
 
     private static func message(from data: Data) -> String? {

@@ -1,0 +1,65 @@
+#!/bin/sh
+# olna-context: prints your Olna health context for an agent's session hook.
+#
+#   OLNA_URL=https://health.example.com OLNA_KEY=hale_... olna-context [--for <app>]
+#
+# It reads GET $OLNA_URL/api/context with the key as a Bearer token and prints the document:
+# as Markdown (Claude Code, Codex), or as the JSON the hook of that app expects
+# (--for cursor, --for gemini, --for copilot). Settings, from the environment:
+#   OLNA_URL       the address of your Olna server
+#   OLNA_KEY       an agent key ("node hale context-key <name>")
+#   OLNA_TIMEOUT   seconds to wait at most, 3 unless set
+#   OLNA_DEBUG     1: say on standard error why nothing was printed
+# In the Claude Code plugin, the address and key you gave the plugin come first
+# (CLAUDE_PLUGIN_OPTION_OLNA_URL and CLAUDE_PLUGIN_OPTION_OLNA_KEY).
+#
+# It never stops a session: whatever goes wrong (no settings, no curl, the server down, a wrong
+# key, too slow), it prints nothing, or {} where the app expects JSON, and exits 0. The key
+# goes to curl on standard input, so it is not in the list of running processes.
+# POSIX sh and curl only. https://github.com/LaurensKersbergen/hale/tree/main/integrations
+
+for_app=text
+case "$1" in
+  --for) for_app=${2:-text} ;;
+  --for=*) for_app=${1#--for=} ;;
+esac
+
+empty() {
+  [ "${OLNA_DEBUG:-}" = 1 ] && printf 'olna-context: %s\n' "$1" >&2
+  case "$for_app" in cursor | gemini | copilot) printf '{}\n' ;; esac
+  exit 0
+}
+
+url=${CLAUDE_PLUGIN_OPTION_OLNA_URL:-${OLNA_URL:-}}
+key=${CLAUDE_PLUGIN_OPTION_OLNA_KEY:-${OLNA_KEY:-}}
+[ -n "$url" ] && [ -n "$key" ] || empty 'OLNA_URL and OLNA_KEY are not both set'
+command -v curl >/dev/null 2>&1 || empty 'curl is not installed'
+case "$url" in http://* | https://*) ;; *) empty 'OLNA_URL must start with https:// or http://' ;; esac
+case "$key" in *[!A-Za-z0-9_-]*) empty 'OLNA_KEY has characters a key does not have' ;; esac
+timeout=${OLNA_TIMEOUT:-3}
+case "$timeout" in '' | *[!0-9]*) timeout=3 ;; esac
+
+body=$(printf 'Authorization: Bearer %s\n' "$key" |
+  curl --silent --fail --proto '=https,http' --max-time "$timeout" --connect-timeout "$timeout" \
+    --max-filesize 65536 --header @- --header 'Accept: text/markdown' "${url%/}/api/context" 2>/dev/null) ||
+  empty "no context from ${url%/} (server down, wrong key, or too slow)"
+
+# Only the document itself: not a page from a proxy or a sign-in screen.
+case "$body" in '# Olna health context'*) ;; *) empty 'the answer was not an Olna context' ;; esac
+
+# The text as one JSON string, without jq: control characters other than tab and line break
+# dropped, backslashes, quotes and tabs escaped, lines joined with \n.
+json_string() {
+  tab=$(printf '\t')
+  printf '%s\n' "$body" | tr -d '\001-\010\013-\037' |
+    sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/$tab/\\\\t/g" |
+    awk 'BEGIN { printf "\"" } { if (NR > 1) printf "\\n"; printf "%s", $0 } END { printf "\"" }'
+}
+
+case "$for_app" in
+  cursor) printf '{"additional_context":%s}\n' "$(json_string)" ;;
+  copilot) printf '{"additionalContext":%s}\n' "$(json_string)" ;;
+  gemini) printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":%s}}\n' "$(json_string)" ;;
+  *) printf '%s\n' "$body" ;;
+esac
+exit 0

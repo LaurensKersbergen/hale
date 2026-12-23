@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS tokens (
   hash      TEXT NOT NULL UNIQUE,
   created   INTEGER NOT NULL,
   last_used INTEGER,
-  limited_to TEXT                    -- a read key for one use: JSON list of what it may read; NULL reads everything
+  limited_to TEXT,                   -- a read key for a website: JSON list of what it may read; NULL reads everything
+  areas      TEXT                    -- an agent key: JSON list of the areas it may read (permissions.js); NULL reads everything
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -222,12 +223,40 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   spent    INTEGER
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
+
+-- What the person wrote about themselves for every agent they connect, one row per section
+-- (profile.js). Created on its own like every table here, so an older file gets it when it
+-- is opened. A section whose text was removed keeps its row with empty text, so the time of
+-- the last change stays known.
+CREATE TABLE IF NOT EXISTS profile (
+  section TEXT PRIMARY KEY,           -- about, goals, health, preferences, other
+  text    TEXT NOT NULL,
+  updated INTEGER NOT NULL            -- epoch seconds
+) WITHOUT ROWID;
+
+-- What agents and keys read (activity.js): one row per tool call, REST request or briefing
+-- link. What was asked and how it went, never what came back. Kept for 400 days.
+CREATE TABLE IF NOT EXISTS access_log (
+  id      INTEGER PRIMARY KEY,
+  at      INTEGER NOT NULL,                  -- epoch seconds
+  kind    TEXT NOT NULL,                     -- agent (signed in) or key
+  ref     INTEGER NOT NULL,                  -- oauth_grants.id or tokens.id
+  name    TEXT NOT NULL,                     -- its name at the time, so the row outlives it
+  how     TEXT NOT NULL,                     -- mcp, rest or link
+  what    TEXT NOT NULL,                     -- the tool or the address
+  area    TEXT,                              -- the area it reads (permissions.js)
+  summary TEXT NOT NULL DEFAULT '',          -- period, codes, category: what was asked for
+  outcome TEXT NOT NULL,                     -- ok, refused or error
+  bytes   INTEGER NOT NULL DEFAULT 0         -- the size of the answer
+);
+CREATE INDEX IF NOT EXISTS access_log_reader ON access_log (kind, ref, id);
 `;
 
 export const SCHEMA_VERSION = 4;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
-export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
+// The written profile is one of them: conditions and medication are health data.
+export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources', 'profile'];
 
 // The readings a day value is made from, as SQL over the name of the day value: the sleep
 // values come from sleep, the active minutes from heart rate, the others from their own metric.
@@ -247,6 +276,7 @@ function migrate(db, from) {
   add('workouts', 'external_id', 'TEXT');
   add('workouts', 'details', "TEXT NOT NULL DEFAULT '{}'");
   add('tokens', 'limited_to', 'TEXT');
+  add('tokens', 'areas', 'TEXT');
   // The provider became part of the key of a reading. SQLite cannot change a key in place,
   // so the table is rebuilt once; readings from before keep an empty provider and are
   // adopted by the provider that sends them again.

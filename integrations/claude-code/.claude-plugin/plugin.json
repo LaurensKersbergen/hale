@@ -1,0 +1,34 @@
+{
+  "name": "olna",
+  "displayName": "Olna",
+  "description": "Your health context from Olna in every Claude Code session: today's focus and pillars, the health profile you wrote and how fresh the data is, plus Olna's read-only MCP tools for the rest.",
+  "author": {
+    "name": "Olna",
+    "url": "https://github.com/LaurensKersbergen/hale"
+  },
+  "homepage": "https://github.com/LaurensKersbergen/hale/tree/main/integrations/claude-code",
+  "repository": "https://github.com/LaurensKersbergen/hale",
+  "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/LaurensKersbergen/hale/blob/main/docs/privacy.md",
+  "keywords": [
+    "health",
+    "apple-health",
+    "mcp",
+    "context"
+  ],
+  "userConfig": {
+    "olna_url": {
+      "type": "string",
+      "title": "Olna address",
+      "description": "The address of your Olna server, such as https://health.example.com",
+      "required": true
+    },
+    "olna_key": {
+      "type": "string",
+      "title": "Olna agent key",
+      "description": "An agent key from \"node hale context-key Claude Code\". It is kept in Claude Code's credential store.",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

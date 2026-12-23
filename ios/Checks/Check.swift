@@ -98,6 +98,7 @@ struct Check {
         // Before the first request: on Linux a session keeps the list from when it was made, and
         // asks what was registered first.
         _ = URLProtocol.registerClass(Refusals.self)
+        _ = URLProtocol.registerClass(Outage.self)
         base = CommandLine.arguments[1]
         let ownerKey = CommandLine.arguments[2]
         let health = FakeHealth.shared
@@ -449,6 +450,37 @@ struct Check {
         rows = await values()
         expect(model.problem == nil && number(rows, dayA, "weight") == 77.4, "the sync still finishes once the app runs again", "\(String(describing: model.problem)) \(String(describing: rows[a]))")
 
+        print("10b. The server is away for a moment, as during a deploy")
+        model.retryPauses = [0.3, 0.3, 0.3]
+        quantity(.bodyMass, 77.2, at(dayA, 10))
+        // The proxy in front answers twice that the server is not there: 502, then 503 with the
+        // server's own request to wait a second.
+        Outage.answer([502, 503], retryAfter: "1")
+        await model.sync()
+        expect(model.problem == nil && model.connection != nil && model.unreachableSince != nil, "a 502 is not shown as a problem, and the pairing stays", "\(String(describing: model.problem))")
+        for _ in 0..<100 where model.unreachableSince != nil || model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
+        let back = Date()
+        rows = await values()
+        let refused = Outage.times
+        expect(refused.count == 2 && model.problem == nil && model.unreachableSince == nil && number(rows, dayA, "weight") == 77.2, "nobody has to ask: the app tries again by itself, and what it kept arrives", "\(refused.count) \(String(describing: model.problem)) \(String(describing: rows[a]))")
+        expect(refused.count == 2 && refused[1].timeIntervalSince(refused[0]) >= 0.3 && back.timeIntervalSince(refused[1]) >= 1, "it pauses before each try, and as long as the server asked", "\(refused) \(back)")
+
+        print("10c. The server is away for longer")
+        model.patience = 0.5
+        quantity(.bodyMass, 77.0, at(dayA, 11))
+        Outage.answer(Array(repeating: 504, count: 50))
+        await model.sync()
+        expect(model.problem == nil, "at first nothing is shown")
+        try? await Task.sleep(nanoseconds: 2_500_000_000)
+        expect(Outage.times.count == 4 && !model.isSyncing, "it tries again three times, then leaves it to the usual wake-ups: no stream of requests", "\(Outage.times.count)")
+        expect(model.connection != nil && (model.problem ?? "").contains("keeps what it has not sent"), "once the server has been away for longer, the app says so, calmly", "\(String(describing: model.problem))")
+        Outage.answer([])
+        await model.sync()
+        rows = await values()
+        expect(model.problem == nil && model.unreachableSince == nil && number(rows, dayA, "weight") == 77.0, "the first sync after the server is back sends what was kept", "\(String(describing: model.problem)) \(String(describing: rows[a]))")
+        model.retryPauses = [30, 120, 600]
+        model.patience = 15 * 60
+
         print("11. What the app makes of a workout")
         let health11 = HealthReader()
         let found11: [Session] = (try? await health11.history(.workouts, endingBy: nil, limit: 10))?.batch.workouts ?? []
@@ -474,4 +506,37 @@ struct Check {
         print(failures == 0 ? "\nALL CHECKS PASSED" : "\n\(failures) CHECK(S) FAILED")
         exit(failures == 0 ? 0 : 1)
     }
+}
+
+/// Stands in for a proxy whose server is away, as during a deploy: answers sends with the given
+/// statuses, one per request, and lets them through to the server again after that.
+final class Outage: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var statuses: [Int] = []
+    nonisolated(unsafe) private static var wait: String?
+    nonisolated(unsafe) private static var refused: [Date] = []
+    /// When each refusal was given.
+    static var times: [Date] { lock.withLock { refused } }
+
+    static func answer(_ list: [Int], retryAfter: String? = nil) { lock.withLock { statuses = list; wait = retryAfter; refused = [] } }
+
+    // Asked more than once about one request on Linux, so nothing is counted here.
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard request.url?.path.hasSuffix("/ingest") == true else { return false }
+        return lock.withLock { !statuses.isEmpty }
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let (status, wait) = Outage.lock.withLock { () -> (Int, String?) in
+            Outage.refused.append(Date())
+            return (Outage.statuses.isEmpty ? 502 : Outage.statuses.removeFirst(), Outage.wait)
+        }
+        var headers = ["Content-Type": "text/html"]
+        if status == 503, let wait { headers["Retry-After"] = wait }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("<html><body>Application failed to respond</body></html>".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
