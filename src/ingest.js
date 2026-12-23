@@ -1,6 +1,7 @@
 import { METRICS, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, toCanonical } from './metrics.js';
 import { parseDate, localDay } from './time.js';
 import { dayValuesOf, frozenValues, recompute } from './aggregate.js';
+import { createTally } from './counts.js';
 import { recordRun, sourceResolver, storeRaw } from './archive.js';
 import { recomputeIntensity } from './intensity.js';
 import { registerType, resolveType } from './registry.js';
@@ -328,6 +329,7 @@ export function ingest(db, body, opts = {}) {
       registered.add(type.code);
     };
 
+    const tally = createTally(db);
     // Removals first: a record that was deleted and sent again in one request stays.
     const mine = '(SELECT id FROM sources WHERE provider = ?)';
     // Readings go all at once: while history comes in there is no index on their ids (db.js),
@@ -335,8 +337,11 @@ export function ingest(db, body, opts = {}) {
     if (deleted.length) {
       const theirs = 'provider = ? AND external_id IN (SELECT value FROM json_each(?))';
       const ids = JSON.stringify(deleted);
-      const gone = db.all(`SELECT DISTINCT metric, day FROM samples WHERE ${theirs}`, provider, ids);
-      for (const row of gone) touch(row.metric, row.day);
+      const gone = db.all(`SELECT metric, day, source_id, COUNT(*) AS n FROM samples WHERE ${theirs} GROUP BY metric, day, source_id`, provider, ids);
+      for (const row of gone) {
+        touch(row.metric, row.day);
+        tally.add(row.metric, row.source_id, -row.n);
+      }
       if (gone.length) removed += Number(db.run(`DELETE FROM samples WHERE ${theirs}`, provider, ids).changes);
     }
     for (const id of deleted) {
@@ -348,18 +353,22 @@ export function ingest(db, body, opts = {}) {
       register(s.type);
       // A sample that is sent again from another time zone can move to a different local day;
       // the day it leaves has to be recalculated as well.
-      const before = db.get("SELECT day, provider FROM samples WHERE metric = ? AND start = ? AND end = ? AND source = ? AND provider IN (?, '') ORDER BY provider DESC", s.metric, s.start, s.end, s.source, provider);
+      const before = db.get("SELECT day, provider, source_id FROM samples WHERE metric = ? AND start = ? AND end = ? AND source = ? AND provider IN (?, '') ORDER BY provider DESC", s.metric, s.start, s.end, s.source, provider);
       if (before && before.day !== s.day) touch(s.metric, before.day);
       // A reading from before providers were recorded belongs to whoever sends it again.
       if (before && before.provider === '' && provider !== '') {
         db.run("UPDATE samples SET provider = ? WHERE metric = ? AND start = ? AND end = ? AND source = ? AND provider = ''", provider, s.metric, s.start, s.end, s.source);
       }
+      const sourceId = sourceOf(s.source, s.device, s.app);
       db.run(
         `INSERT INTO samples (metric, start, end, tz, day, value, source, prio, unit, source_id, external_id, provider) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(metric, start, end, source, provider) DO UPDATE SET value = excluded.value, tz = excluded.tz, day = excluded.day, prio = excluded.prio,
            unit = excluded.unit, source_id = excluded.source_id, external_id = COALESCE(excluded.external_id, external_id)`,
-        s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio, s.unit, sourceOf(s.source, s.device, s.app), s.external_id, provider,
+        s.metric, s.start, s.end, s.tz, s.day, s.value, s.source, s.prio, s.unit, sourceId, s.external_id, provider,
       );
+      // The same reading sent again is no new one, but it can come from another source now.
+      if (before) tally.add(s.metric, before.source_id, -1);
+      tally.add(s.metric, sourceId, 1);
       touch(s.metric, s.day);
       count(s.metric);
     }
@@ -409,6 +418,7 @@ export function ingest(db, body, opts = {}) {
       );
       count('scores');
     }
+    tally.write();
     recompute(db, touched);
     if (heartRateDays.size) recomputeIntensity(db, heartRateDays);
 
