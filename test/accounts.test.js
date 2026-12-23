@@ -97,7 +97,7 @@ function stepsInBackup(bytes, value) {
 }
 
 const READ_ROUTES = ['/api/briefing', '/api/metrics?days=7', '/api/metrics?metrics=steps&days=30', '/api/workouts', '/api/readings?metrics=steps&days=7', '/api/sources', '/api/metric-types', '/api/sleep', '/api/events', '/api/workouts/stats'];
-const OWNER_ROUTES = ['/api/status', '/api/health', '/api/sync-runs', '/api/raw', '/api/jobs', '/api/priorities', '/api/profile', '/api/providers', '/api/me'];
+const OWNER_ROUTES = ['/api/status', '/api/changes', '/api/health', '/api/sync-runs', '/api/raw', '/api/jobs', '/api/priorities', '/api/profile', '/api/providers', '/api/me'];
 
 test('an install of one person keeps working after the upgrade: same file, same keys, same session', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-'));

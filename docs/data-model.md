@@ -11,6 +11,7 @@ The [hospital-to-home handover](vision.md) is a proposed use of the health memor
 | Table | What it holds |
 | --- | --- |
 | `samples` | Every reading: `metric`, `start`, `end` (epoch seconds), `tz` (UTC offset in minutes when it was taken), `day` (the local day it counts towards), `value`, `source` (name), `source_id`, `external_id` (the id the source gave it), `provider` (who delivered it; part of the key, so one provider cannot overwrite another's reading), `unit` (only when it differs from the unit of its kind), `prio` |
+| `reading_counts` | How many readings `samples` holds of each kind from each source: `metric`, `source_id`, `n`. Kept up to date with every change, so the page does not have to read the whole archive; counted again when a new version first opens the database. Not in the export |
 | `metric_types` | Every kind of reading: `code`, `unit`, `agg` (`sum`, `avg`, `max`, `min`, `last`), `category`, `known` (1 = built in, 0 = first seen in a payload) |
 | `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
