@@ -183,8 +183,12 @@ async def main():
     await use(f"{base}/mcp", {"Authorization": f"Bearer {key}"}, sent=empty)
     print("Newest client defaults")
     async with Client(f"{base}/mcp/{key}") as client:
+        expect(client.protocol_version == "2026-07-28", "automatic version negotiation settles on 2026-07-28, without a handshake", client.protocol_version)
+        expect(len((await client.list_tools()).tools) == 7, "seven tools are offered")
         result = await client.call_tool("get_longevity_briefing", {})
-        expect(not result.is_error, f"automatic version negotiation settles on {client.protocol_version}")
+        expect(not result.is_error, "get_longevity_briefing answers")
+        wrong = await client.call_tool("get_workouts", {"start_date": "2026-01-01"})
+        expect(wrong.is_error and "from" in wrong.content[0].text, "an argument the tool does not know comes back with the ones it takes", wrong.content[0].text)
     print("Access control")
     await refused("no key is refused", f"{base}/mcp")
     await refused("an unknown key is refused", f"{base}/mcp", {"Authorization": "Bearer hale_r_" + "x" * 40})

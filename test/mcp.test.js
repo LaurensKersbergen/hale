@@ -2,9 +2,12 @@
 // confident answer to another question, in a size that fits in a conversation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createApp, VERSION } from '../src/app.js';
+import { createAuth } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { ingest } from '../src/ingest.js';
-import { handleMcp, TOOLS } from '../src/mcp.js';
+import { answerMcp, handleMcp, TOOLS } from '../src/mcp.js';
 import { readings } from '../src/read.js';
 import { addDays, localDay } from '../src/time.js';
 
@@ -177,5 +180,91 @@ test('the day, week and month values the database adds up are the ones the readi
         for (const r of got) assert.ok(Math.abs(r[metric] - add[agg](want[r[bucket]])) < 0.006, `${metric} ${bucket} ${source} ${r[bucket]}: ${r[metric]}`);
       }
     }
+  }
+});
+
+// --- the two kinds of clients ----------------------------------------------------------------
+
+const META = 'io.modelcontextprotocol/';
+const stateless = (method, params = {}, { meta = {}, headers = {} } = {}) => ({
+  body: { jsonrpc: '2.0', id: 7, method, params: { ...params, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientInfo`]: { name: 't', version: '1' }, [`${META}clientCapabilities`]: {}, ...meta } } },
+  headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
+});
+
+test('a client of version 2026-07-28 is served without a handshake', () => {
+  const db = year();
+  const ask = (method, params, more) => {
+    const { body, headers } = stateless(method, params, more);
+    return answerMcp(db, body, headers, { version: '9.9.9' });
+  };
+  const found = ask('server/discover');
+  assert.equal(found.status, 200);
+  const r = found.body.result;
+  assert.equal(r.supportedVersions[0], '2026-07-28');
+  assert.ok(r.supportedVersions.includes('2025-11-25'));
+  assert.deepEqual([r.resultType, r.capabilities, r.cacheScope, r._meta[`${META}serverInfo`].version], ['complete', { tools: {} }, 'private', '9.9.9']);
+  assert.ok(r.ttlMs >= 0 && r.instructions.startsWith('Read-only access'));
+
+  const listed = ask('tools/list').body.result;
+  assert.deepEqual([listed.tools.length, listed.resultType, listed.cacheScope, Number.isInteger(listed.ttlMs)], [7, 'complete', 'private', true]);
+  const called = ask('tools/call', { name: 'get_workouts', arguments: { from: day(205), to: day(195) } });
+  assert.deepEqual([called.status, called.body.id, called.body.result.resultType, called.body.result.isError, days(called.body.result.content[0].text)], [200, 7, 'complete', false, [day(200)]]);
+  assert.equal(ask('tools/call', { name: 'get_workouts', arguments: { nope: 1 } }).body.result.isError, true);
+  assert.equal(ask('tools/call', { name: 'get_workouts' }, { headers: { 'mcp-name': `=?base64?${Buffer.from('get_workouts').toString('base64')}?=` } }).status, 200);
+
+  const failed = (answer) => [answer.status, answer.body.error.code, answer.body.id];
+  assert.deepEqual(failed(ask('tools/call', { name: 'nope' })), [200, -32602, 7]);
+  // What this version no longer has, and what this server does not offer.
+  for (const method of ['initialize', 'ping', 'resources/list', 'subscriptions/listen']) assert.deepEqual(failed(ask(method)), [404, -32601, 7], method);
+  // The headers have to say the same as the body.
+  assert.deepEqual(failed(ask('tools/list', {}, { headers: { 'mcp-method': 'tools/call' } })), [400, -32020, 7]);
+  assert.deepEqual(failed(ask('tools/list', {}, { headers: { 'mcp-method': undefined } })), [400, -32020, 7]);
+  assert.deepEqual(failed(ask('tools/list', {}, { headers: { 'mcp-protocol-version': '2025-11-25' } })), [400, -32020, 7]);
+  assert.deepEqual(failed(ask('tools/call', { name: 'get_sleep' }, { headers: { 'mcp-name': 'get_events' } })), [400, -32020, 7]);
+  assert.deepEqual(failed(ask('tools/list', {}, { meta: { [`${META}clientCapabilities`]: undefined } })), [400, -32602, 7]);
+  assert.deepEqual(failed(answerMcp(db, { jsonrpc: '2.0', id: 7, method: 'tools/list' }, { 'mcp-protocol-version': '2026-07-28' })), [400, -32602, 7]);
+  const later = ask('tools/list', {}, { meta: { [`${META}protocolVersion`]: '2027-01-01' }, headers: { 'mcp-protocol-version': '2027-01-01' } });
+  assert.deepEqual([...failed(later), later.body.error.data.requested, later.body.error.data.supported.includes('2026-07-28')], [400, -32022, 7, '2027-01-01', true]);
+  assert.deepEqual(answerMcp(db, { jsonrpc: '2.0', method: 'notifications/cancelled' }, { 'mcp-protocol-version': '2026-07-28' }), { status: 202, body: null });
+});
+
+test('a client that starts with a handshake is served as before', () => {
+  const db = year();
+  const ask = (method, params, headers = {}) => answerMcp(db, { jsonrpc: '2.0', id: 1, method, params }, headers, { version: '9.9.9' });
+  const init = ask('initialize', { protocolVersion: '2025-11-25' });
+  assert.deepEqual([init.status, init.body.result.protocolVersion, init.body.result.serverInfo.version], [200, '2025-11-25', '9.9.9']);
+  assert.equal(ask('initialize', { protocolVersion: '2026-07-28' }).body.result.protocolVersion, '2025-11-25', 'the version without a handshake is not agreed on in one');
+  for (const headers of [{}, { 'mcp-protocol-version': '2025-11-25' }, { 'mcp-protocol-version': '2025-06-18' }]) {
+    const listed = ask('tools/list', {}, headers);
+    assert.deepEqual([listed.status, listed.body.result.tools.length, 'resultType' in listed.body.result], [200, 7, false]);
+  }
+  assert.deepEqual(ask('ping').body.result, {});
+  const unknown = ask('tools/list', {}, { 'mcp-protocol-version': '1999-01-01' });
+  assert.deepEqual([unknown.status, unknown.body.error.code], [400, -32022]);
+});
+
+test('another website cannot use the session of the browser, an assistant with a key can say where it is from', async () => {
+  const db = openDb(':memory:');
+  const server = createServer(createApp({ db, auth: createAuth(db, 'test-owner-key-0123456789') }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (path, body, headers) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  try {
+    const cookie = (await post('/api/login', { key: 'test-owner-key-0123456789' })).headers.get('set-cookie').split(';')[0];
+    const { token } = await (await post('/api/tokens', { name: 'Agent', scope: 'read' }, { cookie })).json();
+    const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+    const evil = 'https://evil.example';
+    assert.equal((await post('/mcp', list, { cookie, origin: evil })).status, 403);
+    assert.equal((await post('/mcp', list, { cookie, origin: base })).status, 200);
+    assert.equal((await post('/mcp', list, { authorization: `Bearer ${token}`, origin: 'https://claude.ai' })).status, 200);
+    assert.equal((await post(`/mcp/${token}`, list, { origin: 'https://claude.ai' })).status, 200);
+    // The status and the headers of the newer version arrive over HTTP, and so does the version of the server.
+    const { body, headers } = stateless('server/discover');
+    const found = await post('/mcp', body, { ...headers, authorization: `Bearer ${token}` });
+    assert.deepEqual([found.status, (await found.json()).result._meta[`${META}serverInfo`].version], [200, VERSION]);
+    const gone = stateless('ping');
+    assert.equal((await post('/mcp', gone.body, { ...gone.headers, authorization: `Bearer ${token}` })).status, 404);
+  } finally {
+    server.close();
   }
 });
