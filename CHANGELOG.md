@@ -2,6 +2,12 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- You can read your data from a terminal: `node hale sleep`, `workouts`, `workouts stats`, `metrics steps hrv` and `events` print what an assistant gets, for the period you ask for. The read addresses of the API answer the same text with `format=text`.
+- `node hale pair` now waits until the first data from your phone is stored and says how much came in. A script can wait too, with `--wait`, and reads the progress as JSON lines with `--json --wait`.
+- `node hale agent --json` without a name answers with the MCP address and no longer creates a key.
+
 ## 3.5
 
 - The first sync from your iPhone is much faster. 100,000 readings over a 10 Mbit/s upload took 38 seconds and now take 4, and a ninth of the data goes over the line. The app reads the next part of your history while earlier parts are still being sent, three at a time, and gzips them.

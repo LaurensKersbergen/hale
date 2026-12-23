@@ -10,7 +10,8 @@
 //     the request reads ({ sleep }, { workouts } or { metrics }) and its list allows that.
 //   send(res, status, body, headers) answers with JSON (or a string as given).
 import { events, metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
-import { workoutDetail, workoutStats } from '../workouts.js';
+import { callTool } from '../mcp.js';
+import { workoutDetail, workoutStats, workoutStatsText } from '../workouts.js';
 import { forgetSource, retentionDays, retentionStatus, retentionSteps, unconfirmedNote } from '../retention.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
@@ -23,12 +24,23 @@ function args(url) {
   return a;
 }
 
+// What these routes answer with format=text, as { text }: the words of the matching MCP tool, for
+// the same query as the JSON answer. group is an old name for bucket here; get_metrics takes it
+// for averages, so it is passed on as what this route means by it.
+const TEXT = {
+  '/api/readings': (db, a) => callTool(db, 'get_metrics', { ...a, bucket: a.bucket ?? a.group }),
+  '/api/sleep': (db, a) => callTool(db, 'get_sleep', a),
+  '/api/events': (db, a) => callTool(db, 'get_events', a),
+  '/api/workouts/stats': workoutStatsText,
+};
+
 export async function handle(ctx) {
   const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin, HttpError, startJob, listJobs } = ctx;
 
   if (method === 'GET' && ['/api/metric-types', '/api/readings', '/api/sleep', '/api/sources', '/api/events', '/api/workouts/stats', '/api/workouts/detail'].includes(path)) {
     // A read key limited to a few kinds of data reads nights here, and nothing else.
     need(identify(req), 'read', path === '/api/sleep' ? { sleep: true } : null);
+    if (url.searchParams.get('format') === 'text' && Object.hasOwn(TEXT, path)) return send(res, 200, { text: TEXT[path](db, args(url)) }), true;
     if (path === '/api/events') return send(res, 200, events(db, args(url))), true;
     if (path === '/api/workouts/stats') return send(res, 200, workoutStats(db, args(url))), true;
     if (path === '/api/workouts/detail') {

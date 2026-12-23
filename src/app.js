@@ -15,7 +15,7 @@ import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { answerMcp } from './mcp.js';
+import { answerMcp, callTool } from './mcp.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -513,6 +513,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       const q = Object.fromEntries(url.searchParams);
       const { from, to } = range(db, q, 14);
       const details = q.details === 'true' || q.details === '1';
+      if (q.format === 'text') return send(res, 200, { text: callTool(db, 'get_workouts', { from, to, details }) });
       return send(res, 200, { from, to, workouts: details ? workoutsDetailed(db, from, to) : workouts(db, from, to) });
     }
 
