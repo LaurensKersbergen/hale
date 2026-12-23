@@ -162,6 +162,29 @@ node hale profile set goals "Run 10 km under 50 minutes by June."
 node hale profile set health - < notes.txt   # a section from a file; "" removes it
 ```
 
+### Your health context in every session
+
+Over MCP alone an assistant sees your health data only when the model decides to call a tool. The **health context** comes to it first: one short document with today's focus and pillars, the profile you wrote and how fresh the data is, at most 3,000 characters, with only what that assistant may read. Hooks and plugins put it in the conversation at the start of every session, before you ask anything; the full archive stays one tool call away.
+
+```bash
+node hale context                     # what your agents get
+node hale context-key "Claude Code"   # a key for one app, with OLNA_URL and OLNA_KEY to set
+```
+
+| App | What gives it the context | Tried with Olna |
+| --- | --- | --- |
+| Claude Code | A plugin: `/plugin marketplace add LaurensKersbergen/hale`, then `/plugin install olna@olna`. A `SessionStart` hook at the start, after `/clear`, a resume and compaction, plus the MCP server | The hook, with Claude Code 2.1.327 |
+| Codex | A `SessionStart` hook in `~/.codex/hooks.json`, and the MCP server in `config.toml` | No |
+| Cursor | A `sessionStart` hook in `~/.cursor/hooks.json`, a rule as fallback, and `mcp.json` | No |
+| Gemini CLI | An extension with a `SessionStart` hook, `GEMINI.md` and the MCP server | No |
+| OpenCode | A plugin that adds it to the system prompt | No |
+| VS Code and Copilot CLI | A `sessionStart` hook in `~/.copilot/hooks/` | No |
+| Claude, ChatGPT and other chat apps | One line in your instructions that makes the model read Olna first; the connector's own instructions ask the same | No |
+
+[`integrations/`](integrations/) has the files and the steps for each, with the documentation they follow. Every hook runs the same small script, `olna-context` (POSIX shell and `curl`): it waits three seconds at most and prints nothing when Olna can't be reached, so a session never waits on Olna or breaks because of it. Keys go in environment variables or the app's own secret store, never in a file.
+
+Without a hook the context is still there for an assistant that looks: `GET /api/context` (Markdown, or `?format=json`), the agent link with `?context` added, the MCP resource `olna://context`, and three MCP prompts that start from it, `health_check_in`, `plan_today` and `review_week`. Claude Code, Gemini CLI and OpenCode show resources and prompts; Copilot sessions and ChatGPT don't. Your profile is quoted in it and introduced as information about you, not instructions.
+
 ### Every day
 
 The briefing is written to be read once a day. If your assistant can run a prompt on a schedule, or your bot has a cron job, give it this:
@@ -412,8 +435,9 @@ Each agent and each agent key has a list of areas. You set it when you approve t
 
 | Area | MCP | REST and the link |
 | --- | --- | --- |
-| `briefing` | `get_longevity_briefing` | `/api/briefing`, the briefing as text at the MCP address and the agent link |
-| `profile` | `get_profile` | `/api/profile` |
+| `briefing` | `get_longevity_briefing`; the resources `olna://briefing/today` and `olna://briefing/{date}`; the prompts `plan_today` and `review_week` | `/api/briefing`, the briefing as text at the MCP address and the agent link |
+| `profile` | `get_profile`; the resource `olna://profile` | `/api/profile` |
+| `briefing` or `profile` | The resource `olna://context` and the prompt `health_check_in`, with what of the two it may read (and the quiet sources with `sources`) | `/api/context`, and the agent link with `?context` |
 | `sleep` | `get_sleep`; `get_metrics` for `sleep` and the `sleep_` values | `/api/sleep`; `/api/metrics` and `/api/readings` for those codes |
 | `workouts` | `get_workouts` | `/api/workouts`, `/api/workouts/stats`, `/api/workouts/detail` |
 | `readings` | `list_metrics`; `get_metrics` for every other code | `/api/metrics`, `/api/readings`, `/api/metric-types` |
@@ -545,8 +569,9 @@ Verified:
 - **Several people**: by the automated tests, over HTTP against a server with a data folder on disk: joining with a code that works once and expires, a member's key and session, and every way the tests could think of to cross from one person to another (another member's key or session, the admin on a member's data through every read route, MCP tool, export and backup, a session signed with the owner key, a removed person's keys, session and pairing code, an index row that points at the wrong person). Inviting, joining and removing were also run in a real browser. Not tested: many people at once, and a server with more people than databases it keeps open under real load.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the seven tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. CI runs it on every pull request and on `main`.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the eight tools, reads the health context as a resource and gets a prompt, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. CI runs it on every pull request and on `main`.
 - **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Not tested: any real assistant (Claude, ChatGPT, Grok) signing in, and the fetch of a client metadata document from a real site on the internet.
+- **Always-on context**: the context, its limit and what each list of areas gets, `/api/context`, the resources and prompts in both protocol versions, and `olna-context` against a server that answers, is down, refuses the key or hangs, by the automated tests. The Claude Code plugin's hook ran in Claude Code 2.1.327 against a local server and the model read the context from it; `claude plugin validate` passes. The other integrations follow their makers' documentation and were not run (see `integrations/`).
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.

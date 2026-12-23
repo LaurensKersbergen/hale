@@ -1,5 +1,6 @@
 import { api, state, refresh, plural, ago, dateText, page, pageHead, row, rowName, rowSub, savedMark, flash, more, lazy, bytes } from './core.js';
 import { h, icon, busy, copyField, openDialog, confirmAction, toast } from './ui.js';
+import { alwaysOnPanel } from './always-on.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { fitbitRow } from './views.js';
 
@@ -321,7 +322,9 @@ export function openPair() {
 
 export function openConnectAgent() {
   let dialog = null;
-  dialog = openDialog('Connect an agent', agentPanel({ onKey: () => (dialog.close(), openKeys('read')) }).el, { onClose: () => refresh(true).catch(() => {}) });
+  const panel = agentPanel({ onKey: () => (dialog.close(), openKeys('read')) }).el;
+  panel.append(alwaysOnPanel());
+  dialog = openDialog('Connect an agent', panel, { onClose: () => refresh(true).catch(() => {}) });
 }
 
 function openSenders() {

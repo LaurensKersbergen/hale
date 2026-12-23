@@ -1,0 +1,17 @@
+{
+  "name": "olna",
+  "version": "1.0.0",
+  "description": "Your health context from Olna in every Gemini CLI session, and Olna's read-only MCP tools for the rest.",
+  "contextFileName": "GEMINI.md",
+  "mcpServers": {
+    "olna": {
+      "httpUrl": "${OLNA_URL}/mcp",
+      "headers": { "Authorization": "Bearer ${OLNA_KEY}" },
+      "timeout": 30000
+    }
+  },
+  "settings": [
+    { "name": "Olna address", "description": "The address of your Olna server, such as https://health.example.com", "envVar": "OLNA_URL" },
+    { "name": "Olna agent key", "description": "An agent key from \"node hale context-key Gemini\".", "envVar": "OLNA_KEY", "sensitive": true }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "olna": {
+        "type": "remote",
+        "url": "{env:OLNA_URL}/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:OLNA_KEY}" }
+      }
+    }
+  }
+}

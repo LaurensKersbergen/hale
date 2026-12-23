@@ -93,14 +93,14 @@ export function setProfile(db, input, { now = Date.now() / 1000 } = {}) {
 
 const num = (n) => Number(n).toLocaleString('en-US');
 
-function targetsLine(db) {
+export function targetsLine(db) {
   const t = getTargets(db);
   const own = db.getSetting('targets', null) != null;
   return `Sleep ${num(t.sleep_hours)} hours a night, ${num(t.steps)} steps a day, ${num(t.aerobic_min_week)} minutes of exercise a week, strength training on ${num(t.strength_days_week)} days a week.${own ? '' : " These are Olna's defaults: the person has not set their own."}`;
 }
 
 // Birth year and maximum heart rate, when the person gave them for the heart rate zones.
-function numbersLine(db, now) {
+export function numbersLine(db, now) {
   const p = getNumbers(db);
   const day = localDay(now, db.getSetting('last_tz', 0));
   const parts = [];

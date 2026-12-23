@@ -22,7 +22,7 @@ export function openapi(baseUrl) {
     info: {
       title: 'Olna',
       version: '1.0.0',
-      description: "The owner's health data: a briefing on four longevity pillars (sleep, cardio, strength, recovery) and the archive of every reading behind it. Every path under /api/ also answers under /api/v1/. On a server with several people, a key reaches the data of the person who made it and nobody else's. These paths take a key as a Bearer token. An agent that signs in through OAuth uses the MCP address (/mcp) instead; its tokens are not accepted here. The person decides what each key may read, by area: briefing (/api/briefing), profile (/api/profile), sleep (/api/sleep, and the sleep_ codes in /api/metrics and /api/readings), workouts (/api/workouts and below), readings (/api/metrics, /api/readings, /api/metric-types), events (/api/events) and sources (/api/sources). Outside what it may read a key gets 403, with a reason. A read key limited to a few kinds of data (a key for a website) reads /api/metrics, /api/sleep and /api/workouts for what is on its list, and gets 403 everywhere else.",
+      description: "The owner's health data: a briefing on four longevity pillars (sleep, cardio, strength, recovery) and the archive of every reading behind it. Every path under /api/ also answers under /api/v1/. On a server with several people, a key reaches the data of the person who made it and nobody else's. These paths take a key as a Bearer token. An agent that signs in through OAuth uses the MCP address (/mcp) instead; its tokens are not accepted here. The person decides what each key may read, by area: briefing (/api/briefing), profile (/api/profile), either of the two for the health context (/api/context), sleep (/api/sleep, and the sleep_ codes in /api/metrics and /api/readings), workouts (/api/workouts and below), readings (/api/metrics, /api/readings, /api/metric-types), events (/api/events) and sources (/api/sources). Outside what it may read a key gets 403, with a reason. A read key limited to a few kinds of data (a key for a website) reads /api/metrics, /api/sleep and /api/workouts for what is on its list, and gets 403 everywhere else.",
     },
     servers: [{ url: baseUrl }],
     components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } }, schemas: {} },
@@ -138,6 +138,19 @@ export function openapi(baseUrl) {
           summary: 'Where the owner stands on the four longevity pillars (sleep, cardio, strength, recovery) against targets, with the actions that matter most today. Call this first.',
           parameters: [{ name: 'date', in: 'query', required: false, schema: { type: 'string' }, description: 'YYYY-MM-DD, defaults to today.' }],
           responses: ok('Briefing with focus actions, pillar status and a ready-to-read text version.'),
+        },
+      },
+      '/api/context': {
+        get: {
+          operationId: 'getHealthContext',
+          summary: "The health context: today's focus and pillars, the owner's health profile and how fresh the data is, in one short Markdown document. Read it at the start of every session. Holds only what the key may read: it needs the briefing or the profile area.",
+          parameters: [{ name: 'format', in: 'query', required: false, schema: { type: 'string', enum: ['json'] }, description: 'json: { text, date, areas, shortened } instead of Markdown.' }],
+          responses: {
+            200: {
+              description: 'The document, starting with "# Olna health context". With format=json: text, date (today in the owner\'s time zone), areas (what is in it: briefing, profile, sources) and shortened (the profile was cut to fit).',
+              content: { 'text/markdown': { schema: { type: 'string' } }, 'application/json': { schema: { type: 'object' } } },
+            },
+          },
         },
       },
       '/api/profile': {

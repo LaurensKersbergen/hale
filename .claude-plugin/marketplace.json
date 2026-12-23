@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "olna",
+  "description": "Olna, your own health server, in Claude Code: your health context at the start of every session, and the full archive through MCP.",
+  "owner": { "name": "Olna", "url": "https://github.com/LaurensKersbergen/hale" },
+  "plugins": [
+    {
+      "name": "olna",
+      "source": "./integrations/claude-code",
+      "description": "Adds today's focus, your health profile and how fresh the data is to every session, and connects Olna's read-only MCP tools.",
+      "category": "health",
+      "tags": ["health", "apple-health", "mcp", "context"]
+    }
+  ]
+}

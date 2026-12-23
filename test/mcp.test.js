@@ -202,7 +202,7 @@ test('a client of version 2026-07-28 is served without a handshake', () => {
   const r = found.body.result;
   assert.equal(r.supportedVersions[0], '2026-07-28');
   assert.ok(r.supportedVersions.includes('2025-11-25'));
-  assert.deepEqual([r.resultType, r.capabilities, r.cacheScope, r._meta[`${META}serverInfo`].version], ['complete', { tools: {} }, 'private', '9.9.9']);
+  assert.deepEqual([r.resultType, r.capabilities, r.cacheScope, r._meta[`${META}serverInfo`].version], ['complete', { tools: {}, resources: {}, prompts: {} }, 'private', '9.9.9']);
   assert.ok(r.ttlMs >= 0 && r.instructions.startsWith('Read-only access'));
 
   const listed = ask('tools/list').body.result;
@@ -215,7 +215,7 @@ test('a client of version 2026-07-28 is served without a handshake', () => {
   const failed = (answer) => [answer.status, answer.body.error.code, answer.body.id];
   assert.deepEqual(failed(ask('tools/call', { name: 'nope' })), [200, -32602, 7]);
   // What this version no longer has, and what this server does not offer.
-  for (const method of ['initialize', 'ping', 'resources/list', 'subscriptions/listen']) assert.deepEqual(failed(ask(method)), [404, -32601, 7], method);
+  for (const method of ['initialize', 'ping', 'resources/subscribe', 'subscriptions/listen']) assert.deepEqual(failed(ask(method)), [404, -32601, 7], method);
   // The headers have to say the same as the body.
   assert.deepEqual(failed(ask('tools/list', {}, { headers: { 'mcp-method': 'tools/call' } })), [400, -32020, 7]);
   assert.deepEqual(failed(ask('tools/list', {}, { headers: { 'mcp-method': undefined } })), [400, -32020, 7]);

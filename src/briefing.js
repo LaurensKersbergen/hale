@@ -44,7 +44,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 const SEVERITY = { off_track: 0, attention: 1, on_track: 2, info: 3, no_data: 4 };
 const FOCUS_ORDER = ['sleep', 'strength', 'cardio', 'recovery'];
-const LABEL = { on_track: 'OK', attention: 'ATTENTION', off_track: 'OFF TRACK', info: 'INFO', no_data: 'NO DATA' };
+export const LABEL = { on_track: 'OK', attention: 'ATTENTION', off_track: 'OFF TRACK', info: 'INFO', no_data: 'NO DATA' };
 
 export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const asked = requestedDay(db, date, 'date', now);
