@@ -299,7 +299,7 @@ test('a device is listed once, however many times the Health app renamed it insi
   seen(400, 'Saturation', 'unknown', '', 'sat.2');
   seen(300, 'KS Fit', 'unknown', '', 'ks');
   seen(200, 'KS Fit C2', 'unknown', '', 'ks.2');
-  seen(100, '', 'unknown', '', 'none');
+  seen(130, '', 'unknown', '', 'none');
   const text = ok(db, 'get_sources', {});
   assert.match(text, /"Watch of Sam: watch Watch7,12 \/ phone iPhone18,1 \/ watch Watch2,7; \(unnamed\); KS Fit C2; KS Fit; Saturation"/);
   // The archive keeps each of them.

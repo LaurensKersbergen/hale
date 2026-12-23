@@ -16,7 +16,7 @@ const BODY = 64 * 1024;
 const KIND = new Set(['fact', 'note']);
 
 export async function handle(ctx) {
-  const { req, res, url, path, method, send, need, identify, readJson, sameOrigin, HttpError, logWrite } = ctx;
+  const { req, res, url, path, method, send, need, identify, readJson, sameOrigin, HttpError, logWrite, settle } = ctx;
   const one = /^\/api\/memories\/(\d{1,12})(\/restore)?$/.exec(path);
   if (path !== '/api/memories' && !one) return false;
 
@@ -72,6 +72,8 @@ export async function handle(ctx) {
 
   if (!one) throw new HttpError(404, 'Not found.');
   const id = Number(one[1]);
+  // Without a body to read these wait here for a send that is being stored (app.js settle).
+  if (method === 'DELETE' || method === 'POST') await settle();
   if (method === 'DELETE' && !one[2]) {
     if (url.searchParams.get('permanently') === '1') {
       // At once and for good is the person's call only: an agent's forget can always be undone.

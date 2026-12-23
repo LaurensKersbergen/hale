@@ -339,7 +339,7 @@ tailscale funnel --bg 4319    # gives a fixed address: https://<machine>.<tailne
 
 Open Olna through that address and pair from there.
 
-**On Railway.** One service and one volume; [`docs/railway.md`](docs/railway.md) has the steps, how a version goes live by tagging it, and a script that pulls a backup to your own computer every night. Railway's Hobby plan does not back up volumes, so do not skip that last part.
+**On Railway.** One service and one volume; [`docs/railway.md`](docs/railway.md) has the steps, how a version goes live by tagging it, and a script that pulls a backup to your own computer every night. Railway's Hobby plan does not back up volumes, so do not skip that last part. A service with a volume is briefly unreachable at every deploy; the phone keeps its data and tries again, and [Deploys](docs/railway.md#deploys-the-moment-without-an-answer) says what agents see and what to set so the gap stays short.
 
 **At any other host.** Anything that runs a Docker image with a disk works:
 
@@ -380,6 +380,8 @@ The same is under *Settings › People* on the web page, for the admin only.
 **People who were here before 3.0.** Whoever has no record of consent is asked once, after signing in, as soon as the server has more than one person. The admin of a server with nobody else on it is not asked. Set `HOSTED=1` when you run Olna as a service for others: everyone is then asked, also on a server with one person. With `HOSTED=1` nobody can join while `docs/privacy.md` is missing or still has a `[DECISION` marker, and `node hale health` tells the admin so.
 
 **Until someone who is asked has agreed, the server holds off for them.** It answers 403 with the reason to their phone and send links (the phone keeps its data and sends it after they agree), to their agents (REST, MCP and the screen that approves an agent), and to making a key, a pairing code or a Fitbit connection; the hourly Fitbit fetch skips them. What stays open: signing in and out, the consent screen, export and backup, removing data, keys, connections and the account, and for the admin the list of people and the health report. For the admin this starts the moment a second person joins: sign in and agree once, or your own phone is refused until you do.
+
+**Many people at the same time.** What phones send is stored in processes of their own, one for each processor but one (`INGEST_WORKERS`), so a phone that sends years of history doesn't keep the others waiting. New data goes ahead of history. When more comes in than the server can store, it answers `503` with `Retry-After`, and the app comes back at that moment. On a Mac with 10 processors, 1,000 phones that all started at once, with 15,000 readings each, were done in 50 seconds and nothing was lost; with one of these processes and 5,000 readings each it took 82 seconds. To measure your own server, run `node scripts/measure-load.mjs` on a computer like it. Count on about half a gigabyte of disk for every million readings, original payloads included. All of this runs on one server: a data folder can't be shared by two.
 
 **Keeping watch.** [`scripts/watch.sh`](scripts/watch.sh) checks a server from outside, from cron; [`docs/launch/monitoring.md`](docs/launch/monitoring.md) shows how.
 
@@ -553,7 +555,8 @@ All optional.
 | `MASTER_KEY_PREVIOUS` | none | the key being replaced; set it for one start and stored credentials are re-encrypted |
 | `HALE_USER` | `default` | which database file is the admin's; any other name lives in `data/users/<name>/hale.db` |
 | `TRUST_PROXY` | on when running on Railway, otherwise off | `1` when the server runs behind a proxy (a tunnel, a reverse proxy): the caller's address is then read from `X-Forwarded-For`, and `X-Forwarded-Proto` is believed. `0` turns it off, also on Railway. When it is off both headers are ignored |
-| `MAX_OPEN_DATABASES` | `16` | how many people's databases stay open at once; the one unused longest is closed first |
+| `MAX_OPEN_DATABASES` | `512` | how many people's databases stay open at once; the one unused longest is closed first. One that is open and unused takes about 0.35 MB of memory |
+| `INGEST_WORKERS` | one less than the number of processors, 1 to 8, and no more than fit in half of the memory | how many processes store what phones and other sources send. They start when there is work, and take up to about 250 MB each while busy. `0` stores in the server itself, and everyone waits meanwhile |
 | `PUBLIC_URL` | from `RAILWAY_PUBLIC_DOMAIN` on Railway; otherwise taken from the request | the address the server is reachable on from outside. Set it on every server that is not on your own computer or local network, and on every server behind a proxy: without it agents cannot sign in there, and the server says so when it starts |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
 | `HOSTED` | none | `1` when you run Olna as a service for other people: everyone is asked for consent, nobody can join while the privacy statement is missing or has open decisions, and the admin's health report says so |
@@ -586,6 +589,7 @@ hale.js              the commands: the web page's functions for a terminal or a 
 src/db.js            the schema, and carrying an older database over
 src/registry.js      every kind of reading Olna knows by name, with its unit
 src/ingest.js        reads what the app, the export and any other source send
+src/sends.js         hands sends to processes of their own (src/send-worker.js), and says when it is too busy
 src/archive.js       sources, stored payloads, the delivery log, export and backup
 src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
@@ -621,6 +625,7 @@ For Codex or Claude, share the whole folder and start with [AGENTS.md](docs/basi
 Verified:
 
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read. They also cover what was set up under the project's earlier name, Vitals: keys that start with `vt_` stay valid, and a data folder that holds `vitals.db` is carried over.
+- **Starting and stopping**: by the automated tests, with the real server as a separate process: it answers `/healthz` while it opens its databases and `503` with `Retry-After` to everything else (a JSON-RPC error over MCP), upgrades the databases in a worker before it serves from them, and on `SIGTERM` finishes a send that is under way, closes its databases and ends with 0. Timed by hand on a database of 3.3 million readings: see [Deploys](docs/railway.md#deploys-the-moment-without-an-answer).
 - **Several people**: by the automated tests, over HTTP against a server with a data folder on disk: joining with a code that works once and expires, a member's key and session, and every way the tests could think of to cross from one person to another (another member's key or session, the admin on a member's data through every read route, MCP tool, export and backup, a session signed with the owner key, a removed person's keys, session and pairing code, an index row that points at the wrong person). Inviting, joining and removing were also run in a real browser. Not tested: many people at once, and a server with more people than databases it keeps open under real load.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
@@ -629,19 +634,20 @@ Verified:
 - **Always-on context**: the context, its limit and what each list of areas gets, `/api/context`, the resources and prompts in both protocol versions, and `olna-context` against a server that answers, is down, refuses the key or hangs, by the automated tests. The Claude Code plugin's hook ran in Claude Code 2.1.327 against a local server and the model read the context from it; `claude plugin validate` passes. The other integrations follow their makers' documentation and were not run (see `integrations/`).
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
+- **iPhone app, in the simulator**: on iOS 27.3 the app was paired through its link, given all recorded data on the Health permission screen, and sent the simulator's own Apple Health database, filled with 100,000 made-up readings of three kinds, to a server. All of them arrived. This was done by hand and is not part of CI. Hourly totals, sleep, workouts and background wake-ups were not part of it.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
-- **Docker**: CI builds the image and starts it as a host does, as root with a disk owned by root (`scripts/docker-check.sh`): the server comes up, runs as the user `node`, owns its data, and refuses a weak owner key. Giving up root's rights is also covered by a test outside Docker.
+- **Docker**: CI builds the image and starts it as a host does, as root with a disk owned by root (`scripts/docker-check.sh`): the server comes up, runs as the user `node`, owns its data, stops with status 0 on `SIGTERM`, and refuses a weak owner key. Giving up root's rights is also covered by a test outside Docker.
 - **The archive**: by the automated tests: readings of any kind, provenance, deletions, provider values kept apart, stored payloads, the delivery log, export, backup and restore, encrypted credentials and replacing the master key. A database from before the archive is carried over in a test, and the briefing was compared before and after on 120 days of sample data, on a fresh and on a carried-over database: identical.
 - **Consent, the papers and removal on disk**: by the automated tests: a join without the tick is refused and the record of consent is kept, `/privacy`, `/terms` and `/security` are served and never pass on a tag or a `javascript:` link from their file, a person who has not agreed is refused by the server and can still export and leave, removed readings, names and keys are gone from the bytes of the database files and their logs while the server runs, and the copy from before an upgrade goes 14 days after the upgrade. The join screen, the consent screen and the screen before Google were driven in a real browser.
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
-- **The iPhone app has not been run, neither on an iPhone nor in the simulator.** It builds, but its screens have never been seen, and it has not read from a real Apple Health database.
+- **The iPhone app has not been run on an iPhone.** In the simulator it has: see above. How fast a real phone reads years of Watch data from Apple Health, and sends it, has not been measured.
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
-- **Railway.** `railway.json` and `docs/railway.md` follow Railway's documentation; no deploy was made. What is known to break a first deploy there is handled: the Dockerfile has no `VOLUME` line, the server takes a disk mounted as root without running as root, and it refuses to start without a volume.
+- **Railway.** `railway.json` and `docs/railway.md` follow Railway's documentation; no deploy was made from the development environment. Olna's own part of the gap during a deploy was measured locally (about 0.15 seconds to the first answer, a few milliseconds to stop); Railway's part, stopping the old container and moving the volume, was not. What is known to break a first deploy there is handled: the Dockerfile has no `VOLUME` line, the server takes a disk mounted as root without running as root, and it refuses to start without a volume.
 
 ## License
 

@@ -8,6 +8,9 @@
 #   ALERT_URL=https://...    gets that line as a POST with a plain text body. The address
 #                            is handed to curl on standard input, not on its command line
 #   WATCH_TIMEOUT=20         seconds to wait for each answer
+#   WATCH_GRACE=90           seconds to wait before asking /healthz a second time. A deploy
+#                            leaves the server without an answer for a moment; that is not
+#                            worth an alert. 0 reports the first failure
 # The line never holds the key or a health value: /api/health reports counts and times only.
 set -u
 
@@ -15,6 +18,7 @@ url="${HALE_URL:-}"
 key="${OWNER_KEY:-}"
 alert="${ALERT_URL:-}"
 timeout="${WATCH_TIMEOUT:-20}"
+grace="${WATCH_GRACE:-90}"
 
 problem() {
   line="Olna at ${url:-an unknown address}: $2"
@@ -52,9 +56,17 @@ get() {
 status_of() { printf '%s\n' "$1" | tail -n 1; }
 body_of() { printf '%s\n' "$1" | sed '$d'; }
 
-# 1. Is the server up?
-answer="$(get "$url/healthz")"
-status="$(status_of "$answer")"
+# 1. Is the server up? A server that is being deployed answers again within a minute or two,
+# so a failed answer is asked again once before it counts. While it starts it answers ok too.
+healthz() {
+  answer="$(get "$url/healthz")"
+  status="$(status_of "$answer")"
+  [ "$status" = 200 ] && case "$(body_of "$answer")" in *'"ok":true'*) true ;; *) false ;; esac
+}
+if ! healthz && [ "$grace" -gt 0 ] 2>/dev/null; then
+  sleep "$grace"
+  healthz || true
+fi
 case "$status" in
   200) ;;
   000 | '') problem 1 "no answer from /healthz within $timeout seconds." ;;

@@ -25,6 +25,25 @@ What you can do with each version of Olna, newest first. The history of the repo
 - You see and undo everything an assistant saved. *Settings › Profile* lists every memory with who saved it, with *Forget*, *Restore* and *Delete*. *Connections › Activity* shows each change with *Undo*. `node hale memories [words]`, `node hale forget <id>`, `node hale restore <id>` and `node hale undo <activity id>` do the same from the terminal. What is forgotten is removed for good after 30 days.
 - Olna refuses a memory that looks like a key or a password, is longer than 1,000 characters or more than one line, and more than 100 changes by one assistant in a day. It keeps at most 2,000 memories.
 - Apps without MCP use `GET` and `POST /api/memories`, `DELETE /api/memories/<id>`, `POST /api/memories/<id>/restore` and `PUT /api/profile`; the OpenAPI document has them. Memories are in your export and go with *Delete all health data* and with your account.
+- *Today* and *Data* open at once in a large archive. With three million readings the page kept the server busy for nearly five seconds every time it looked for something new, and nobody else got an answer meanwhile; now that takes a few milliseconds. The first start of this version counts your readings once, about a second for every million.
+- The page opens faster on a slow connection: a first visit takes about a third less time, and coming back loads 17 KB where it was 301. Files and answers go over the line compressed, for apps and assistants too, and a file your browser already has is not sent again.
+- An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.
+- A deploy no longer looks like a failure on your iPhone. When the server cannot be reached for a moment, the app keeps what it has not sent, tries again after 30 seconds, 2 minutes and 10 minutes, and says nothing. Only when the server has been away for more than 15 minutes does it say so, and that your data is kept. Other refusals are shown as before.
+- The server answers within a fraction of a second of starting, also when a new version has to upgrade a large database first. Until it is ready it says "starting" with a time to try again (`503` with `Retry-After`), and an agent gets an MCP error it can read, instead of no answer.
+- On `SIGTERM` the server takes no new requests, finishes the ones under way for up to 8 seconds (a send that was coming in is stored), lets the processes that store sends finish and close, closes its databases and stops.
+- On Railway, set *Draining time* to 10 seconds; Railway gives none by default. Railway no longer reads `railway.json` for a new service, so [railway.md](docs/railway.md) lists the settings to make by hand, and what the phone and agents see during a deploy.
+- `scripts/watch.sh` asks a second time, after 90 seconds, before it reports that the server is down, so a deploy does not set off an alert. This repository runs it every 15 minutes once you set the variable `HALE_URL` ([monitoring](docs/launch/monitoring.md)).
+
+## 3.5
+
+- The first sync from your iPhone is much faster. 100,000 readings over a 10 Mbit/s upload took 38 seconds and now take 4, and a ninth of the data goes over the line. The app reads the next part of your history while earlier parts are still being sent, three at a time, and gzips them.
+- The screen stays on while your history is being sent, so the phone no longer locks itself halfway and stops. A request that gets lost, or that finds the server restarting, is sent again instead of ending the sync.
+- The server stores a large send about 1.7 times as fast.
+- Many people can send at the same time. Sends are stored next to the server instead of in it, so opening the page or asking your assistant no longer waits for someone else's history, and what is new today goes ahead of it. 1,000 phones that started at once, with 15,000 readings each, were done in 50 seconds on a Mac with 10 processors.
+- A server with too much to do says when to come back, and the app does, instead of ending the sync with an error.
+- In an archive with a million readings, storing more history takes less than half of the time it did. This goes for a new archive, and for one you emptied; an archive you already have keeps working as it is.
+- For whoever runs a server: `INGEST_WORKERS` sets how many processes store sends, `MAX_OPEN_DATABASES` is now 512, and `scripts/measure-load.mjs` measures what a computer can take. See the [README](README.md#several-people-on-one-server).
+- A send to `/ingest` may be gzipped, from any source: see the [data model](docs/data-model.md). Update the server and the app in either order: an app sends plain JSON to a server that does not say it takes gzip.
 
 ## 3.4
 

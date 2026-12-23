@@ -72,7 +72,7 @@ function olderLeftOut(what, rows, shown, dayOf) {
 
 export function metricTypes(db) {
   const providers = new Map();
-  for (const r of db.all('SELECT g.metric, so.provider FROM (SELECT DISTINCT metric, source_id FROM samples) AS g LEFT JOIN sources so ON so.id = g.source_id')) {
+  for (const r of db.all('SELECT c.metric, so.provider FROM reading_counts c LEFT JOIN sources so ON so.id = c.source_id')) {
     if (!providers.has(r.metric)) providers.set(r.metric, new Set());
     providers.get(r.metric).add(r.provider || 'unknown');
   }

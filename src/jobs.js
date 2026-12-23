@@ -11,6 +11,8 @@
 //
 // A job that is asked for again while it still waits is not stacked: the waiting one takes
 // the new work and keeps its place. Thirty profile changes in a row are one recount, not thirty.
+import { takeTurn } from './turns.js';
+
 const jobs = [];
 // How many jobs are remembered for one person.
 const KEEP = 20;
@@ -18,8 +20,9 @@ const open = (job) => job.status === 'running' || job.status === 'waiting';
 // The end of each person's queue, by owner.
 const queues = new Map();
 
-// owner says whose data a job works on, on a server with several people.
-export function startJob(name, steps, { total = null, owner = null } = {}) {
+// owner says whose data a job works on, on a server with several people. db is the database it
+// writes to: every slice then waits until no send is being stored in it.
+export function startJob(name, steps, { total = null, owner = null, db = null } = {}) {
   const waiting = jobs.find((j) => j.status === 'waiting' && j.name === name && j.owner === owner);
   if (waiting) {
     waiting.steps = steps;
@@ -43,8 +46,17 @@ export function startJob(name, steps, { total = null, owner = null } = {}) {
     try {
       const work = job.steps;
       job.steps = null;
-      for (const step of work) {
-        if (typeof step === 'number') job.done += step;
+      const slices = work[Symbol.iterator]();
+      for (;;) {
+        const done = db ? await takeTurn(db) : null;
+        let slice;
+        try {
+          slice = slices.next();
+        } finally {
+          done?.();
+        }
+        if (slice.done) break;
+        if (typeof slice.value === 'number') job.done += slice.value;
         await new Promise((r) => setImmediate(r));
       }
       job.status = 'done';
