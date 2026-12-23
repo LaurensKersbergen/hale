@@ -9,6 +9,22 @@ What you can do with each version of Olna, newest first. The history of the repo
 - The server stores a large send about 1.7 times as fast. An open database can use up to 32 MB of memory for it, where it was 2 MB.
 - A send to `/ingest` may be gzipped, from any source: see the [data model](docs/data-model.md). Update the server and the app in either order: an app sends plain JSON to a server that does not say it takes gzip.
 
+## 3.3
+
+For an assistant that reads your data over MCP:
+
+- It gets the period it asks for, or an error that says what to change. `get_workouts` and `get_events` take `from` and `to` like the other tools. They used to ignore them, so a question about a week in November was answered with the last two weeks. An argument a tool does not know, a number of days it cannot read, and a briefing for a day that has yet to come are refused.
+- An answer fits in a conversation: at most about 48,000 characters. A longer one is cut, says so, and says how to go on.
+- Trends over years of heart rate work by day, week and month, and are faster. More than 400,000 readings used to be refused.
+- Answers explain themselves: the units are always there, a week or month says whether it is a total or an average, stages of sleep have their names, and "no data" says whether there is any at another time.
+- Assistants that speak the newest version of MCP, 2026-07-28, are served in it. Older ones connect as before. A version the server does not know is refused with the ones it does.
+- Another website cannot use your signed-in browser to read through the MCP address.
+
+## 3.2
+
+- A website or an app that shows a few kinds of data can have a read key for just those: `node hale read-key Website sleep,workouts,hrv,resting_hr`. It reads them through `/api/metrics`, `/api/sleep` and `/api/workouts` and gets `403` everywhere else, MCP and the briefing included. *Connections* shows what each such key may read, and `node hale status` lists it under Readers.
+- Sign-in, joining and pairing each ask one thing. Sign in is one field; joining with a code, a lost key and where the owner key is kept are behind *No key?*. An invitation link asks only for a name. Pairing leads with the code, with help one tap away.
+
 ## 3.1
 
 Olna (formerly Hale) has a new name. The mark and app icon stay the same. Keep your existing server address, data folder, pairing links and `node hale` commands.

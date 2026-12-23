@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS tokens (
   scope     TEXT NOT NULL CHECK (scope IN ('read', 'write')),
   hash      TEXT NOT NULL UNIQUE,
   created   INTEGER NOT NULL,
-  last_used INTEGER
+  last_used INTEGER,
+  limited_to TEXT                    -- a read key for one use: JSON list of what it may read; NULL reads everything
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -235,6 +236,7 @@ function migrate(db, from) {
   add('workouts', 'source_id', 'INTEGER NOT NULL DEFAULT 0');
   add('workouts', 'external_id', 'TEXT');
   add('workouts', 'details', "TEXT NOT NULL DEFAULT '{}'");
+  add('tokens', 'limited_to', 'TEXT');
   // The provider became part of the key of a reading. SQLite cannot change a key in place,
   // so the table is rebuilt once; readings from before keep an empty provider and are
   // adopted by the provider that sends them again.

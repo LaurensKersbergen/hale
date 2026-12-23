@@ -35,6 +35,9 @@
   --page-width: 44rem;
   --flow-width: 22rem;
   --measure: 65ch;
+
+  /* How long a start may take before the mark says it is still going. */
+  --slow-start: 400ms;
 }
 
 /* Asked for more contrast: second-tier text and every line step up. */
@@ -194,7 +197,10 @@ main:focus {
 
 .boot img {
   border-radius: var(--ui-radius-control);
-  animation: breathe 1.6s var(--ui-ease) infinite alternate;
+  opacity: 0;
+  animation:
+    appear var(--ui-duration-base) var(--ui-ease) var(--slow-start) forwards,
+    breathe 1.6s var(--ui-ease) calc(var(--slow-start) + var(--ui-duration-base)) infinite alternate;
 }
 
 /* ---------------------------------------------------------------- buttons */
@@ -221,6 +227,8 @@ main:focus {
   touch-action: manipulation;
   transition:
     background-color var(--ui-duration-fast) var(--ui-ease),
+    color var(--ui-duration-fast) var(--ui-ease),
+    box-shadow var(--ui-duration-fast) var(--ui-ease),
     opacity var(--ui-duration-fast) var(--ui-ease),
     scale var(--ui-duration-fast) var(--ui-ease);
 }
@@ -755,12 +763,10 @@ input.switch:checked::before {
 }
 
 .legal {
-  color: var(--ui-ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
   font-size: var(--text-control-sm);
-}
-
-.legal a {
-  color: inherit;
 }
 
 .crumb {
@@ -1752,6 +1758,29 @@ svg.spark polyline {
   padding: clamp(var(--space-6), 14vh, 8rem) var(--space-5) var(--space-6);
 }
 
+/* A short screen sits near the middle; one to read starts near the top. */
+.flow:not(.flow-wide) {
+  padding-top: clamp(var(--space-6), 28vh, 18rem);
+}
+
+/* The steps of the first setup and what has to be read are taller. */
+.flow.onboarding,
+.flow.flow-wide {
+  padding-top: clamp(var(--space-6), 11vh, 8rem);
+}
+
+/* Fields and the button of a step are as tall as the one-field step. */
+.flow .field > input,
+.flow .btn-block {
+  height: 3.25rem;
+  border-radius: var(--ui-radius-card);
+  font-size: 1rem;
+}
+
+.flow .field > input {
+  padding-inline: var(--space-4);
+}
+
 .flow-wide {
   max-width: calc(30rem + 2 * var(--space-5));
 }
@@ -1763,8 +1792,84 @@ svg.spark polyline {
   outline: none;
 }
 
-.flow-mark {
+.flow-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-bottom: var(--space-2);
+}
+
+/* A new step moves into place under the mark, which stays where it is. */
+@media (prefers-reduced-motion: no-preference) {
+  .flow > :not(.flow-top, .legal) {
+    animation: rise var(--ui-duration-base) var(--ui-ease) both;
+  }
+}
+
+/* The key and the arrow that sends it are one field. */
+.arrow-form {
+  gap: var(--space-3);
+}
+
+.arrow-field {
+  display: flex;
+  align-items: center;
+  height: 3.25rem;
+  padding-right: 3px;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface);
+  transition:
+    border-color var(--ui-duration-fast) var(--ui-ease),
+    box-shadow var(--ui-duration-fast) var(--ui-ease);
+}
+
+.flow .arrow-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  font-size: 1rem;
+}
+
+.arrow-field input::placeholder {
+  opacity: 1;
+}
+
+.arrow-field:has(input:focus-visible) {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-accent) 22%, transparent);
+}
+
+.arrow-field:has(input[aria-invalid="true"]) {
+  border-color: var(--ui-danger);
+}
+
+.arrow-field:has(input[aria-invalid="true"]:focus-visible) {
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-danger) 18%, transparent);
+}
+
+.arrow-go {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+
+/* The error and the way out share a line, so nothing moves when a key is wrong. */
+.arrow-under {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  font-size: var(--text-control-sm);
+}
+
+.arrow-under .link {
+  flex: none;
+  margin-left: auto;
 }
 
 .flow-lead {
@@ -1791,8 +1896,25 @@ svg.spark polyline {
   font-size: var(--text-control-sm);
 }
 
-.flow-links .link {
+.flow-links .link,
+.arrow-under .link,
+.caption > .link,
+.legal a {
   color: var(--ui-ink-2);
+  text-decoration-color: transparent;
+  transition:
+    color var(--ui-duration-fast) var(--ui-ease),
+    text-decoration-color var(--ui-duration-fast) var(--ui-ease);
+}
+
+@media (hover: hover) {
+  .flow-links .link:hover,
+  .arrow-under .link:hover,
+  .caption > .link:hover,
+  .legal a:hover {
+    color: var(--ui-ink);
+    text-decoration-color: currentColor;
+  }
 }
 
 .flow-actions,
@@ -1886,66 +2008,67 @@ svg.spark polyline {
   font-size: var(--text-control);
 }
 
-.steps {
+.pair {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  counter-reset: step;
-  line-height: 1.5;
+  gap: var(--space-4);
 }
 
-.steps li {
+.pair-stage {
   position: relative;
-  padding-left: 1.75rem;
-  counter-increment: step;
-}
-
-.steps li::before {
-  content: counter(step);
-  position: absolute;
-  top: 0.125rem;
-  left: 0;
   display: grid;
   place-items: center;
-  width: 1.125rem;
-  height: 1.125rem;
-  border-radius: 50%;
+  padding: var(--space-5);
+  border-radius: var(--ui-radius-card);
   background: var(--ui-fill);
-  color: var(--ui-ink-2);
-  font-size: var(--text-tiny);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
-.pair {
+/* Paired: the code steps back and a tick takes its place. It happens once. */
+.pair-done {
+  position: absolute;
   display: grid;
-  grid-template-columns: 10.5rem minmax(0, 1fr);
-  gap: var(--space-5);
-  align-items: start;
+  place-items: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 50%;
+  background: var(--ui-strong);
+  color: var(--ui-on-strong);
+  opacity: 0;
+  scale: 0.9;
+  transition:
+    opacity var(--ui-duration-slow) var(--ui-ease),
+    scale var(--ui-duration-slow) var(--ui-ease);
 }
 
-.pair.is-phone {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+.pair-stage.is-done .pair-done {
+  opacity: 1;
+  scale: 1;
 }
 
-.pair-text {
+.pair-state {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.pair-more {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
+}
+
+.pair-more > details[open] {
+  padding-bottom: var(--space-3);
 }
 
 .qr {
   display: grid;
   place-items: center;
   aspect-ratio: 1;
-  width: 100%;
-  max-width: 12rem;
-  padding: var(--space-3);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+  width: 12rem;
+  max-width: 100%;
+  padding: var(--space-2);
+  border-radius: var(--ui-radius-control);
   /* A code is read by a camera: always dark on white. */
   background: white;
   transition: opacity var(--ui-duration-base) var(--ui-ease);
@@ -1958,8 +2081,8 @@ svg.spark polyline {
   shape-rendering: crispEdges;
 }
 
-.qr.is-done {
-  opacity: 0.25;
+.pair-stage.is-done .qr {
+  opacity: 0.2;
 }
 
 .live {
@@ -2004,7 +2127,21 @@ svg.spark polyline {
 
 .onboarding .flow-actions {
   justify-content: space-between;
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.onboarding .flow-actions .btn-primary:only-child {
+  margin-left: auto;
+}
+
+/* A button without a surface lines its text up with the column. */
+.onboarding .flow-actions .btn-quiet {
+  margin-left: calc(var(--space-4) * -1);
+}
+
+.onboarding .pair,
+.onboarding .agent {
+  margin-top: var(--space-2);
 }
 
 .disclosure {
@@ -2437,9 +2574,11 @@ input.command-input:focus-visible {
     align-items: center;
   }
 
-  input.switch {
+  input.switch,
+  .row input.switch {
     width: 2.75rem;
     height: 1.75rem;
+    min-height: 0;
   }
 
   input.switch::before {
@@ -2454,6 +2593,16 @@ input.command-input:focus-visible {
   }
 
   .link {
+    min-height: 2.75rem;
+  }
+
+  .arrow-under {
+    margin-top: calc(var(--space-3) * -1);
+  }
+
+  .legal a {
+    display: inline-flex;
+    align-items: center;
     min-height: 2.75rem;
   }
 }
@@ -2625,8 +2774,17 @@ input.command-input:focus-visible {
     min-height: 2.75rem;
   }
 
-  .flow {
+  .flow:not(.flow-wide) {
+    padding-top: clamp(var(--space-6), 16vh, 9rem);
+  }
+
+  .flow.onboarding,
+  .flow.flow-wide {
     padding-top: var(--space-6);
+  }
+
+  .onboarding .flow-actions .btn-quiet {
+    margin-left: 0;
   }
 
   /* The button that moves on sits where a thumb reaches. */
@@ -2634,14 +2792,6 @@ input.command-input:focus-visible {
   .dialog-actions .btn,
   .dialog-foot .btn {
     flex: 1;
-  }
-
-  .pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .pair .qr {
-    justify-self: center;
   }
 
   /* Dialogs come up from the bottom as sheets. */
@@ -2694,6 +2844,13 @@ input.command-input:focus-visible {
   from {
     opacity: 0;
     translate: 0 0.25rem;
+  }
+}
+
+/* The mark of a slow start: a quick one never shows it. */
+@keyframes appear {
+  to {
+    opacity: 1;
   }
 }
 

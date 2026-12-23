@@ -78,7 +78,7 @@ export const hasData = () => state.status.coverage.length > 0 || state.status.wo
 // The privacy statement, the terms and the security page are pages of this server. They open
 // next to this one, so a half-filled form is not lost.
 export const paper = (href, label) => h('a', { href, target: '_blank', rel: 'noopener' }, label);
-export const legalLinks = () => h('p', { cls: 'legal' }, paper('/privacy', 'Privacy statement'), ' · ', paper('/terms', 'Terms'), ' · ', paper('/security', 'Security'));
+export const legalLinks = () => h('p', { cls: 'legal' }, paper('/privacy', 'Privacy'), paper('/terms', 'Terms'), paper('/security', 'Security'));
 
 // The bar at the top of a page: its title, and at most a status or one action.
 export const pageHead = (title, ...more) => h('header', { cls: 'page-head' }, typeof title === 'string' ? h('h1', {}, title) : title, ...more);
@@ -115,6 +115,6 @@ export function flash(el, text, bad = false) {
 export const more = (label, ...body) => h('details', { cls: 'more' }, h('summary', {}, label), h('div', { cls: 'more-body' }, ...body));
 
 // Shown with the tick box that ends agent keys, send keys and connected agents with the key.
-export const END_AGENTS_WHY = 'If someone else may have signed in as you, they can have made a key or connected an agent that keeps working after your key is replaced. This ends them all. Your phone and your agents have to be connected again.';
+export const END_AGENTS_WHY = 'Ends anything someone else may have added. You connect your phone and agents again afterwards.';
 // What the server ended, as a sentence, or nothing when it was not asked to.
 export const endedText = (ended) => (ended ? ` ${ended.keys} ${ended.keys === 1 ? 'key' : 'keys'} and ${ended.agents} connected ${ended.agents === 1 ? 'agent' : 'agents'} were ended.` : '');

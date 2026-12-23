@@ -108,17 +108,20 @@ export function createAuth(db, ownerKey) {
       return true;
     },
 
-    // Tokens are shown once; only their hash is stored.
-    createToken(name, scope) {
+    // Tokens are shown once; only their hash is stored. A read key can be limited to a few
+    // kinds of data (limitedTo, see LIMITS); such a key reads those through the REST API only.
+    createToken(name, scope, { limitedTo = null } = {}) {
       if (scope !== 'read' && scope !== 'write') throw new Error('scope must be "read" or "write"');
+      const limits = limitedTo == null ? null : checkLimits(limitedTo);
+      if (limits && scope !== 'read') throw new Error('Only a read key can be limited.');
       const token = `hale_${scope === 'read' ? 'r' : 'w'}_${randomBytes(32).toString('base64url')}`;
-      const cleanName = (typeof name === 'string' ? name : '').trim().slice(0, 40) || (scope === 'read' ? 'agent' : 'iPhone');
-      const info = db.run('INSERT INTO tokens (name, scope, hash, created) VALUES (?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000));
-      return { id: Number(info.lastInsertRowid), name: cleanName, scope, token };
+      const cleanName = (typeof name === 'string' ? name : '').trim().slice(0, 40) || (scope === 'read' ? (limits ? 'website' : 'agent') : 'iPhone');
+      const info = db.run('INSERT INTO tokens (name, scope, hash, created, limited_to) VALUES (?, ?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000), limits && JSON.stringify(limits));
+      return { id: Number(info.lastInsertRowid), name: cleanName, scope, ...(limits ? { limited_to: limits } : {}), token };
     },
 
     listTokens() {
-      return db.all('SELECT id, name, scope, created, last_used FROM tokens ORDER BY id');
+      return db.all('SELECT id, name, scope, created, last_used, limited_to FROM tokens ORDER BY id').map(withLimits);
     },
 
     revokeToken(id) {
@@ -129,16 +132,48 @@ export function createAuth(db, ownerKey) {
       return Number(db.run('DELETE FROM tokens').changes);
     },
 
-    // Returns { id, name, scope } for a valid token, otherwise null.
+    // Returns { id, name, scope } for a valid token, with limited_to for a limited read key,
+    // otherwise null.
     checkToken(token) {
       if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
-      const row = db.get('SELECT id, name, scope, last_used FROM tokens WHERE hash = ?', sha256(token));
+      const row = db.get('SELECT id, name, scope, last_used, limited_to FROM tokens WHERE hash = ?', sha256(token));
       if (!row) return null;
       const now = Math.floor(Date.now() / 1000);
       if (!row.last_used || now - row.last_used > 60) db.run('UPDATE tokens SET last_used = ? WHERE id = ?', now, row.id);
-      return { id: row.id, name: row.name, scope: row.scope };
+      const { limited_to } = withLimits(row);
+      return { id: row.id, name: row.name, scope: row.scope, ...(limited_to ? { limited_to } : {}) };
     },
   };
+}
+
+// What a limited read key can be given: nights of sleep (/api/sleep, and the sleep_ day values
+// in /api/metrics), workouts (/api/workouts, with details), and day values of named kinds of
+// readings (/api/metrics). Nothing else: no MCP, no briefing, no events, no single readings.
+export const LIMIT_AREAS = ['sleep', 'workouts'];
+const LIMIT_RE = /^[a-z][a-z0-9_]{1,62}$/;
+const MAX_LIMITS = 24;
+
+export function checkLimits(list) {
+  const items = typeof list === 'string' ? list.split(',') : list;
+  if (!Array.isArray(items)) throw new Error('limited_to must be a list, such as ["sleep", "workouts", "hrv"].');
+  const clean = [...new Set(items.map((x) => (typeof x === 'string' ? x.trim().toLowerCase() : '')).filter(Boolean))];
+  if (clean.length === 0) throw new Error('limited_to needs at least one item: sleep, workouts or the code of a kind of reading.');
+  if (clean.length > MAX_LIMITS) throw new Error(`limited_to takes at most ${MAX_LIMITS} items.`);
+  const wrong = clean.find((x) => !LIMIT_RE.test(x));
+  if (wrong) throw new Error(`"${wrong.slice(0, 40)}" is not sleep, workouts or the code of a kind of reading.`);
+  return clean;
+}
+
+function withLimits(row) {
+  const { limited_to, ...rest } = row;
+  let list = null;
+  try {
+    list = limited_to ? JSON.parse(limited_to) : null;
+  } catch {
+    // A damaged list limits the key to nothing rather than to everything.
+    list = [];
+  }
+  return { ...rest, ...(list ? { limited_to: list } : {}) };
 }
 
 // Characters that do not show, or that change the direction of the text around them: control

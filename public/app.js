@@ -74,9 +74,19 @@ function consentBlock(id, { admin = false } = {}) {
 // screen, in a narrow column in the middle, with the one button that moves on.
 //   step, of   where this screen is in its flow, when it has more than one step
 //   wide       room for text that has to be read (consent, a key)
-function flow({ title, step, of, wide = false, cls = '' }, ...body) {
+function flowScreen({ title, step, of, wide = false, cls = '' }, ...body) {
   const progress = of > 1 && h('p', { cls: 'steps-at' }, h('span', { cls: 'progress', 'aria-hidden': 'true' }, Array.from({ length: of }, (_, i) => h('span', { cls: i + 1 === step ? 'is-active' : i + 1 < step ? 'is-done' : '' }))), h('span', { cls: 'visually-hidden' }, `Step ${step} of ${of}`));
-  root.replaceChildren(h('main', { cls: `flow${wide ? ' flow-wide' : ''} ${cls}` }, h('img', { cls: 'flow-mark', src: '/icon.svg', alt: '', width: 40, height: 40 }), progress, h('h1', {}, title), ...body));
+  return h('main', { cls: `flow${wide ? ' flow-wide' : ''} ${cls}` }, h('div', { cls: 'flow-top' }, h('img', { cls: 'flow-mark', src: '/icon.svg', alt: '', width: 40, height: 40 }), progress), h('h1', {}, title), ...body);
+}
+const flow = (options, ...body) => root.replaceChildren(flowScreen(options, ...body));
+
+// One field with the arrow that sends it, for a step that asks one thing. Its name is the
+// placeholder; a screen reader gets it as the label.
+function arrowField(input, label, action) {
+  input.placeholder = label;
+  input.setAttribute('aria-label', label);
+  const go = h('button', { cls: 'btn btn-primary arrow-go', type: 'submit', 'aria-label': action }, icon('arrow', 20));
+  return { el: h('div', { cls: 'arrow-field' }, input, go), go };
 }
 
 // The button that moves on wakes up when the step is complete. A password manager can fill
@@ -91,40 +101,56 @@ function gate(button, ...inputs) {
 
 const tooMany = 'Too many attempts. Try again in 15 minutes.';
 
+// One field and the arrow that sends it. Everything for someone without a key is behind "No key?".
 function renderLogin(message) {
-  const input = h('input', { id: 'owner-key', name: 'key', type: 'password', autocomplete: 'current-password', required: true });
-  const error = h('p', { cls: 'error', role: 'alert' }, message || '');
-  const submit = h('button', { cls: 'btn btn-primary btn-block', type: 'submit' }, 'Sign in');
-  const form = h('form', { cls: 'flow-form' }, textField('Your key', input, error), submit);
+  const input = h('input', { id: 'owner-key', name: 'key', type: 'password', autocomplete: 'current-password', required: true, 'aria-describedby': 'owner-key-error' });
+  const error = h('p', { cls: 'error', role: 'alert', id: 'owner-key-error' }, message || '');
+  const { el: field, go: submit } = arrowField(input, 'Your key', 'Sign in');
+  const help = h('button', { cls: 'link', type: 'button', id: 'show-help' }, 'No key?');
+  help.addEventListener('click', openNoKey);
+  const form = h('form', { cls: 'flow-form arrow-form' }, field, h('div', { cls: 'arrow-under' }, error, help));
+  const clear = () => {
+    error.textContent = '';
+    input.removeAttribute('aria-invalid');
+  };
+  input.addEventListener('input', clear);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    error.textContent = '';
+    clear();
     busy(submit, async () => {
       try {
         await api('/api/login', { method: 'POST', body: { key: input.value.trim() } });
         await start();
       } catch (err) {
-        error.textContent = err.status === 401 ? 'That key is not right. Check it and try again.' : err.status === 429 ? tooMany : err.message;
+        error.textContent = err.status === 401 ? 'That key is not right.' : err.status === 429 ? tooMany : err.message;
+        if (err.status === 401) input.setAttribute('aria-invalid', 'true');
+        input.focus();
         input.select();
       }
     });
   });
   gate(submit, input);
-  const join = h('button', { cls: 'link', type: 'button', id: 'show-join' }, 'Join with a code');
-  join.addEventListener('click', () => renderJoin(''));
-  const lost = h('button', { cls: 'link', type: 'button', id: 'show-reset' }, 'Lost key');
-  lost.addEventListener('click', () => renderReset());
   flow({ title: 'Sign in to Olna' },
     consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.'),
     form,
-    h('p', { cls: 'flow-links' }, join, lost),
-    h('details', { cls: 'more flow-help' },
-      h('summary', {}, 'Where to find your key'),
-      h('p', { cls: 'hint more-body' }, 'If you run this server, the sign-in link is shown in the terminal where Olna started. The key is also saved in ', h('code', {}, 'data/owner-key'), '. If someone invited you, your key was shown once when you joined.'),
-    ),
     legalLinks(),
   );
   input.focus();
+}
+
+function openNoKey() {
+  // The next screen is drawn under the sheet at once, and gets the focus when the sheet is gone.
+  const to = (render) => () => {
+    render();
+    dialog.close();
+  };
+  const press = (id, name, mark, render) => h('li', { cls: 'row-link' }, h('button', { cls: 'row-press', type: 'button', id, onclick: to(render) }, h('span', { cls: 'row-icon' }, icon(mark)), h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, name)), h('span', { cls: 'row-chevron' }, icon('chevron'))));
+  const join = press('show-join', 'I have a code', 'person', () => renderJoin(''));
+  const dialog = openDialog('No key?', h('ul', { cls: 'list' },
+    join,
+    press('show-reset', 'I lost my key', 'key', renderReset),
+    h('li', { cls: 'row' }, h('span', { cls: 'row-icon' }, icon('server')), h('div', { cls: 'row-main' }, h('div', { cls: 'row-name' }, 'I run this server'), h('div', { cls: 'row-sub' }, h('code', {}, 'data/owner-key')))),
+  ), { focus: join.firstChild, onClose: () => root.querySelector('.flow input')?.focus() });
 }
 
 // ------------------------------------------------------------- a lost key
@@ -162,7 +188,7 @@ function renderReset() {
   const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
   back.addEventListener('click', () => renderLogin(''));
   flow({ title: 'I lost my key', step: 1, of: 2 },
-    h('p', { cls: 'flow-lead' }, 'Ask the person who runs this server for a reset code. It works once, for 24 hours. Your old key stops working and you are signed out everywhere. Your data stays.'),
+    h('p', { cls: 'flow-lead' }, 'Ask whoever runs this server for a reset code. Your data stays.'),
     form,
     h('p', { cls: 'flow-links' }, back),
   );
@@ -178,8 +204,14 @@ function renderJoin(code, { name = '', message = '' } = {}) {
   const codeInput = h('input', { id: 'join-code', name: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, value: code || null });
   const nameInput = h('input', { id: 'join-name', name: 'name', type: 'text', autocomplete: 'name', required: true, maxlength: 40, value: name || null });
   const error = h('p', { cls: 'error', role: 'alert' }, message);
-  const next = h('button', { cls: 'btn btn-primary btn-block', type: 'submit' }, 'Continue');
-  const form = h('form', { cls: 'flow-form' }, textField('Invitation code', codeInput, error), textField('Your name', nameInput), next);
+  // An invitation link brings the code, so only the name is left to ask. A code that did not
+  // work is shown again, to be corrected.
+  const known = code && !message;
+  const one = known && arrowField(nameInput, 'Your name', 'Continue');
+  const next = known ? one.go : h('button', { cls: 'btn btn-primary btn-block', type: 'submit' }, 'Continue');
+  const form = known
+    ? h('form', { cls: 'flow-form arrow-form' }, h('div', { hidden: true }, codeInput), one.el)
+    : h('form', { cls: 'flow-form' }, textField('Invitation code', codeInput, error), textField('Your name', nameInput), next);
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     renderJoinConsent({ code: codeInput.value.trim(), name: nameInput.value.trim() });
@@ -188,7 +220,7 @@ function renderJoin(code, { name = '', message = '' } = {}) {
   const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
   back.addEventListener('click', () => renderLogin(''));
   flow({ title: 'Join Olna', step: 1, of: 3 }, form, h('p', { cls: 'flow-links' }, back), legalLinks());
-  (code && !message ? nameInput : codeInput).focus();
+  (known ? nameInput : codeInput).focus();
 }
 
 function renderJoinConsent({ code, name }) {
@@ -277,12 +309,11 @@ function renderNewKey({ name, key, title = `Welcome, ${name}`, note = '', step, 
       }
     }));
   flow({ title, step, of, wide: true, cls: 'flow-key' },
-    h('p', { cls: 'notice is-warn', role: 'status' }, h('strong', {}, 'Save this key now.'), ' It is how you sign in, and it is shown this one time. Nobody can show it to you again, also not the person who runs this server. Put it in your password manager.', note),
-    h('div', { cls: 'key-card' },
-      h('div', { cls: 'field-label' }, 'Your key'),
+    h('p', { cls: 'notice is-warn', role: 'status' }, h('strong', {}, 'Save this key now.'), ' Nobody can show it to you again.', note),
+    h('div', { cls: 'key-card', role: 'group', 'aria-label': 'Your key' },
       h('div', { cls: 'field-box' }, h('code', { tabindex: '0' }, key), copyButton(key)),
     ),
-    h('label', { cls: 'check', for: 'key-saved' }, saved, h('span', {}, 'I saved my key somewhere safe')),
+    h('label', { cls: 'check', for: 'key-saved' }, saved, h('span', {}, 'I saved it')),
     error,
     next,
   );
@@ -327,7 +358,7 @@ async function renderConsent() {
     });
   approve.addEventListener('click', () => decide(true));
   refuse.addEventListener('click', () => decide(false));
-  const other = h('button', { cls: 'link', type: 'button' }, 'Sign in as someone else');
+  const other = h('button', { cls: 'link', type: 'button' }, info.person ? 'Not you?' : 'Sign in as someone else');
   other.addEventListener('click', async () => {
     await api('/api/logout', { method: 'POST', body: {} });
     renderLogin('');
@@ -338,14 +369,14 @@ async function renderConsent() {
       h('li', {}, h('strong', {}, 'It may read: '), 'your briefing, readings, sleep, workouts and where they come from.'),
       h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything.'),
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
-      info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person),
+      info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
     ),
     h('p', { cls: 'notice is-warn' }, info.loopback
-      ? 'This app runs on the computer your browser is on, and Olna cannot check which app it is. The name above is what it says about itself. Approve only if you started this yourself a moment ago.'
-      : 'The name above is what the app says about itself. Approve only if you started this yourself and the address above belongs to that app.'),
+      ? 'This app runs on the computer your browser is on, and Olna cannot check its name. Approve only if you started this yourself a moment ago.'
+      : 'Olna cannot check the name. Approve only if you started this yourself and the address belongs to that app.'),
     error,
     h('div', { cls: 'flow-actions' }, refuse, approve),
-    h('p', { cls: 'hint' }, 'You can end this at any time under Connections. ', other),
+    !info.person && h('p', { cls: 'hint' }, other),
     legalLinks(),
   );
 }
@@ -361,9 +392,7 @@ function renderOnboarding() {
     await load().catch(() => {});
     render(true);
   };
-  const dots = h('p', { cls: 'steps-at' }, h('span', { cls: 'progress', 'aria-hidden': 'true' }, [1, 2].map((i) => h('span', { cls: i === ob.step ? 'is-active' : i < ob.step ? 'is-done' : '' }))), h('span', { cls: 'visually-hidden' }, `Step ${ob.step} of 2`));
   const skip = h('button', { cls: 'btn btn-quiet', type: 'button', onclick: finish }, 'Skip setup');
-  const mark = h('img', { cls: 'flow-mark', src: '/icon.svg', alt: '', width: 40, height: 40 });
 
   if (ob.step === 1) {
     const next = h('button', { cls: 'btn btn-primary', type: 'button', disabled: true }, 'Continue');
@@ -373,22 +402,16 @@ function renderOnboarding() {
     });
     const panel = pairPanel({ onPaired: () => (next.disabled = false) });
     cleanup = panel.stop;
-    return h('main', { cls: 'flow flow-wide onboarding' },
-      mark, dots,
-      h('h1', {}, 'Connect your iPhone'),
-      h('p', { cls: 'flow-lead lead' }, 'The Olna app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts, meals, the cycle log and pregnancy when you allow those, and the name of the device that measured it. What you do not allow there stays on your phone.'),
+    return flowScreen({ title: 'Connect your iPhone', step: 1, of: 2, cls: 'onboarding' },
       panel.el,
       h('div', { cls: 'flow-actions' }, skip, next),
     );
   }
 
   const done = h('button', { cls: 'btn btn-primary', type: 'button', onclick: finish }, 'Done');
-  return h('main', { cls: 'flow flow-wide onboarding' },
-    mark, dots,
-    h('h1', {}, 'Connect your agents'),
-    h('p', { cls: 'flow-lead lead' }, 'Every agent you use reads the same four pillars: sleep, cardio, strength and recovery.'),
+  return flowScreen({ title: 'Connect an agent', step: 2, of: 2, cls: 'onboarding' },
     agentPanel().el,
-    h('div', { cls: 'flow-actions' }, skip, done),
+    h('div', { cls: 'flow-actions' }, done),
   );
 }
 
@@ -513,7 +536,6 @@ function renderToday() {
       h('div', { cls: 'empty' },
         h('span', { cls: 'empty-mark' }, icon('phone', 20)),
         h('h2', {}, 'No health data yet'),
-        h('p', {}, 'Pair your iPhone and your pillars appear here within a minute.'),
         h('button', { cls: 'btn btn-primary', type: 'button', onclick: () => openPair() }, 'Pair iPhone'),
       ),
     );
