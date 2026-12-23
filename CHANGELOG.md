@@ -2,7 +2,7 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Next
+## 3.3
 
 For an assistant that reads your data over MCP:
 
