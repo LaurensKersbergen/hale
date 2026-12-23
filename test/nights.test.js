@@ -36,7 +36,6 @@ test('HRV and resting heart rate are those of the sleep that ended that day', ()
     one('resting_hr', at(0, 9), 58),
   ]);
   assert.deepEqual({ ...value(db, 'hrv') }, { value: 65, night: 1 });
-  assert.deepEqual(readings(db, { metrics: ['hrv'], from: dayOf(1), to: dayOf(0) }).rows, [{ day: dayOf(0), hrv: 65 }], 'the evening is not a day of its own');
   assert.equal(value(db, 'resting_hr').value.toFixed(3), (50 + 12.5 / 6).toFixed(3));
 
   // Without sleep there is no night: the day has its readings again, and the device its own number.
@@ -71,15 +70,31 @@ test('a night comes from one device: the one with the most readings, or the one 
   assert.equal(value(db, 'resting_hr').value, 60);
 });
 
-test('a day measured awake does not stand among nights, but does when there are no nights', () => {
+test('a day measured awake does not stand among nights once there are enough of them', () => {
   const db = openDb(':memory:');
-  send(db, [sleep(1), one('hrv', at(1, 3), 60), one('hrv', at(0, 9), 30), ...[100, 101].map((d) => one('hrv', at(d, 12), 40))]);
-  const days = () => readings(db, { metrics: ['hrv'], from: dayOf(120), to: dayOf(0) }).rows.map((r) => [r.day, r.hrv]);
-  assert.deepEqual(days(), [[dayOf(101), 40], [dayOf(100), 40], [dayOf(1), 60]]);
-  // The range that is asked for makes no difference to a day.
-  assert.deepEqual(readings(db, { metrics: ['hrv'], from: dayOf(0), to: dayOf(0) }).rows, []);
+  const days = (from = 120, to = 0) => readings(db, { metrics: ['hrv'], from: dayOf(from), to: dayOf(to) }).rows.map((r) => [r.day, r.hrv]);
+  const awake = [0, 40, 100].map((d) => one('hrv', at(d, 9), 30));
+  const nightsTo = (n) => Array.from({ length: n }, (_, i) => i + 1).flatMap((d) => [sleep(d), one('hrv', at(d, 3), 60)]);
+  // The watch worn to bed a few times hides nothing.
+  send(db, [...awake, ...nightsTo(13)]);
+  assert.equal(days().length, 16);
+  assert.deepEqual(days(0), [[dayOf(0), 30]]);
+  assert.deepEqual(days(40, 40), [[dayOf(40), 30]]);
+  // With fourteen nights only nights count, near them. The range that is asked for makes no difference.
+  send(db, nightsTo(14));
+  assert.deepEqual(days(), [[dayOf(100), 30], ...Array.from({ length: 14 }, (_, i) => [dayOf(14 - i), 60])]);
+  assert.deepEqual(days(0), []);
+  assert.deepEqual(days(40, 40), []);
   // The reading itself is still there for whoever asks for readings.
   assert.equal(readings(db, { metrics: ['hrv'], bucket: 'hour', from: dayOf(0), to: dayOf(0) }).rows.length, 1);
+});
+
+test('a few nights are not judged by days measured awake', () => {
+  const db = openDb(':memory:');
+  send(db, [...slept(3), ...nights('hrv', 60, 60, { count: 3, swing: 0 }), ...Array.from({ length: 40 }, (_, d) => one('hrv', at(d + 3, 12), 30))]);
+  const p = recovery(db);
+  assert.equal(p.status, 'info');
+  assert.match(p.summary, /^HRV last night 60 ms, no usual range yet \(2 of 14 nights\) \(7-day average 60\)/);
 });
 
 test('recovery judges last night against the sixty days before it', () => {

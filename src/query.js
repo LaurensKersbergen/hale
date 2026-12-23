@@ -1,6 +1,7 @@
 import { METRICS, DAILY_METRICS, NIGHT_VALUES } from './metrics.js';
 import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
 import { preference } from './priorities.js';
+import { NIGHTS } from '../public/metrics.js';
 
 export const MAX_DAYS = 1100;
 
@@ -30,17 +31,20 @@ export function requestedDay(db, value, name, now) {
 }
 
 // A heart beats slower asleep than awake, so a day measured awake cannot stand among nights: it
-// would read as a bad night. Within this many days of a night, only nights count.
-const NIGHTS_REACH = 60;
-// [{ day, night, ... }], oldest first, without the days measured awake that have a night near them.
+// would read as a bad night. Where there are enough nights to go by, only nights count: as many
+// as a usual range needs, within its span of the day. With fewer, such as from someone who wore
+// the watch to bed once, every day stays.
+// [{ day, night, ... }], oldest first, without the days measured awake that have those nights near.
 export function nightsOnly(db, metric, rows, from, to) {
-  const nights = db.all('SELECT day FROM daily WHERE metric = ? AND night = 1 AND day >= ? AND day <= ? ORDER BY day', metric, addDays(from, -NIGHTS_REACH), addDays(to, NIGHTS_REACH)).map((r) => r.day);
-  if (!nights.length) return rows;
-  let next = 0;
+  const { span, least } = NIGHTS;
+  const nights = db.all('SELECT day FROM daily WHERE metric = ? AND night = 1 AND day >= ? AND day <= ? ORDER BY day', metric, addDays(from, -span), addDays(to, span)).map((r) => r.day);
+  if (nights.length < least) return rows;
+  let first = 0;
   return rows.filter((r) => {
     if (r.night) return true;
-    while (next < nights.length && nights[next] < r.day) next++;
-    return !(nights[next] <= addDays(r.day, NIGHTS_REACH)) && !(nights[next - 1] >= addDays(r.day, -NIGHTS_REACH));
+    while (nights[first] < addDays(r.day, -span)) first++;
+    // The last of the nights it takes is near enough, or there are too few.
+    return !(nights[first + least - 1] <= addDays(r.day, span));
   });
 }
 

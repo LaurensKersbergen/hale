@@ -155,7 +155,8 @@ async function readingChart(type, range, animate) {
   const nightly = lead?.period === 'night';
   // A trend with its readings around it is the comparison already.
   const trend = kind.trend && single && !range.week;
-  const band = single && !hourly && !bars && !trend ? usual(all[0], { span: NIGHTS.span * DAY, least: range.week ? 4 : nightly ? NIGHTS.least : 7 }).filter(inRange) : [];
+  // With too few nights for a usual range the server gives none, and the chart draws none.
+  const band = single && !hourly && !bars && !trend && !(nightly && !lead.usual) ? usual(all[0], { span: NIGHTS.span * DAY, least: range.week ? 4 : nightly ? NIGHTS.least : 7 }).filter(inRange) : [];
   // One thing to hold the readings against: the target, what was usual, or else the average. In
   // seven days that average is the headline number itself, so it is not named a second time.
   const goal = !every && goalOf(type.code, state.briefing.targets);

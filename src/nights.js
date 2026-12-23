@@ -18,20 +18,23 @@ const FAR = { resting_hr: 3, hrv: 0.1, hrv_rmssd: 0.1, respiratory_rate: 1, spo2
 //               side. Null until there are enough nights to go by; `nights` is how many there are
 //   middle      the mean of those days
 //   place       'below', 'in' or 'above' the usual range
+//   average     the mean of the nights in those seven days
 //   level       0, 1 when it is outside that range on the worse side, 2 when it is twice as far off
 export function newestNight(db, code, day) {
   if (!(code in NIGHT_VALUES)) return null;
   const { exact } = metric(code);
   const round = (v) => Number(v.toFixed(exact));
-  const rows = series(db, code, addDays(day, -66), day, { fill: true });
-  const last = rows.findLast((r) => r.night);
+  // A day measured awake says nothing about a night, so it is in none of these numbers.
+  const rows = series(db, code, addDays(day, -66), day, { fill: true }).filter((r) => r.night);
+  const last = rows.at(-1);
   if (!last || last.day < addDays(day, -6)) return null;
   // Rounded first, as the chart gets them, so both come to the same range.
-  const points = rows.filter((r) => r.day <= last.day).map((r) => ({ t: Date.parse(r.day), v: round(r.value) }));
+  const points = rows.map((r) => ({ t: Date.parse(r.day), v: round(r.value) }));
   const { v, t } = points.at(-1);
   const before = points.filter((p) => p.t < t && p.t >= t - NIGHTS.span * DAY);
   const range = usual(points, { span: NIGHTS.span * DAY, least: NIGHTS.least }).at(-1);
-  const found = { day: last.day, v, lo: null, hi: null, middle: null, place: null, level: 0, nights: before.length };
+  const average = mean(rows.filter((r) => r.day >= addDays(day, -6)).map((r) => r.value));
+  const found = { day: last.day, v, average, lo: null, hi: null, middle: null, place: null, level: 0, nights: before.length };
   if (range.lo == null) return found;
   const [middle, sd] = [mean(before.map((p) => p.v)), (range.hi - range.lo) / 2];
   // Judged as written: a value that reads as the edge of the range is inside it.

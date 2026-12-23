@@ -128,7 +128,7 @@ An export is for reading the history without Olna. A backup is for restoring the
 
 `resting_hr`, `hrv`, `hrv_rmssd`, `respiratory_rate`, `spo2` and `wrist_temperature` have a day value from the night that ended on that day: the average of the readings taken while asleep in its main block, from one source. `resting_hr` is worked out from `heart_rate`, at least five readings. Awake periods, naps and the rest of the day do not count, and a night that was only recorded as time in bed is no night. Such a value has `night` = 1 in `daily`.
 
-A day without a night keeps the average of its own readings, with `night` = 0. Within 60 days of a night such a day is left out of tables, charts and the briefing, because a value measured awake would read as a bad night. Its readings are still there in a bucket of an hour or shorter. Values of nights that were stored before schema 5 are worked out once after the upgrade; frozen ones stay as they are.
+A day without a night keeps the average of its own readings, with `night` = 0. When there are 14 or more nights within 60 days of it, such a day is left out of tables, charts and the briefing, because a value measured awake would read as a bad night. With fewer nights every day stays, and last night has no usual range yet. Its readings are still there in a bucket of an hour or shorter. Values of nights that were stored before schema 5 are worked out once after the upgrade; frozen ones stay as they are.
 
 ## Naps
 

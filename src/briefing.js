@@ -398,8 +398,8 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       if (night) {
         const range = night.lo == null ? `, no usual range yet (${night.nights} of ${NIGHTS.least} nights)` : `, ${night.place === 'in' ? 'within' : night.place} your usual ${writerFor(metric(code))(night.lo)}–${writerFor(metric(code))(night.hi)}`;
         return {
-          code, night, average, v: night.v, base: night.middle, days: night.nights, level: night.day === day ? night.level : 0,
-          text: () => `${name} ${nightLabel(night.day)} ${withUnit(writerFor(metric(code))(night.v), metric(code).unit)}${range} (7-day average ${writerFor(metric(code))(average)})`,
+          code, night, average: night.average, v: night.v, base: night.middle, days: night.nights, level: night.day === day ? night.level : 0,
+          text: () => `${name} ${nightLabel(night.day)} ${withUnit(writerFor(metric(code))(night.v), metric(code).unit)}${range} (7-day average ${writerFor(metric(code))(night.average)})`,
         };
       }
       const before = nums(code, -66, -7);
