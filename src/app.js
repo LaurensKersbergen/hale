@@ -10,6 +10,7 @@ import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } fr
 import { HttpError, TAKES_GZIP, parseBody } from './body.js';
 import { healthReport } from './health.js';
 import { LEGAL_PAGES, createLegal } from './legal.js';
+import { readingTotals } from './counts.js';
 import * as logger from './log.js';
 import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
@@ -762,8 +763,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           sources: db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, app_id, first_seen, last_seen FROM sources ORDER BY provider, name'),
           sync: syncStatus(db),
           archive: {
-            readings: db.get('SELECT COUNT(*) AS n FROM samples').n,
-            kinds: db.get('SELECT COUNT(DISTINCT metric) AS n FROM samples').n,
+            ...readingTotals(db),
             events: db.get('SELECT COUNT(*) AS n FROM events').n,
             raw_payloads: db.get('SELECT COUNT(*) AS n FROM raw').n,
             raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n,
