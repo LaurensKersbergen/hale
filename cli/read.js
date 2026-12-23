@@ -20,9 +20,7 @@ export default function commands(h) {
                               older now (it also happens once a day). Day values are kept.
                               A number of days removes data for good and needs --yes
   forget <provider> [source id] --yes
-                              remove everything one provider (or one device of it) delivered
-  profile [name=value ...]    show or set birth_year, max_hr and exercise_minutes_from
-                              (auto, heart_rate or device): what active minutes are counted with`,
+                              remove everything one provider (or one device of it) delivered`,
     commands: {
       // How long readings are kept, and removing what is older. The server acts on the setting
       // once a day; --apply does it now.
@@ -60,24 +58,6 @@ export default function commands(h) {
         console.log(done.kept);
         if (done.frozen) console.log(done.frozen);
         if (done.workouts) console.log(done.workouts);
-      },
-
-      async profile() {
-        const changes = {};
-        for (const pair of h.rest) {
-          const [name, value] = pair.split('=');
-          if (!['birth_year', 'max_hr', 'exercise_minutes_from'].includes(name) || value === undefined) h.fail('Write a setting as name=value. The names are: birth_year, max_hr, exercise_minutes_from. An empty value clears it.');
-          changes[name] = name === 'exercise_minutes_from' ? value : value === '' ? null : Number(value);
-        }
-        const p = await h.api('/api/profile', h.rest.length ? { method: 'PUT', body: changes } : {});
-        if (h.asJson) return console.log(JSON.stringify(p));
-        console.log(h.table([
-          ['birth_year', p.birth_year ?? 'not set'],
-          ['max_hr', p.max_hr ?? (p.max_hr_used ? `not set; ${p.max_hr_used} from your age` : 'not set')],
-          ['exercise_minutes_from', p.exercise_minutes_from],
-        ].map(([k, v]) => [k, String(v)])));
-        if (p.recounting) console.log('\nActive minutes are being counted again in the background: node hale health shows when it is done.');
-        if (!p.max_hr_used) console.log('\nWithout a birth year or a maximum heart rate, active minutes cannot be counted from heart rate.');
       },
 
       async metrics() {

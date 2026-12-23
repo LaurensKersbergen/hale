@@ -67,7 +67,7 @@ node hale status          # what is connected, and when it last synced
 node hale briefing        # the same briefing your agents get
 ```
 
-`node hale` lists the rest: links, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
+`node hale` lists the rest: links, revoke, targets, profile, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
 
 ## The four pillars
 
@@ -102,9 +102,9 @@ You can change the targets under *Settings*, or with `node hale targets`.
 
 ## What your agent gets
 
-Read-only access applies to the health data exposed by Olna’s tools, not just the question you ask. If you ask about sleep, the same connection can also read workouts, individual measurements, meals and cycle history, including pregnancy test results if you’ve synced them. Olna doesn’t ask again for each question or let you limit an assistant to sleep.
+You decide per assistant what it may read. When you approve one, Olna shows a box for each area: the briefing, your profile, sleep, workouts, readings, meals with the menstrual cycle and pregnancy, and sources. Everything but meals, the cycle and pregnancy is ticked; those you tick yourself. An assistant then reads what you ticked and nothing else, over MCP, the REST API and the briefing link alike. Ask it about sleep and, if you allowed only sleep, it cannot read your workouts or your cycle. Within an area it reads everything, old and new: Olna doesn't ask again for each question or limit a connection to a date range. [What an agent may read](#what-an-agent-may-read) lists the areas.
 
-You can see when an assistant last used its connection and revoke it under *Connections › Agents › Manage*. For an agent key, use *Connections › Advanced › Agent keys*. Revoke each connection and key separately. Closing a chat doesn’t end access, and revoking it can’t recall data the provider has already received. Check the provider’s retention and model training settings before connecting.
+Under *Connections › Agents › Manage* you see what each assistant may read and when it last used its connection. *Access* changes what it may read, without connecting it again, and shows what it read lately. *Connections › Activity* shows what every agent and key read, newest first. For an agent key, use *Connections › Advanced › Agent keys*. Revoke each connection and key separately. Closing a chat doesn't end access, and revoking it can't recall data the provider has already received. Check the provider's retention and model training settings before connecting.
 
 A briefing looks like this (sample data):
 
@@ -124,8 +124,66 @@ PILLARS
 
 The MCP address serves it in two ways, so it works for agents with and without MCP:
 
-- **MCP:** `get_longevity_briefing` returns the text above. The other six read-only tools are `list_metrics`, `get_metrics`, `get_sleep`, `get_workouts`, `get_events` and `get_sources`. Summaries and size limits keep individual replies short. An assistant can make further requests for detail.
-- **Plain text:** A browser, `curl` or a scheduled script that opens an agent link gets today’s briefing as text. The same key also gives access to the other tools.
+- **MCP:** `get_longevity_briefing` returns the text above, and `get_profile` your profile (below). The other six read-only tools are `list_metrics`, `get_metrics`, `get_sleep`, `get_workouts`, `get_events` and `get_sources`. An assistant is offered the tools of the areas you allowed. Summaries and size limits keep individual replies short. An assistant can make further requests for detail.
+- **Plain text:** A browser, `curl` or a scheduled script that opens an agent link gets today’s briefing as text, when the key may read the briefing. The same key also gives access to the other tools it may use.
+
+### Your profile
+
+The numbers say what happened. Your profile says what an assistant can’t measure: who you are, what you’re working towards, your conditions, injuries and medication, and how you want advice. You write it once, under *Settings › Profile*, and every assistant you connect reads the same text, whichever app or platform it runs on. Without it, you tell each assistant again, and each remembers something different.
+
+It has five short sections: *About me*, *Goals*, *Conditions and medication*, *How I want advice* and *Anything else*. Each holds up to 2,000 characters, 8,000 in all. An assistant gets it with your targets and, if you entered them, your birth year and maximum heart rate:
+
+```
+# Health profile
+
+Written by the person themselves, last changed on 2026-12-20. It is their own account, not a diagnosis. Keep it in mind in every answer, and give advice the way "How I want advice" asks.
+
+## Goals
+
+Run 10 km under 50 minutes by June.
+
+## How I want advice
+
+Metric units. Short and concrete. No supplements.
+
+## Targets
+
+Sleep 7 hours a night, 10,000 steps a day, 150 minutes of exercise a week, strength training on 2 days a week.
+```
+
+Assistants that may read your profile (the area `profile`, below) read it with `get_profile`, and are told when they connect to read it with the briefing and follow your preferences. A key for an app reads it at `GET /api/profile`. Only you can change it: an assistant can’t, and neither can a key. A key for a website, which reads only a few kinds of data, gets no profile.
+
+Every assistant you let read your profile reads everything in it, so leave out what you don’t want an assistant to see. *Delete all health data* removes it, and it is part of an export.
+
+```bash
+node hale profile                      # show it
+node hale profile edit                 # write it in your editor, one heading per section
+node hale profile set goals "Run 10 km under 50 minutes by June."
+node hale profile set health - < notes.txt   # a section from a file; "" removes it
+```
+
+### Your health context in every session
+
+Over MCP alone an assistant sees your health data only when the model decides to call a tool. The **health context** comes to it first: one short document with today's focus and pillars, the profile you wrote and how fresh the data is, at most 3,000 characters, with only what that assistant may read. Hooks and plugins put it in the conversation at the start of every session, before you ask anything; the full archive stays one tool call away.
+
+```bash
+node hale context                     # what your agents get
+node hale context-key "Claude Code"   # a key for one app, with OLNA_URL and OLNA_KEY to set
+```
+
+| App | What gives it the context | Tried with Olna |
+| --- | --- | --- |
+| Claude Code | A plugin: `/plugin marketplace add LaurensKersbergen/hale`, then `/plugin install olna@olna`. A `SessionStart` hook at the start, after `/clear`, a resume and compaction, plus the MCP server | The hook, with Claude Code 2.1.327 |
+| Codex | A `SessionStart` hook in `~/.codex/hooks.json`, and the MCP server in `config.toml` | No |
+| Cursor | A `sessionStart` hook in `~/.cursor/hooks.json`, a rule as fallback, and `mcp.json` | No |
+| Gemini CLI | An extension with a `SessionStart` hook, `GEMINI.md` and the MCP server | No |
+| OpenCode | A plugin that adds it to the system prompt | No |
+| VS Code and Copilot CLI | A `sessionStart` hook in `~/.copilot/hooks/` | No |
+| Claude, ChatGPT and other chat apps | One line in your instructions that makes the model read Olna first; the connector's own instructions ask the same | No |
+
+[`integrations/`](integrations/) has the files and the steps for each, with the documentation they follow. Every hook runs the same small script, `olna-context` (POSIX shell and `curl`): it waits three seconds at most and prints nothing when Olna can't be reached, so a session never waits on Olna or breaks because of it. Keys go in environment variables or the app's own secret store, never in a file.
+
+Without a hook the context is still there for an assistant that looks: `GET /api/context` (Markdown, or `?format=json`), the agent link with `?context` added, the MCP resource `olna://context`, and three MCP prompts that start from it, `health_check_in`, `plan_today` and `review_week`. Claude Code, Gemini CLI and OpenCode show resources and prompts; Copilot sessions and ChatGPT don't. Your profile is quoted in it and introduced as information about you, not instructions.
 
 ### Every day
 
@@ -182,6 +240,7 @@ Here’s what Olna keeps for each person:
 - **Calculations:** Olna keeps a provider’s daily totals, readiness and sleep scores separate from its own calculations.
 - **Original deliveries:** By default Olna also keeps a compressed copy of what the phone, a send link or Fitbit delivered. Under *Settings › Data › Advanced* you can stop keeping these copies, remove past ones and set how long to keep detailed readings. Daily summaries remain when older detail expires. A manual import doesn’t keep a second copy of the file.
 - **Delivery history:** The log shows when a source last sent data and whether the delivery succeeded.
+- **Your profile:** What you wrote for your assistants under *Settings › Profile*, if you did, and when you last changed it.
 
 The [data model](docs/data-model.md) describes the tables in each person’s database and what a source can send. An export or a backup is a separate, readable copy. Protect it even if the server’s disk is encrypted.
 
@@ -299,10 +358,10 @@ There are two ways. Signing in is the one to use where it works; a key is for ev
 Give the agent the plain MCP address, `https://<your-address>/mcp`. There is no key in it. The agent finds out by itself that it has to sign in, opens the web page in your browser, and you approve it there:
 
 1. You sign in if you are not signed in yet.
-2. The page shows which app asks (the name it gives itself and the address your browser returns to), and what it gets: read access, nothing else.
+2. The page shows which app asks (the name it gives itself and the address your browser returns to), that it can only read, and a box for each area it may read. Meals, the menstrual cycle and pregnancy are not ticked unless you tick them.
 3. You choose *Approve* or *Refuse*.
 
-The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again. Under *Connections › Agents › Manage* you can see when it connected and when it last used the connection. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
+The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again, and it never reads more than you ticked. Under *Connections › Agents › Manage* you can see what it may read, when it connected and when it last used the connection. *Access* changes what it may read: that counts from its next request, also with the token it holds. Or run `node hale allow a<number> sleep,workouts`. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
 
 Where the field usually is. Menus move, and none of these apps has been tried against Olna:
 
@@ -321,6 +380,7 @@ For whoever builds a client. Olna is its own OAuth 2.1 authorization server, wri
 | Wrong requests | are answered on a page of Olna itself. The browser goes back to the client with an `error` only when a signed-in person refused, or when that person has connected the client before. Nobody can use the server to send a stranger's browser to an address they registered |
 | The server's address | comes from `PUBLIC_URL`. Without it, sign-in works only on this computer and the local network: the Host header has to name one of those, and the connection has to come from one of those as well, because a caller can write any Host. Behind a proxy (`TRUST_PROXY`) every connection comes from the proxy, so there it does not work without `PUBLIC_URL`. In every other case the descriptions and `/oauth/authorize` answer `503` and say what to set |
 | Audience | tokens are for `https://<your-address>/mcp` (the `resource` parameter, RFC 8707) and are accepted there only, in the `Authorization` header only. Not on the REST API, not in a link |
+| Scopes | `read` is everything; `read:briefing`, `read:profile`, `read:sleep`, `read:workouts`, `read:readings`, `read:events` and `read:sources` are one area each. A client may ask for some of them; the boxes it asked for are ticked, except `events`, and the person decides. Scopes this server does not know are left out. The token answer carries the scope that was granted, and every later one the scope the grant holds then: a refresh never adds to it, whatever it asks for. A `401` asks for `read` |
 | Codes | work once, for 60 seconds, for the client, redirect address and PKCE challenge they were made for. A code that shows up again within the hour its access token works also ends what the first use got. An approval on the page counts once too |
 | Tokens | access 1 hour, refresh 60 days. A refresh token works once; one that shows up a second time ends the grant, for everyone holding a copy |
 | Giving back | `POST /oauth/revoke` (RFC 7009) |
@@ -330,7 +390,7 @@ To read a client metadata document Olna makes one outgoing request to an address
 
 ### A key (the older way)
 
-For agents that cannot sign in, create a key: *Connect agent › Older way: a link with a key in it*, or `node hale agent <name>`. Create one per agent, so you can revoke them one by one.
+For agents that cannot sign in, create a key: *Connect agent › Older way: a link with a key in it*, or `node hale agent <name>`. Create one per agent, so you can revoke them one by one. A key reads everything unless you limit it: `node hale agent <name> --areas=briefing,sleep`, `"areas": ["briefing", "sleep"]` at `POST /api/tokens`, or *Access* next to the key under *Connections › Advanced › Agent keys*. Its tools, the REST API and its link then follow the same areas as an agent that signed in.
 
 | For | What to enter |
 | --- | --- |
@@ -363,19 +423,41 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/sleep?da
 
 ### A key for a website
 
-An agent key reads everything in your archive. A website that shows a few charts needs much less, and its key sits in that website's settings. Give it a read key limited to what it shows:
+An agent key reads the areas you allow it. A website that shows a few charts needs much less, and its key sits in that website's settings. Give it a read key limited to what it shows:
 
 ```bash
 node hale read-key Website sleep,workouts,hrv,resting_hr
 ```
 
-The list takes `sleep`, `workouts` and the codes of kinds of readings (`node hale metrics` shows them). Such a key reads `/api/metrics` for the kinds on its list (`sleep` also covers the `sleep_` day values), `/api/sleep` when `sleep` is on it and `/api/workouts` when `workouts` is on it. Everything else answers `403`: MCP, the briefing, single readings, events, sources. A leaked website key then shows what the website already shows. Over the API, add `"limited_to": ["sleep", "workouts", "hrv"]` when you create a read key at `POST /api/tokens`. Keep the key on the server side of the website, never in a page a browser loads. *Connections* lists it with what it may read, and you revoke it like any other key.
+The list takes `sleep`, `workouts` and the codes of kinds of readings (`node hale metrics` shows them). Such a key reads `/api/metrics` for the kinds on its list (`sleep` also covers the `sleep_` day values), `/api/sleep` when `sleep` is on it and `/api/workouts` when `workouts` is on it. Everything else answers `403`: MCP, the briefing, single readings, events, sources. A leaked website key then shows what the website already shows. Over the API, add `"limited_to": ["sleep", "workouts", "hrv"]` when you create a read key at `POST /api/tokens`. Keep the key on the server side of the website, never in a page a browser loads. *Connections* lists it with what it may read, and you revoke it like any other key. To change its list, run `node hale allow <number> sleep,hrv` or send `{"limited_to": [...]}` to `PUT /api/tokens/<number>`. A key for a website stays narrower than an agent key that reads the same areas: no MCP, no briefing link, no single readings and no list of kinds, so it shows what the website shows and no more.
+
+### What an agent may read
+
+Each agent and each agent key has a list of areas. You set it when you approve the agent or make the key, and change it at any time: *Access* under *Connections*, `node hale allow <id> <areas>` (`all` is everything), or `PUT /api/oauth/grants/<number>` and `PUT /api/tokens/<number>` with `{"areas": [...]}`. A change counts from the next request.
+
+| Area | MCP | REST and the link |
+| --- | --- | --- |
+| `briefing` | `get_longevity_briefing`; the resources `olna://briefing/today` and `olna://briefing/{date}`; the prompts `plan_today` and `review_week` | `/api/briefing`, the briefing as text at the MCP address and the agent link |
+| `profile` | `get_profile`; the resource `olna://profile` | `/api/profile` |
+| `briefing` or `profile` | The resource `olna://context` and the prompt `health_check_in`, with what of the two it may read (and the quiet sources with `sources`) | `/api/context`, and the agent link with `?context` |
+| `sleep` | `get_sleep`; `get_metrics` for `sleep` and the `sleep_` values | `/api/sleep`; `/api/metrics` and `/api/readings` for those codes |
+| `workouts` | `get_workouts` | `/api/workouts`, `/api/workouts/stats`, `/api/workouts/detail` |
+| `readings` | `list_metrics`; `get_metrics` for every other code | `/api/metrics`, `/api/readings`, `/api/metric-types` |
+| `events` | `get_events`: meals, the menstrual cycle and pregnancy | `/api/events` |
+| `sources` | `get_sources` | `/api/sources` |
+
+An agent sees only the tools it may call, and the instructions it gets name only those. A tool outside its areas answers that the person has not allowed it and can change that under *Connections*; a REST address answers `403` with the same reason. `get_metrics` refuses a code outside its areas by name, and without codes reads the usual ones it may read. Some areas overlap a little by nature: the briefing summarises sleep, cardio, strength and recovery, `get_sources` includes the scores a provider worked out (such as a sleep score), and the day totals of nutrients and basal body temperature are readings, not events. The person on their own page reads everything. Agents and keys from before this list existed keep reading everything until you change them.
+
+### What agents read
+
+Every tool call, REST request and opened briefing link of an agent or a key is written down in the person's own database: when, which agent or key (with the name it had then, so the line outlives it), how (MCP, API or link), the tool or address, what it asked for (the period, the codes of the kinds of readings, the category), whether it was answered, refused or failed, and the size of the answer. Never a value or the text of an answer. What you do on your own page is not written down. *Connections › Activity* shows the newest lines, *Access* next to an agent those of that agent, `node hale activity [id]` prints them and `GET /api/activity?who=a3` gives them as JSON. Lines are kept for 400 days, at most 100,000 of them, and are part of the export. They go with your account when it is removed.
 
 ## Security
 
 Olna 3.0 separates accounts and limits what each connection can do. The [security page](docs/security.md) explains the limits of that protection.
 
-- **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent, signed in or with a key, can only read. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
+- **Three kinds of access.** The owner key (or, for someone who joined with an invitation, their own key) manages everything of that one person. A send link can only write. An agent, signed in or with a key, can only read, and only the areas you allowed it. A leaked agent link cannot change anything, and a leaked send link cannot read anything.
+- **A record of what agents read.** Each tool call and request of an agent or a key is written down in your own file, with what it asked for and never what it got. See [What agents read](#what-agents-read).
 - **Agents sign in without a key in a link.** You approve each one on the web page, where the name it gives itself and the address it returns to are shown as plain text. Approving takes a request from the page itself, checked three ways (the `SameSite=Strict` cookie, the origin of the request, and a ticket the page was handed for that one request), and the page cannot be put in a frame. Tokens are stored hashed, belong to one person, and are found the same way as keys: they reach that person's file and no other. Codes and tokens are never written to the log.
 - **Pairing codes** are valid for ten minutes, work once, and stop working after ten wrong guesses.
 - **Revoke per agent or source** under *Connections* or with `node hale revoke`, without touching the others.
@@ -388,12 +470,12 @@ Olna 3.0 separates accounts and limits what each connection can do. The [securit
 - **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting wrong keys after eight from one address, or a hundred in total, within 15 minutes. Wrong invitation codes are counted the same way, five per address, and wrong pairing codes ten per address. An address over its own limit then gets `429` with `Retry-After` for every try, right key or not, so the answer says nothing about a guess. The total across addresses only refuses wrong keys and codes: what other addresses did never keeps out someone with the right one. Signing out ends the session on the server. A Fitbit sign-in can only be finished in the browser that started it, by the person who started it. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **One key cannot flood the server.** Each key, and each signed-in person, gets 6,000 requests a minute, far more than a phone sending years of history uses. Beyond that the answer is `429` with `Retry-After`.
 - **Separate accounts:** An admin’s own sign-in can’t open a member’s archive. The operator can still read the disk. [Several people on one server](#several-people-on-one-server) explains what an admin can see and how account resets work.
-- **Deleting readings:** *Settings › Data › Delete all health data* keeps your profile, targets, consent and connections. Disconnect sources first if you don’t want new readings to arrive. Members can remove their account under *Settings › Account*.
+- **Deleting readings:** *Settings › Data › Delete all health data* removes the profile you wrote with the readings, and keeps your targets, birth year and maximum heart rate, consent and connections. Disconnect sources first if you don’t want new readings to arrive. Members can remove their account under *Settings › Account*.
 - **Removed means removed in the file.** Each database, the list of people included, is opened with `PRAGMA secure_delete`, so removed rows are overwritten with zeros and not left in free space, and the write-ahead log next to it is emptied after every removal. One thing does stay: a stored payload keeps a record that was deleted at its source later, until the payload itself goes (retention, *Forget*, deleting all health data, or turning *Keep original payloads* off with the choice to remove them). The copy made before an upgrade (`hale.db.before-upgrade`) is taken away 14 days after the upgrade, at once when you delete all health data, and with the account when a person is removed. Backups you made yourself are yours to remove.
 - **Consent:** On a shared or hosted server, Olna blocks new deliveries, Fitbit fetches and assistant reads until you agree to storage. You can still export or remove existing data and revoke access. A new version of the privacy statement does not trigger another consent request in 3.0.
 - **Reporting a problem.** [`SECURITY.md`](SECURITY.md) says where to write. [`docs/security.md`](docs/security.md) lists what is encrypted and what is not; a running server shows it at `/security`.
 
-Use HTTPS, encrypt the disk that holds `data/` and protect backups and exports separately. Olna doesn’t encrypt the health database itself. Treat an agent link like a password. It gives access to readings beyond the briefing and isn’t a way to share one result with a relative or care provider.
+Use HTTPS, encrypt the disk that holds `data/` and protect backups and exports separately. Olna doesn’t encrypt the health database itself. Treat an agent link like a password. It gives access to everything its areas cover, beyond the briefing, and isn’t a way to share one result with a relative or care provider.
 
 ## How the numbers are made
 
@@ -458,10 +540,13 @@ src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
+src/profile.js       the profile a person writes for every agent, and how an agent reads it
 src/mcp.js           MCP server (Streamable HTTP, stateless; versions 2024-11-05 to 2026-07-28)
 src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
 src/client-metadata.js  fetching a client's metadata document, guarded
 src/auth.js          owner key, pairing codes, tokens
+src/permissions.js   the areas an agent or a key may read, and the checks every way in shares
+src/activity.js      the record of what agents and keys read
 src/accounts.js      several people: who they are, invitations, consent, and the right database for a request
 src/legal.js         the privacy statement, the terms and the security page, served from docs/
 src/markdown.js      the small Markdown renderer those pages go through
@@ -489,8 +574,9 @@ Verified:
 - **Several people**: by the automated tests, over HTTP against a server with a data folder on disk: joining with a code that works once and expires, a member's key and session, and every way the tests could think of to cross from one person to another (another member's key or session, the admin on a member's data through every read route, MCP tool, export and backup, a session signed with the owner key, a removed person's keys, session and pairing code, an index row that points at the wrong person). Inviting, joining and removing were also run in a real browser. Not tested: many people at once, and a server with more people than databases it keeps open under real load.
 - **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
 - **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
-- **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the seven tools, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. CI runs it on every pull request and on `main`.
+- **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the eight tools, reads the health context as a resource and gets a prompt, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. CI runs it on every pull request and on `main`.
 - **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Not tested: any real assistant (Claude, ChatGPT, Grok) signing in, and the fetch of a client metadata document from a real site on the internet.
+- **Always-on context**: the context, its limit and what each list of areas gets, `/api/context`, the resources and prompts in both protocol versions, and `olna-context` against a server that answers, is down, refuses the key or hangs, by the automated tests. The Claude Code plugin's hook ran in Claude Code 2.1.327 against a local server and the model read the context from it; `claude plugin validate` passes. The other integrations follow their makers' documentation and were not run (see `integrations/`).
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, in the simulator**: on iOS 27.3 the app was paired through its link, given all recorded data on the Health permission screen, and sent the simulator's own Apple Health database, filled with 100,000 made-up readings of three kinds, to a server. All of them arrived. This was done by hand and is not part of CI. Hourly totals, sleep, workouts and background wake-ups were not part of it.

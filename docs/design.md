@@ -17,7 +17,7 @@ What a person does not need right now is not shown. It is reachable, one step aw
 | `public/ui.js` | Elements (`h`), icons, buttons that show progress, copy, dialogs, toasts, command menu, shortcuts. |
 | `public/core.js` | State, the one `api`, formatters, names, the page frame, rows. |
 | `public/app.js` | Sign-in and the other flows, the shell, Today. |
-| `public/connect.js`, `views.js`, `settings.js` | Connections; Data, Sources, Fitbit, People; Settings. |
+| `public/connect.js`, `views.js`, `settings.js`, `profile.js` | Connections; Data, Sources, Fitbit, People; Settings; the profile in Settings. |
 | `public/fonts/` | The brand font and its licence. Served by this server. |
 
 ## Tokens

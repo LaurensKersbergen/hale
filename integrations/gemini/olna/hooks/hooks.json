@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "olna-context",
+            "type": "command",
+            "command": "sh \"${extensionPath}${/}olna-context\" --for gemini",
+            "description": "Adds your Olna health context to the session",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}
