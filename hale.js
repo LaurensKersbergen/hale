@@ -20,6 +20,8 @@ const USAGE = `Usage: node hale <command>
   pair                        show the code that pairs an iPhone, and wait for it
   agent [name]                show the address an agent signs in at; with a name, create a
                               key for an agent that cannot sign in (the older way)
+  read-key <name> <list>      create a read key for a website or an app that only reads the
+                              kinds you list, for example: sleep,workouts,hrv,resting_hr
   key-links [on|off]          show or set whether a key may be part of a link (agent links
                               and send links alike)
   source [name]               create the link any other source sends measurements through
@@ -143,13 +145,15 @@ const commands = {
     if (asJson) return console.log(JSON.stringify(s));
     const first = [...s.coverage.map((c) => c.first), s.workouts.first].filter(Boolean).sort()[0];
     const days = first ? Math.round((Date.now() - Date.parse(first + 'T00:00:00Z')) / 86400000) + 1 : 0;
-    const named = (scope) => s.tokens.filter((t) => t.scope === scope).map((t) => `${t.name} (${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'})`);
+    const named = (keep) => s.tokens.filter(keep).map((t) => `${t.name} (${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'})`);
+    const readers = named((t) => t.limited_to);
     console.log(table([
       ['Server', `${s.base_url}, ${REACH[s.reach]}`],
       ['Last sync', ago(s.last_sync)],
       ['History', first ? `${plural(days, 'day')} since ${first}, ${plural(s.workouts.n, 'workout')}` : 'no health data yet'],
-      ['Sources', named('write').join(', ') || 'none: run "node hale pair" for an iPhone'],
-      ['Agents', named('read').join(', ') || 'none: run "node hale agent"'],
+      ['Sources', named((t) => t.scope === 'write').join(', ') || 'none: run "node hale pair" for an iPhone'],
+      ['Agents', named((t) => t.scope === 'read' && !t.limited_to).join(', ') || 'none: run "node hale agent"'],
+      ...(readers.length ? [['Readers', readers.join(', ')]] : []),
     ]));
   },
 
@@ -210,6 +214,25 @@ const commands = {
     if (s.reach !== 'public') console.log(cloud);
   },
 
+  // A key for a website or an app that shows a few kinds of data. It reads those through the
+  // REST API and nothing else: no MCP, no briefing, no events.
+  async 'read-key'() {
+    const [name, list] = rest;
+    if (!name || !list) fail('Usage: node hale read-key <name> <list>, for example: node hale read-key Website sleep,workouts,hrv,resting_hr\nThe list takes sleep, workouts and codes of kinds of readings ("node hale metrics" shows them).');
+    const t = await api('/api/tokens', { method: 'POST', body: { name, scope: 'read', limited_to: list.split(',') } });
+    const { base_url: url } = await api('/api/status');
+    if (asJson) return console.log(JSON.stringify({ ...t, authorization: `Bearer ${t.token}`, base_url: url }));
+    const metrics = t.limited_to.filter((x) => x !== 'sleep' && x !== 'workouts');
+    console.log(`Read key for ${t.name}, limited to ${t.limited_to.join(', ')}. It is shown once.\n\n  ${t.token}\n`);
+    console.log('Send it in a header, "Authorization: Bearer <key>". It reads these addresses and nothing else:');
+    console.log(table([
+      ...(metrics.length ? [['Day values', `${url}/api/metrics?metrics=${metrics.join(',')}&days=30`]] : []),
+      ...(t.limited_to.includes('sleep') ? [['Nights', `${url}/api/sleep?days=30`]] : []),
+      ...(t.limited_to.includes('workouts') ? [['Workouts', `${url}/api/workouts?days=30&details=true`]] : []),
+    ]));
+    console.log('\nKeep it on the server side of the website, never in a page a browser loads. "node hale revoke" ends it.');
+  },
+
   async 'key-links'() {
     let { key_in_link: setting } = await api('/api/status');
     if (rest[0]) {
@@ -243,7 +266,9 @@ const commands = {
     if (asJson) return console.log(JSON.stringify(tokens));
     if (tokens.length + agents.length === 0) return console.log('Nothing is connected yet.');
     for (const t of tokens) {
-      console.log(`  ${String(t.id).padStart(3)}   ${(t.scope === 'write' ? 'source' : 'agent').padEnd(6)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`);
+      const kind = t.scope === 'write' ? 'source' : t.limited_to ? 'reader' : 'agent';
+      const only = t.limited_to ? `, reads ${t.limited_to.join(', ')} only` : '';
+      console.log(`  ${String(t.id).padStart(3)}   ${kind.padEnd(6)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}${only}`);
     }
     // Agents that signed in have numbers of their own, written with an "a" in front.
     for (const a of agents) {

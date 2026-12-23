@@ -359,6 +359,16 @@ curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/workouts
 curl -H "Authorization: Bearer <agent-key>" "https://<your-address>/api/sleep?days=400"   # nights with stages, and onset and wake with their date
 ```
 
+### A key for a website
+
+An agent key reads everything in your archive. A website that shows a few charts needs much less, and its key sits in that website's settings. Give it a read key limited to what it shows:
+
+```bash
+node hale read-key Website sleep,workouts,hrv,resting_hr
+```
+
+The list takes `sleep`, `workouts` and the codes of kinds of readings (`node hale metrics` shows them). Such a key reads `/api/metrics` for the kinds on its list (`sleep` also covers the `sleep_` day values), `/api/sleep` when `sleep` is on it and `/api/workouts` when `workouts` is on it. Everything else answers `403`: MCP, the briefing, single readings, events, sources. A leaked website key then shows what the website already shows. Over the API, add `"limited_to": ["sleep", "workouts", "hrv"]` when you create a read key at `POST /api/tokens`. Keep the key on the server side of the website, never in a page a browser loads. *Connections* lists it with what it may read, and you revoke it like any other key.
+
 ## Security
 
 Olna 3.0 separates accounts and limits what each connection can do. The [security page](docs/security.md) explains the limits of that protection.
@@ -444,7 +454,7 @@ src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
-src/mcp.js           MCP server (Streamable HTTP, stateless)
+src/mcp.js           MCP server (Streamable HTTP, stateless; versions 2024-11-05 to 2026-07-28)
 src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
 src/client-metadata.js  fetching a client's metadata document, guarded
 src/auth.js          owner key, pairing codes, tokens

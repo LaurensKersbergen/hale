@@ -9,10 +9,11 @@ import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } fr
 import { healthReport } from './health.js';
 import { LEGAL_PAGES, createLegal } from './legal.js';
 import * as logger from './log.js';
+import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { handleMcp } from './mcp.js';
+import { answerMcp } from './mcp.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -260,8 +261,25 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   };
 
   // Throws 401/403 unless the caller has that access. Answers who the caller is.
-  const access = (who, kind) => {
+  // reads: for 'read', what this request reads ({ sleep }, { workouts } or { metrics: [...] }).
+  // A read key limited to a few kinds of data gets through only where reads is given and
+  // everything in it is on its list; every other read endpoint refuses it.
+  const access = (who, kind, reads = null) => {
     if (kind === 'owner' && who.owner) return who;
+    if (kind === 'read' && who.token?.limited_to) {
+      const list = who.token.limited_to;
+      const allowed = (metric) => list.includes(metric) || (metric.startsWith('sleep_') && list.includes('sleep'));
+      const what = `This key is limited to ${list.join(', ') || 'nothing'}`;
+      if (!reads) throw new HttpError(403, `${what}. It reads /api/metrics, /api/sleep and /api/workouts only.`);
+      if (reads.sleep && !list.includes('sleep')) throw new HttpError(403, `${what}, not sleep.`);
+      if (reads.workouts && !list.includes('workouts')) throw new HttpError(403, `${what}, not workouts.`);
+      if (reads.metrics) {
+        if (reads.metrics.length === 0) throw new HttpError(403, `${what}. Name the metrics to read, for example ?metrics=${list.filter((m) => !LIMIT_AREAS.includes(m)).slice(0, 2).join(',') || 'sleep_min'}.`);
+        const refused = reads.metrics.filter((m) => !allowed(m));
+        if (refused.length) throw new HttpError(403, `${what}, not ${refused.join(', ')}.`);
+      }
+      return who;
+    }
     if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) return who;
     if (who.token) throw new HttpError(403, `This token has "${who.token.scope}" access; this endpoint needs "${kind}".`);
     throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
@@ -345,8 +363,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // while the person the data belongs to has not agreed to the storing of it. 403, not 401:
     // the phone app gives up its pairing on 401 only. On 403 it keeps what it has not sent,
     // shows this message, and tries again at its next sync.
-    const need = (caller, kind) => {
-      const found = access(caller, kind);
+    const need = (caller, kind, reads) => {
+      const found = access(caller, kind, reads);
       if (consentFree(method, path)) return found;
       // How the server is doing is the admin's to see, whatever they agreed to themselves.
       if (method === 'GET' && path === '/api/health' && (!found.user || found.user.role === 'admin')) return found;
@@ -405,8 +423,11 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       }
       if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
       const { db } = reader();
-      const out = handleMcp(db, await readJson(req));
-      return out == null ? send(res, 202, null) : send(res, 200, out);
+      // A key or a token is something another website cannot have. Without one the browser's own
+      // session is what gives access, and that counts for this server's own pages only.
+      if (!who.token) sameOrigin(req);
+      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION });
+      return send(res, status, body);
     }
 
     // --- sources: ingest ---------------------------------------------------
@@ -443,13 +464,14 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(res, 200, buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }));
     }
     if (method === 'GET' && path === '/api/metrics') {
-      const { db } = need(identify(req), 'read');
       const q = url.searchParams;
+      const metrics = q.get('metrics')?.split(',').map((s) => s.trim()).filter(Boolean);
+      const { db } = need(identify(req), 'read', { metrics: metrics ?? [] });
       return send(
         res,
         200,
         metricsTable(db, {
-          metrics: q.get('metrics')?.split(',').map((s) => s.trim()).filter(Boolean),
+          metrics,
           days: q.get('days') ?? undefined,
           group: q.get('group') ?? undefined,
           end: q.get('end') ?? undefined,
@@ -457,7 +479,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       );
     }
     if (method === 'GET' && path === '/api/workouts') {
-      const { db } = need(identify(req), 'read');
+      const { db } = need(identify(req), 'read', { workouts: true });
       const q = Object.fromEntries(url.searchParams);
       const { from, to } = range(db, q, 14);
       const details = q.details === 'true' || q.details === '1';
@@ -790,9 +812,16 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         return send(res, 201, { code, expires_in, server, reach: reachOf(server), link: `hale://pair?s=${encodeURIComponent(server)}&c=${code}` });
       }
       if (method === 'POST' && path === '/api/tokens') {
-        const { name, scope } = await readJson(req);
+        const { name, scope, limited_to: limitedTo } = await readJson(req);
         if (scope !== 'read' && scope !== 'write') throw new HttpError(400, 'scope must be "read" or "write".');
-        return send(res, 201, auth.createToken(name, scope));
+        let limits = null;
+        try {
+          if (limitedTo != null) limits = checkLimits(limitedTo);
+        } catch (err) {
+          throw new HttpError(400, err.message);
+        }
+        if (limits && scope !== 'read') throw new HttpError(400, 'Only a read key can be limited: limited_to goes with scope "read".');
+        return send(res, 201, auth.createToken(name, scope, { limitedTo: limits }));
       }
       const tokenId = /^\/api\/tokens\/(\d+)$/.exec(path)?.[1];
       if (method === 'DELETE' && tokenId) {

@@ -214,8 +214,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     const base = createAuth(db, user.role === 'admin' ? ownerKey : secret);
     if (user.role === 'admin') adminBase = base;
     return {
-      createToken(name, scope) {
-        const token = base.createToken(name, scope);
+      createToken(name, scope, options) {
+        const token = base.createToken(name, scope, options);
         index(sha256(token.token), user.id);
         return token;
       },
