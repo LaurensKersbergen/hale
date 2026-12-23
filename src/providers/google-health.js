@@ -433,7 +433,8 @@ function readCursor(text) {
 //   { ok: true, kind, received }                 all data types fetched
 //   { ok: false, error, received?, failed? }     logged as a failed run
 //   { ok: false, skipped: 'not connected' | 'already running' }
-export async function syncGoogleHealth({ db, secrets, fetch = globalThis.fetch, now = Date.now() / 1000, cause = 'manual', env = process.env }) {
+// store(body, options) is what stores a payload; the server hands it to another process.
+export async function syncGoogleHealth({ db, secrets, fetch = globalThis.fetch, now = Date.now() / 1000, cause = 'manual', env = process.env, store = (body, options) => ingest(db, body, options) }) {
   const conn = db.get('SELECT cursor FROM connections WHERE provider = ?', PROVIDER);
   if (!conn) return { ok: false, skipped: 'not connected' };
   // The timer and "node hale fetch fitbit" may meet; two fetches would do the same work twice.
@@ -480,7 +481,7 @@ export async function syncGoogleHealth({ db, secrets, fetch = globalThis.fetch, 
 
     const received = {};
     for (const part of chunks(payload)) {
-      const result = ingest(db, part, { provider: SOURCE_PROVIDER, kind, cause, session: run.session, now });
+      const result = await store(part, { provider: SOURCE_PROVIDER, kind, cause, session: run.session, now });
       for (const [key, n] of Object.entries(result.received)) received[key] = (received[key] || 0) + n;
     }
     // Only now: a cursor that moved before the data was stored would skip it for good.

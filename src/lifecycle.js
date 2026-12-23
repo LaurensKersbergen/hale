@@ -153,5 +153,5 @@ export async function stopServer({ server, gate, close, graceMs = STOP_GRACE_MS 
   clearInterval(idle);
   clearTimeout(timer);
   server.closeAllConnections();
-  close();
+  await close();
 }
