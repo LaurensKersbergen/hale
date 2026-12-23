@@ -584,7 +584,7 @@ test('the instructions and the list of tools follow what the caller may read', (
   const list = (p) => answerMcp(db, LIST, {}, { perm: p }).body.result.tools.map((t) => t.name);
   assert.deepEqual(list(permissionsOf(null)), TOOLS.map((t) => t.name));
   assert.deepEqual(list(perm(['events'])), ['get_events']);
-  assert.deepEqual(list(perm(['profile'])), []);
+  assert.deepEqual(list(perm(['profile'])), PROFILE_TOOL ? ['get_profile'] : []);
   assert.ok(instructionsFor(permissionsOf(null)).startsWith("Read-only access to the user's own health data. Start with get_longevity_briefing"));
   for (const areas of [['events'], ['sleep'], ['readings', 'sources'], ['briefing', 'workouts']]) {
     const said = instructionsFor(perm(areas));

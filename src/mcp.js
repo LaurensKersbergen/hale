@@ -43,12 +43,14 @@ const ABOUT = {
 // can call, and say where the user can allow more.
 export function instructionsFor(perm = EVERYTHING) {
   if (perm.all || TOOLS.every((t) => mayUseTool(perm, t.name))) return INSTRUCTIONS;
-  const can = (name) => mayUseTool(perm, name);
+  // Only tools this server has: an area can hold a tool that comes with a later version.
+  const can = (name) => TOOLS.some((t) => t.name === name) && mayUseTool(perm, name);
   const about = Object.keys(ABOUT).filter(can).map((name) => ABOUT[name]);
   if (can('get_metrics')) about.splice(can('list_metrics') ? 1 : 0, 0, mayRead(perm, 'readings') ? 'get_metrics reads any of them' : `get_metrics reads the nightly sleep values (${SLEEP_DAILY.join(', ')})`);
   return [
     `Read-only access to part of the user's own health data: the user allowed this agent to read ${areasText([...perm.areas])}, and can change that in Olna, under Connections.`,
     can('get_longevity_briefing') && "Start with get_longevity_briefing: it already compares the data with the user's targets and names what to focus on today.",
+    can('get_profile') && 'At the start of a conversation about health, call get_profile: what the user wrote about themselves. Respect it in every answer.',
     about.length && `${can('get_longevity_briefing') ? 'For detail or a trend: ' : 'The tools: '}${about.join(', ')}.`,
     mayRead(perm, 'readings') && 'Different kinds are not comparable even when they sound alike (hrv is SDNN, hrv_rmssd is RMSSD).',
     'Always give numbers with their unit. Keep advice short and concrete. This is personal health data: do not store or share it elsewhere.',
