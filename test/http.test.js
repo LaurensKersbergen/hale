@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, gzipSync } from 'node:zlib';
 import { mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -686,4 +686,37 @@ test('addresses are classified by who can reach them', () => {
   assert.equal(lanAddress({ lo: [nic('127.0.0.1', { internal: true })], eth0: [nic('10.1.2.3')], wlan0: [nic('192.168.1.20')] }), '192.168.1.20');
   assert.equal(lanAddress({ lo: [nic('127.0.0.1', { internal: true })], eth0: [nic('203.0.113.9')] }), null);
   assert.equal(lanAddress({ en0: [{ address: 'fe80::1', family: 'IPv6', internal: false }, nic('169.254.10.1')] }), null);
+});
+
+test('a send may be gzipped, and the server says that it takes it', async () => {
+  const s = await boot();
+  try {
+    const key = await s.token('write', 'iPhone');
+    const post = (body, headers = {}) => fetch(`${s.base}/ingest`, { method: 'POST', headers: { ...bearer(key), 'Content-Type': 'application/json', ...headers }, body });
+    const at = iso(Date.now() - 3600_000);
+    const text = JSON.stringify({ samples: [{ type: 'HKQuantityTypeIdentifierHeartRate', start: at, value: 61, unit: 'bpm', id: 'A', source: 'Sam\u2019s Watch' }] });
+
+    const plain = await post(text);
+    assert.equal(plain.status, 200);
+    assert.equal(plain.headers.get('accept-encoding'), 'gzip');
+
+    const packed = await post(gzipSync(text.replace('61', '62')), { 'Content-Encoding': 'gzip' });
+    assert.equal(packed.status, 200);
+    assert.deepEqual((await packed.json()).received, { heart_rate: 1 });
+    assert.deepEqual({ ...s.db.get("SELECT value, source FROM samples WHERE metric = 'heart_rate'") }, { value: 62, source: 'Sam\u2019s Watch' });
+
+    assert.equal((await post('not gzip', { 'Content-Encoding': 'gzip' })).status, 400);
+    assert.equal((await post(gzipSync(text).subarray(0, 40), { 'Content-Encoding': 'gzip' })).status, 400);
+    const other = await post(text, { 'Content-Encoding': 'br' });
+    assert.equal(other.status, 415);
+    assert.equal(other.headers.get('accept-encoding'), 'gzip');
+    // A few kilobytes that unpack into more than a send may hold.
+    assert.equal((await post(gzipSync(Buffer.alloc(33 * 1024 * 1024, 32)), { 'Content-Encoding': 'gzip' })).status, 413);
+    // Only a send is unpacked: signing in and pairing stay as small as they were.
+    const login = await fetch(`${s.base}/api/pair`, { method: 'POST', headers: { 'Content-Encoding': 'gzip' }, body: gzipSync('{"code":"X"}') });
+    assert.equal(login.status, 400);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM samples').n, 1);
+  } finally {
+    s.close();
+  }
 });

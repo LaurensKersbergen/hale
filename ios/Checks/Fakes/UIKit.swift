@@ -10,6 +10,9 @@ public struct UIBackgroundTaskIdentifier: Hashable, Sendable {
     public enum State: Int, Sendable { case active, inactive, background }
     /// The checks set this to put the app in the background.
     public var applicationState = State.active
+    /// True keeps the screen on. How often it was switched on is what the checks look at.
+    public var isIdleTimerDisabled = false { didSet { if isIdleTimerDisabled { keptAwake += 1 } } }
+    public private(set) var keptAwake = 0
     private var handlers: [Int: @MainActor @Sendable () -> Void] = [:]
     private var issued = 0
     /// Background tasks that were begun and not ended yet.

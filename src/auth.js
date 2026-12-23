@@ -161,7 +161,8 @@ export function createAuth(db, ownerKey) {
       const row = db.get('SELECT id, name, scope, last_used, limited_to, areas FROM tokens WHERE hash = ?', sha256(token));
       if (!row) return null;
       const now = Math.floor(Date.now() / 1000);
-      if (!row.last_used || now - row.last_used > 60) db.run('UPDATE tokens SET last_used = ? WHERE id = ?', now, row.id);
+      // Left for the next request when a send of this person is being stored right now.
+      if (!row.last_used || now - row.last_used > 60) db.tryRun('UPDATE tokens SET last_used = ? WHERE id = ?', now, row.id);
       const { limited_to, areas } = withLimits(row);
       return { id: row.id, name: row.name, scope: row.scope, ...(limited_to ? { limited_to } : {}), ...(areas ? { areas } : {}) };
     },
