@@ -41,7 +41,7 @@ The page shows a code. Open the Olna app on your iPhone, scan it, and allow acce
 
 **3. Connect an assistant if you want to**
 
-Press *Connect agent*, copy the MCP address and paste it where your assistant asks for an MCP server or connector. When you return to Olna, check the app and the address before you approve it. Then ask it: "How am I doing today?"
+Press *Connect agent*, copy the MCP address and paste it where your assistant asks for an MCP server or connector. Or choose your app under *Steps for your app*: the page shows the exact steps for it with your address filled in, and a one-click button for Cursor, VS Code, LM Studio and Goose. [Connect your assistant](#connect-your-assistant) lists every app. When you return to Olna, check the app and the address before you approve it. Then ask it: "How am I doing today?"
 
 If your assistant cannot sign in, read about [the older key option](#a-key-the-older-way) before choosing it. A link with a key in it can end up in browser history and hosting logs.
 
@@ -61,6 +61,7 @@ Everything the page does is also a command, so a script or an agent can do the w
 ```bash
 node hale pair            # shows the pairing code in the terminal and waits for the iPhone
 node hale agent           # prints the MCP address an agent signs in at
+node hale connect cursor  # the steps, command or config for one app, with your address in it
 node hale agent Claude    # for an agent that cannot sign in: prints a link with a key in it
 node hale source Garmin   # prints a send link for a source that is not the iPhone
 node hale status          # what is connected, and when it last synced
@@ -402,6 +403,46 @@ node hale prefer --reset             # back to the built-in order
 
 The day values behind the briefing are worked out again when you change this.
 
+## Connect your assistant
+
+Every app below takes the same MCP address, `https://<your-address>/mcp`. On the web page, *Connect agent › Steps for your app* shows the steps for one app with your address filled in. In a terminal, `node hale connect` lists the apps and `node hale connect <app>` prints the steps, command or config for one (`--json` for a script). Both read the same list, [`public/agents.js`](public/agents.js), so they never disagree.
+
+Only Claude Code has been tried against an Olna server: it signed in through OAuth against the owner's server on a public HTTPS address. Every other row follows the maker's own documentation as of December 2026 and has not been tried. Menus and formats change; if a step is wrong, the link in the last column has the current one.
+
+| App | How | Signs in | Tried with Olna | Always-on context | Maker's instructions |
+| --- | --- | --- | --- | --- | --- |
+| Claude (web, desktop, phone) | Connectors › Add › Add custom connector, on the web or the desktop | OAuth | No | Not yet | [Anthropic](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp) |
+| ChatGPT | Plugins › + › Add custom MCP server, choose OAuth. Business, Enterprise and Edu, web only | OAuth | No | Not yet | [OpenAI](https://help.openai.com/en/articles/12584461) |
+| Grok | grok.com › Connectors › New Connector › Custom | Not documented | No | Not yet | [xAI](https://docs.grok.com/grok/connectors) |
+| Perplexity | Plugins › Add custom › Add MCP connector › Remote, choose OAuth | OAuth | No | Not yet | [Perplexity](https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors) |
+| Le Chat (Mistral) | Connectors › Add Connector › Custom MCP Connector | OAuth | No | Not yet | [Mistral](https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors) |
+| Claude Code | `claude mcp add --transport http olna --scope user https://<your-address>/mcp`, then `/mcp` | OAuth | **Yes** | Not yet | [Anthropic](https://code.claude.com/docs/en/mcp) |
+| Codex (CLI, IDE, ChatGPT desktop app) | `codex mcp add olna --url https://<your-address>/mcp`, then `codex mcp login olna` | OAuth | No | Not yet | [OpenAI](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) |
+| Cursor | One click (`cursor://` link), or `~/.cursor/mcp.json` | OAuth | No | Not yet | [Cursor](https://docs.grok.com/build/agents-window/mcp/install-links) (cursor.com/docs now leads here) |
+| VS Code (GitHub Copilot) | One click (`vscode:mcp/install` link), or `.mcp.json` | OAuth | No | Not yet | [Microsoft](https://code.visualstudio.com/api/extension-guides/ai/mcp) |
+| Gemini CLI | `gemini mcp add --transport http --scope user olna https://<your-address>/mcp`, then `/mcp auth olna` | OAuth | No | Not yet | [Google](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md) |
+| GitHub Copilot CLI | `copilot mcp add --transport http olna https://<your-address>/mcp` | When asked; GitHub does not document how | No | Not yet | [GitHub](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) |
+| Windsurf | `mcp_config.json`, with `serverUrl` | OAuth | No | Not yet | [Windsurf](https://docs.devin.ai/windsurf/plugins/cascade/mcp) |
+| Zed | Settings › AI › MCP Servers › Add Remote Server, or `context_servers` in settings.json | OAuth | No | Not yet | [Zed](https://zed.dev/docs/ai/mcp) |
+| LM Studio (0.4.10 or newer) | One click (`lmstudio://` link), or `mcp.json` | OAuth | No | Not yet | [LM Studio](https://lmstudio.ai/docs/app/mcp/deeplink) |
+| Goose | One click (`goose://` link), or `goose configure` › Remote Extension (Streamable HTTP) | OAuth | No | Not yet | [Goose](https://goose-docs.ai/docs/getting-started/using-extensions/) |
+| Raycast (Pro) | Install MCP Server | OAuth | No | Not yet | [Raycast](https://manual.raycast.com/ai/model-context-protocol) |
+| OpenAI or xAI API, your own bot | A remote MCP tool in the request, [with an agent key](#a-key-the-older-way) | Key | No | Not yet | [OpenAI](https://developers.openai.com/api/docs/guides/tools-connectors-mcp), [xAI](https://docs.grok.com/developers/tools/remote-mcp) |
+
+- **Where it connects from.** Claude, ChatGPT, Grok, Perplexity, Le Chat and the two APIs reach Olna from their makers' servers, so they need a public HTTPS address: see [Make it reachable](#make-it-reachable). The other apps connect from your own computer, so they also work with a server on this computer or your network. The page and `node hale connect` say which apps can reach your server.
+- **Signing in.** Every app except the APIs opens Olna in your browser, where you approve it; see [Signing in](#signing-in-oauth). An app that cannot sign in can use [a key](#a-key-the-older-way).
+- **Always-on context.** A plugin or hook that gives an assistant your briefing at the start of every session, without you asking, is not part of Olna yet. When one ships for an app, it goes in this column and on the page.
+- **Another app.** Anything that takes a remote MCP address with OAuth (Streamable HTTP) should work with the same address.
+
+### Directories and discovery
+
+Every Olna server has its own address, so a directory cannot list one address for everyone. Two things describe Olna without one:
+
+- [`server.json`](server.json) is an entry for the official [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.LaurensKersbergen/olna`, with the address as a template, `https://{host}/mcp`, where a person fills in their own. The registry has [allowed such templates](https://modelcontextprotocol.io/registry/remote-servers) since its 2025-12-11 schema. Olna is not listed yet: the workflow [`.github/workflows/mcp-registry.yml`](.github/workflows/mcp-registry.yml) publishes it, and runs only when the owner starts it by hand. Which apps let a person fill in a template from the registry is not known.
+- `GET /mcp/server-card` answers with an [MCP Server Card](https://modelcontextprotocol.io/seps/2127-mcp-server-cards): the name, the version and this server's own MCP address, to anyone, with no sign-in. It is the same for everyone on a server and holds nothing of anyone. No app is known to read it yet.
+
+The OAuth descriptions an app reads to sign in are in [Signing in](#signing-in-oauth).
+
 ## Connecting agents
 
 There are two ways. Signing in is the one to use where it works; a key is for everything else.
@@ -416,11 +457,7 @@ Give the agent the plain MCP address, `https://<your-address>/mcp`. There is no 
 
 The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again, and it never reads more than you ticked. Under *Connections › Agents › Manage* you can see what it may read, when it connected and when it last used the connection. *Access* changes what it may read: that counts from its next request, also with the token it holds. Or run `node hale allow a<number> sleep,workouts`. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
 
-Where the field usually is. Menus move, and none of these apps has been tried against Olna:
-
-- Claude: Settings › Connectors › Add custom connector.
-- ChatGPT: Settings › Connectors, turn on developer mode, then Create.
-- Grok and your own bots: add Olna as a remote MCP server.
+Where to paste the address in each app, and which have been tried: [Connect your assistant](#connect-your-assistant).
 
 For whoever builds a client. Olna is its own OAuth 2.1 authorization server, written against the MCP authorization specification of 2026-07-28:
 
@@ -454,12 +491,12 @@ For agents that cannot sign in, create a key: *Connect agent › Older way: a li
 
 A key in a link is part of the address, so it shows up in the request logs of whoever hosts the server. That is why it is the older way. To stop accepting such links, turn off *Allow links with a key in them* under *Connections*, or run `node hale key-links off`. This goes for every link with a key in it: agent links (`/mcp/<agent-key>`) and send links (`/ingest/<send-key>`) alike. Keys then work in an `Authorization` header only, and links you gave out before answer `403`. The iPhone app sends its key in a header and is not affected. A Shortcut or script that posts to a send link has to change: see [docs/shortcut.md](docs/shortcut.md). The setting is per person and is on unless you turn it off, so nothing changes for an install from before.
 
-For a bot you build yourself, add Olna as a remote MCP tool in the request. The field names below come from each vendor's own Python SDK; the requests themselves have not been run against their APIs.
+For a bot you build yourself, add Olna as a remote MCP tool in the request. The field names below come from [OpenAI's API reference](https://developers.openai.com/api/docs/guides/tools-connectors-mcp) and [xAI's documentation](https://docs.grok.com/developers/tools/remote-mcp); the requests themselves have not been run against their APIs.
 
 | API | Entry in `tools` |
 | --- | --- |
-| OpenAI Responses API | `{"type": "mcp", "server_label": "hale", "server_url": "https://<your-address>/mcp", "authorization": "<agent-key>"}` |
-| xAI SDK (Grok) | `mcp(server_url="https://<your-address>/mcp", server_label="hale", authorization="<agent-key>")` |
+| OpenAI Responses API | `{"type": "mcp", "server_label": "olna", "server_url": "https://<your-address>/mcp", "headers": {"Authorization": "Bearer <agent-key>"}}` |
+| xAI SDK (Grok) | `mcp(server_url="https://<your-address>/mcp", server_label="olna", authorization="<agent-key>")` |
 
 The server accepts the key with or without the word `Bearer` in front, so it does not matter which of the two a platform sends.
 
@@ -610,6 +647,8 @@ src/app.js           routes and access control
 src/routes/, cli/    routes and commands of the parts outside the core
 src/scheduler.js     what Olna does by itself on a clock
 public/              the web page, the QR encoder and the export reader that runs in the browser
+public/agents.js     how to connect each assistant: read by the page and by "node hale connect"
+server.json          the entry for the MCP Registry, and the name and description of the server card
 ios/Hale/            the iPhone app (SwiftUI, HealthKit)
 ios/Checks/          runs the app's sync code without an iPhone
 ```
@@ -627,10 +666,10 @@ Verified:
 - **Server**: ingest, storage, authentication, pairing, and the MCP and REST interfaces, by the automated tests. They include the two links: an agent link that speaks MCP and also answers a plain request with the briefing as text, and a send link that accepts the example from the OpenAPI schema and refuses to read. They also cover what was set up under the project's earlier name, Vitals: keys that start with `vt_` stay valid, and a data folder that holds `vitals.db` is carried over.
 - **Starting and stopping**: by the automated tests, with the real server as a separate process: it answers `/healthz` while it opens its databases and `503` with `Retry-After` to everything else (a JSON-RPC error over MCP), upgrades the databases in a worker before it serves from them, and on `SIGTERM` finishes a send that is under way, closes its databases and ends with 0. Timed by hand on a database of 3.3 million readings: see [Deploys](docs/railway.md#deploys-the-moment-without-an-answer).
 - **Several people**: by the automated tests, over HTTP against a server with a data folder on disk: joining with a code that works once and expires, a member's key and session, and every way the tests could think of to cross from one person to another (another member's key or session, the admin on a member's data through every read route, MCP tool, export and backup, a session signed with the owner key, a removed person's keys, session and pairing code, an index row that points at the wrong person). Inviting, joining and removing were also run in a real browser. Not tested: many people at once, and a server with more people than databases it keeps open under real load.
-- **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
-- **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, and the export import. The pairing QR code was read back by an independent decoder.
+- **Commands**: the tests run them as separate processes against a server: pairing a phone, creating an agent link that is then read as text and over MCP, creating a send link that a source then posts to, targets, an export, erasing, `connect` for a list and for one app, and the errors. Waiting for the phone was run in a real terminal. The code drawn in the terminal is checked module by module against the QR code, but has not been scanned by a camera.
+- **Web page**: the whole flow in a real browser at desktop and phone widths: setup on an empty server, creating an agent link and a send link, revoking, targets, the export import, and choosing an app under *Connect agent*, whose one-click link is read back to this server's address. The pairing QR code was read back by an independent decoder.
 - **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the eight tools, reads the health context as a resource and gets a prompt, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. CI runs it on every pull request and on `main`.
-- **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Not tested: any real assistant (Claude, ChatGPT, Grok) signing in, and the fetch of a client metadata document from a real site on the internet.
+- **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Claude Code signed in this way against the owner's server on a public HTTPS address, by hand. Not tested: any other assistant (Claude, ChatGPT, Grok and the rest of [the list](#connect-your-assistant)) signing in, and the fetch of a client metadata document from a real site on the internet.
 - **Always-on context**: the context, its limit and what each list of areas gets, `/api/context`, the resources and prompts in both protocol versions, and `olna-context` against a server that answers, is down, refuses the key or hangs, by the automated tests. The Claude Code plugin's hook ran in Claude Code 2.1.327 against a local server and the model read the context from it; `claude plugin validate` passes. The other integrations follow their makers' documentation and were not run (see `integrations/`).
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
@@ -645,6 +684,7 @@ Not verified, because it needs hardware and accounts the development environment
 - **The iPhone app has not been run on an iPhone.** In the simulator it has: see above. How fast a real phone reads years of Watch data from Apple Health, and sends it, has not been measured.
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
+- The steps for each app in [Connect your assistant](#connect-your-assistant), other than Claude Code, and the one-click links for Cursor, VS Code, LM Studio and Goose. The tests check that each link holds this server's address in the form the maker's documentation gives; nobody has clicked one into the app. The [MCP Registry](#directories-and-discovery) entry has not been published or validated by the registry.
 - The pairing code has not been scanned with a real camera.
 - How iOS behaves around the app: the question it asks before the app may reach a server on your home network, and how much time it gives a sync in the background. The app is written for both, from Apple's documentation.
 - **Railway.** `railway.json` and `docs/railway.md` follow Railway's documentation; no deploy was made from the development environment. Olna's own part of the gap during a deploy was measured locally (about 0.15 seconds to the first answer, a few milliseconds to stop); Railway's part, stopping the old container and moving the volume, was not. What is known to break a first deploy there is handled: the Dockerfile has no `VOLUME` line, the server takes a disk mounted as root without running as root, and it refuses to start without a volume.
