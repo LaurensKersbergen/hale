@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.LaurensKersbergen/olna",
+  "title": "Olna",
+  "description": "Your own health archive on your own server: sleep, workouts, readings and a daily briefing.",
+  "version": "3.4.0",
+  "websiteUrl": "https://github.com/LaurensKersbergen/hale",
+  "repository": {
+    "url": "https://github.com/LaurensKersbergen/hale",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{host}/mcp",
+      "variables": {
+        "host": {
+          "description": "The address of your own Olna server, without https:// and without /mcp",
+          "isRequired": true,
+          "placeholder": "health.example.com"
+        }
+      }
+    }
+  ]
+}
