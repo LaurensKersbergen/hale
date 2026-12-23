@@ -140,6 +140,14 @@ export function openapi(baseUrl) {
           responses: ok('Briefing with focus actions, pillar status and a ready-to-read text version.'),
         },
       },
+      '/api/profile': {
+        get: {
+          operationId: 'getHealthProfile',
+          summary: 'What the owner wrote about themselves for every assistant: who they are, goals, conditions and medication, how they want advice. Read it with the briefing at the start of a conversation about health and follow its preferences. Only the owner writes it.',
+          parameters: [],
+          responses: ok('sections (about, goals, health, preferences, other; each with title, text and updated, empty text when not written), updated, limits, and birth_year, max_hr, max_hr_used and exercise_minutes_from, which set the heart rate zones.'),
+        },
+      },
       '/api/metrics': {
         get: {
           operationId: 'getMetrics',

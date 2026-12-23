@@ -1,5 +1,6 @@
 import { buildBriefing } from './briefing.js';
 import { DAILY_METRICS } from './metrics.js';
+import { profileText } from './profile.js';
 import { MAX_DAYS, requestedDay, today, workouts } from './query.js';
 import { eventsText, metricTypesText, pillarText, range, readingsText, sleepText, sourcesText, workoutsText } from './read.js';
 import { workoutStatsText, workoutsDetailed } from './workouts.js';
@@ -16,6 +17,7 @@ const CACHE = { ttlMs: 60 * 60 * 1000, cacheScope: 'private' };
 const INSTRUCTIONS =
   "Read-only access to the user's own health data. " +
   'Start with get_longevity_briefing: it already compares the data with the user\'s targets and names what to focus on today. ' +
+  'At the start of a conversation about health, call get_profile with it: what the user wrote about themselves (who they are, their goals, conditions, injuries and medication, and how they want advice). Respect that profile, and give advice the way it asks, in every answer. ' +
   'The rest of the archive is there when the user asks for detail or a trend: list_metrics shows which kinds of readings exist, ' +
   'get_metrics reads any of them, get_sleep shows nights and naps, get_workouts sessions (with heart rate zones, or statistics over a period), get_events meals and the menstrual cycle when the user logs them, get_sources who delivered the data and whether it is current. ' +
   'Different kinds are not comparable even when they sound alike (hrv is SDNN, hrv_rmssd is RMSSD). Always give numbers with their unit. ' +
@@ -42,6 +44,16 @@ export const TOOLS = [
       properties: { date: { type: 'string', description: 'Day to evaluate as YYYY-MM-DD. Defaults to today in the user\'s time zone.' } },
       additionalProperties: false,
     },
+    annotations: READ_ONLY,
+  },
+  {
+    name: 'get_profile',
+    title: 'Health profile',
+    description:
+      'What the user wrote about themselves for every assistant: who they are, what they are working towards, conditions, injuries, medication and allergies, and how they want advice given (units, tone, what to leave out). ' +
+      'With their targets, and their birth year and maximum heart rate when they gave them. Call it together with get_longevity_briefing at the start of a conversation about health, and follow its preferences. ' +
+      'It is the user\'s own account, not a diagnosis. Says so when the user has not written one yet.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: READ_ONLY,
   },
   {
@@ -196,6 +208,7 @@ export function callTool(db, name, args = {}) {
     if (requestedDay(db, args.date, 'date') > now) throw new RangeError(`${args.date} has not happened yet: today is ${now} in the user's time zone. Leave date out for today.`);
     return buildBriefing(db, { date: args.date }).text;
   }
+  if (name === 'get_profile') return profileText(db);
   if (name === 'list_metrics') return metricTypesText(db);
   if (name === 'get_metrics') return isPillarCall(args) ? pillarText(db, args) : readingsText(db, args);
   if (name === 'get_sleep') return sleepText(db, args);

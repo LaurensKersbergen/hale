@@ -130,7 +130,7 @@ export function removeRaw(db) {
   return removed;
 }
 
-const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs'];
+const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs', 'profile'];
 
 // Everything Hale holds about the user, one JSON object per line, in a format that needs no
 // Hale to read: {"table": "...", "row": {...}}. Keys and credentials are left out.

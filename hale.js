@@ -9,6 +9,7 @@ import { importFile } from './public/import.js';
 import { qrMatrix } from './public/qr.js';
 import { qrBlock } from './src/terminal-qr.js';
 import { newKey } from './src/secrets.js';
+import profileCli from './cli/profile.js';
 import providersCli from './cli/providers.js';
 import readCli from './cli/read.js';
 import replayCli from './cli/replay.js';
@@ -417,7 +418,7 @@ const commands = {
   },
 
   async erase() {
-    if (!flags.has('--yes')) fail('This deletes all stored health data; connections and targets are kept. To go ahead: node hale erase --yes');
+    if (!flags.has('--yes')) fail('This deletes all stored health data and the profile you wrote for your agents; connections and targets are kept. To go ahead: node hale erase --yes');
     const result = await api('/api/data', { method: 'DELETE' });
     console.log(asJson ? JSON.stringify(result) : 'All health data is deleted. Pair the phone again to have it send its history once more.');
   },
@@ -425,7 +426,7 @@ const commands = {
 
 // Each part of Hale outside the core brings its own commands.
 let moreUsage = '';
-for (const part of [readCli, providersCli, replayCli, usersCli]) {
+for (const part of [readCli, profileCli, providersCli, replayCli, usersCli]) {
   const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base });
   Object.assign(commands, added.commands);
   moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';
