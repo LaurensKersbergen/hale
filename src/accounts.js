@@ -222,6 +222,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         return token;
       },
       listTokens: () => base.listTokens(),
+      limitToken: (id, change) => base.limitToken(id, change),
       revokeToken(id) {
         const row = db.get('SELECT hash FROM tokens WHERE id = ?', id);
         const done = base.revokeToken(id);

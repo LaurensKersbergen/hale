@@ -23,6 +23,9 @@ const bearer = (t) => ({ authorization: `Bearer ${t}` });
 const marked = (value) => ({ samples: [{ metric: 'steps', start: iso(Date.now() - 2 * 3600_000), end: iso(Date.now() - 3600_000), value, source: 'Watch' }] });
 const LIST = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
 const STEPS = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_metrics', arguments: { metrics: ['steps'], days: 2 } } };
+// What a new agent may read unless the person ticks more: everything but meals, the cycle and pregnancy.
+const DEFAULT_SCOPE = 'read:briefing read:profile read:sleep read:workouts read:readings read:sources';
+const ALL_SCOPES = ['read', 'read:briefing', 'read:profile', 'read:sleep', 'read:workouts', 'read:readings', 'read:events', 'read:sources'];
 
 // What every server in these tests can do, whether it holds one person or several.
 function client(base) {
@@ -132,7 +135,7 @@ test('an agent finds out where to sign in, registers, and is told what the serve
     assert.match(refused.headers.get('www-authenticate'), /scope="read"/);
 
     const resource = (await s.call(new URL(where).pathname)).json;
-    assert.deepEqual(resource, { resource: `${s.base}/mcp`, authorization_servers: [s.base], scopes_supported: ['read'], bearer_methods_supported: ['header'], resource_name: 'Olna' });
+    assert.deepEqual(resource, { resource: `${s.base}/mcp`, authorization_servers: [s.base], scopes_supported: ALL_SCOPES, bearer_methods_supported: ['header'], resource_name: 'Olna' });
     assert.deepEqual((await s.call('/.well-known/oauth-protected-resource')).json, resource);
 
     const meta = (await s.call('/.well-known/oauth-authorization-server')).json;
@@ -145,6 +148,7 @@ test('an agent finds out where to sign in, registers, and is told what the serve
     assert.deepEqual(meta.response_types_supported, ['code']);
     assert.deepEqual(meta.grant_types_supported, ['authorization_code', 'refresh_token']);
     assert.deepEqual(meta.token_endpoint_auth_methods_supported, ['none']);
+    assert.deepEqual(meta.scopes_supported, ALL_SCOPES);
     assert.equal(meta.client_id_metadata_document_supported, true);
     assert.equal(meta.authorization_response_iss_parameter_supported, true);
 
@@ -199,6 +203,9 @@ test('the whole way: request, sign in, approve, code, tokens, an MCP call', asyn
     assert.equal(shown.json.redirect_host, 'agent.example');
     assert.equal(shown.json.redirect_uri, REDIRECT);
     assert.equal(shown.json.scope, 'read');
+    // A box for each area, ticked but for meals, the cycle and pregnancy.
+    assert.deepEqual(shown.json.areas.map((a) => [a.area, a.checked, a.requested]), [['briefing', true, true], ['profile', true, true], ['sleep', true, true], ['workouts', true, true], ['readings', true, true], ['events', false, true], ['sources', true, true]]);
+    assert.equal(shown.json.areas.find((a) => a.area === 'events').name, 'Meals, the menstrual cycle and pregnancy');
     assert.equal(shown.json.loopback, false);
     assert.equal(shown.json.resource, `${s.base}/mcp`);
 
@@ -229,12 +236,13 @@ test('the whole way: request, sign in, approve, code, tokens, an MCP call', asyn
     assert.deepEqual(Object.keys(traded.json).sort(), ['access_token', 'expires_in', 'refresh_token', 'scope', 'token_type']);
     assert.match(traded.json.access_token, /^hale_at_[A-Za-z0-9_-]{43}$/);
     assert.match(traded.json.refresh_token, /^hale_rt_[A-Za-z0-9_-]{43}$/);
-    assert.deepEqual([traded.json.token_type, traded.json.expires_in, traded.json.scope], ['Bearer', 3600, 'read']);
+    assert.deepEqual([traded.json.token_type, traded.json.expires_in, traded.json.scope], ['Bearer', 3600, DEFAULT_SCOPE]);
 
-    // The agent reads, over MCP and as text, with the token in the header.
+    // The agent reads, over MCP and as text, with the token in the header. Not the events:
+    // nobody ticked them.
     const listed = await s.mcp(traded.json.access_token);
     assert.equal(listed.status, 200);
-    assert.equal(listed.json.result.tools.length, 8);
+    assert.deepEqual(listed.json.result.tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources']);
     assert.match((await s.mcp(traded.json.access_token, STEPS)).json.result.content[0].text, /734561/);
     assert.match((await s.call('/mcp', { headers: bearer(traded.json.access_token) })).text, /^Longevity briefing/);
 
@@ -406,7 +414,7 @@ test('a refresh token is traded for a new pair once; used twice, the agent is di
     assert.equal(second.status, 200);
     assert.notEqual(second.json.refresh_token, first.refresh_token);
     assert.notEqual(second.json.access_token, first.access_token);
-    assert.deepEqual([second.json.token_type, second.json.expires_in, second.json.scope], ['Bearer', 3600, 'read']);
+    assert.deepEqual([second.json.token_type, second.json.expires_in, second.json.scope], ['Bearer', 3600, DEFAULT_SCOPE]);
     // The new pair works, the access token from before does not.
     assert.equal((await s.mcp(second.json.access_token)).status, 200);
     assert.equal((await s.mcp(first.access_token)).status, 401);

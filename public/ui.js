@@ -39,6 +39,7 @@ const ICONS = {
   phone: [['rect', { x: 6, y: 2.5, width: 8, height: 15, rx: 2.25 }], ['path', { d: 'M9 14.5h2' }]],
   agent: [['path', { d: 'M10 3l1.7 4.3L16 9l-4.3 1.7L10 15l-1.7-4.3L4 9l4.3-1.7z' }], ['path', { d: 'M15.5 14v3M14 15.5h3' }]],
   pulse: [['path', { d: 'M2.5 10.5H6l2-5.5 3.5 10 2-4.5h4' }]],
+  activity: [['path', { d: 'M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01' }]],
   key: [['circle', { cx: 6.5, cy: 13.5, r: 3 }], ['path', { d: 'M8.7 11.3L16 4M13 7l2 2' }]],
   keyboard: [['rect', { x: 2.5, y: 5.5, width: 15, height: 9, rx: 2 }], ['path', { d: 'M5.6 8.5h.01M8.5 8.5h.01M11.5 8.5h.01M14.4 8.5h.01M6.5 11.5h7' }]],
   download: [['path', { d: 'M10 3.5v9M6.5 9l3.5 3.5L13.5 9M4 16.5h12' }]],
