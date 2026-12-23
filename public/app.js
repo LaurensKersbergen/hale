@@ -1,6 +1,6 @@
 import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, metricName, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
 import { h, icon, kbd, MOD, busy, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
-import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent } from './connect.js';
+import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
 import { DAY } from './trend.js';
 import { renderData, renderSources } from './views.js';
@@ -349,13 +349,15 @@ async function renderConsent() {
 
   const error = h('p', { cls: 'error', role: 'alert' });
   const approve = h('button', { cls: 'btn btn-primary', type: 'button', id: 'consent-approve' }, 'Approve');
+  // One box per area. Meals, the cycle and pregnancy come unticked: the person ticks them.
+  const choices = areaChoices(info.areas || [], { id: 'consent-area', onChange: (list) => (error.textContent = list.length ? '' : 'Tick at least one, or refuse.') });
   const refuse = h('button', { cls: 'btn', type: 'button', id: 'consent-refuse' }, 'Refuse');
   const decide = (yes) =>
     busy(yes ? approve : refuse, async () => {
       approve.disabled = refuse.disabled = true;
       error.textContent = '';
       try {
-        const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes } });
+        const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes, ...(yes ? { areas: choices.value() } : {}) } });
         location.assign(redirect);
         // The buttons stay as they are until the browser has left.
         await new Promise((r) => setTimeout(r, 4000));
@@ -374,11 +376,11 @@ async function renderConsent() {
   flow({ title: 'Connect an agent?', wide: true, cls: 'consent' },
     h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' asks to read your health data on this server.'),
     h('ul', { cls: 'plain consent-facts' },
-      h('li', {}, h('strong', {}, 'It may read: '), 'your briefing, readings, sleep, workouts and where they come from.'),
-      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything.'),
+      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything. You can change what it may read later, under Connections.'),
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
     ),
+    choices.el,
     h('p', { cls: 'notice is-warn' }, info.loopback
       ? 'This app runs on the computer your browser is on, and Olna cannot check its name. Approve only if you started this yourself a moment ago.'
       : 'Olna cannot check the name. Approve only if you started this yourself and the address belongs to that app.'),

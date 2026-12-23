@@ -6,7 +6,8 @@
 
 Signs in as the owner to create an agent key and a phone token, then covers the ways an
 agent connects (signing in through OAuth, the key in the link, the key as an Authorization
-header), the tools, and what is refused. The OAuth sign-in is the client library's own:
+header), the tools, what is refused, a key that may read part of the data, and the record
+of what was read. The OAuth sign-in is the client library's own:
 discovery, registration, PKCE and the token request. Only the person is played by this
 script, which approves the request with the owner's session where a browser would show the
 approval screen. On a server without data it also sends a step count with the phone token
@@ -65,7 +66,11 @@ def oauth(base, api, memory, name="MCP check (OAuth)"):
         query = "?" + urlsplit(url).query
         shown = api("POST", "/api/oauth/consent", {"query": query})
         expect(shown["client"]["name"] == name and shown["scope"] == "read", "the approval screen names the client and read-only access", shown)
-        decided = api("POST", "/api/oauth/decision", {"query": query, "ticket": shown["ticket"], "approve": True})
+        ticked = [a["area"] for a in shown["areas"] if a["checked"]]
+        expect("events" not in ticked and "sleep" in ticked, "meals, the cycle and pregnancy are not ticked by themselves", ticked)
+        # The person ticks every box, so every tool below is there.
+        areas = [a["area"] for a in shown["areas"]]
+        decided = api("POST", "/api/oauth/decision", {"query": query, "ticket": shown["ticket"], "approve": True, "areas": areas})
         answer.update({k: v[0] for k, v in parse_qs(urlsplit(decided["redirect"]).query).items()})
 
     async def callback():
@@ -118,6 +123,23 @@ async def use(url, headers=None, sent=False, auth=None):
             expect(not sources.is_error, "get_sources answers")
             wrong = await session.call_tool("get_metrics", {"metrics": ["nonsense"]})
             expect(wrong.is_error, "a wrong argument comes back as a tool error the model can read")
+
+
+async def limited(url, headers):
+    """A key that may read sleep only: two tools, and a clear refusal for the rest."""
+    http = create_mcp_http_client(headers=headers)
+    async with streamable_http_client(url, http_client=http) as streams:
+        async with ClientSession(streams[0], streams[1]) as session:
+            init = await session.initialize()
+            expect("get_events" not in (init.instructions or ""), "the instructions name only the tools it may call")
+            tools = sorted(t.name for t in (await session.list_tools()).tools)
+            expect(tools == ["get_metrics", "get_sleep"], "a key for sleep only is offered the sleep tools", tools)
+            events = await session.call_tool("get_events", {"days": 30})
+            expect(events.is_error and events.content[0].text.startswith("Not allowed"), "a tool it may not use says so", events.content[0].text)
+            steps = await session.call_tool("get_metrics", {"metrics": ["steps"], "days": 7})
+            expect(steps.is_error and "steps" in steps.content[0].text, "a kind of reading outside sleep is refused by name", steps.content[0].text)
+            sleep = await session.call_tool("get_sleep", {"days": 7})
+            expect(not sleep.is_error, "get_sleep answers")
 
 
 async def refused(what, url, headers=None, auth=None):
@@ -191,6 +213,15 @@ async def main():
         expect(not result.is_error, "get_longevity_briefing answers")
         wrong = await client.call_tool("get_workouts", {"start_date": "2026-01-01"})
         expect(wrong.is_error and "from" in wrong.content[0].text, "an argument the tool does not know comes back with the ones it takes", wrong.content[0].text)
+    print("A key that may read part of the data")
+    sleeper = api("POST", "/api/tokens", {"name": "MCP check (sleep only)", "scope": "read", "areas": ["sleep"]})
+    await limited(f"{base}/mcp", {"Authorization": f"Bearer {sleeper['token']}"})
+    async with Client(f"{base}/mcp/{sleeper['token']}") as client:
+        expect(sorted(t.name for t in (await client.list_tools()).tools) == ["get_metrics", "get_sleep"], "the newest client is offered the same two tools")
+        expect((await client.call_tool("get_events", {})).is_error, "and is refused the same way")
+    read = api("GET", f"/api/activity?who={sleeper['id']}")["entries"]
+    expect([e["outcome"] for e in read][:2] == ["refused", "ok"] and all(e["who"]["name"] == "MCP check (sleep only)" for e in read), "what it read and what it was refused is in the activity log", read[:3])
+    api("DELETE", f"/api/tokens/{sleeper['id']}")
     print("Access control")
     await refused("no key is refused", f"{base}/mcp")
     await refused("an unknown key is refused", f"{base}/mcp", {"Authorization": "Bearer hale_r_" + "x" * 40})

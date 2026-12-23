@@ -10,8 +10,10 @@
 //   POST /oauth/revoke                                 RFC 7009
 //
 // Only the authorization code flow with PKCE (S256), only clients without a secret, only
-// read access. Codes live in memory for a minute; tokens live in the database of the person
-// who approved (oauth.js).
+// read access. A client may ask for part of the data with its scope ("read:sleep read:workouts",
+// see permissions.js); the person ticks what it may read, and that is what the grant holds.
+// Codes live in memory for a minute; tokens live in the database of the person who approved
+// (oauth.js).
 //
 // The browser is sent to a client's address in three cases only: a signed-in person approved,
 // a signed-in person refused, or the request is wrong and comes from a client that this
@@ -21,6 +23,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
 import * as logger from '../log.js';
 import { ACCESS_TTL, CODE_TTL, REFRESH_RE, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
+import { AREAS, SCOPES, areaList, checkAreas, proposedAreas, requestedAreas, scopeOf } from '../permissions.js';
 
 const SMALL_BODY = 16 * 1024;
 const TICKET_TTL_MS = 10 * 60_000;
@@ -78,7 +81,8 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
   // to show, and again when the person decides, so nothing is trusted from one step to the next.
   //   { fatal }                                  cannot be sent back to the client: no known client or redirect address
   //   { client, redirectUri, state, error }      to be sent back to the client as an error
-  //   { client, redirectUri, state, challenge, resource }
+  //   { client, redirectUri, state, challenge, resource, requested }
+  //   requested: the areas the client asked for in its scope, or null for everything
   async function check(req, query) {
     const p = new URLSearchParams(typeof query === 'string' ? query.slice(0, 8192) : '');
     if (ONCE.some((name) => p.getAll(name).length > 1)) return { fatal: 'A part of this request is given twice.' };
@@ -110,7 +114,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     const own = resourceOf(req);
     // Without a resource the token is for the one thing there is here. Another one is refused.
     if (p.get('resource') != null && canonicalResource(p.get('resource')) !== own) return refuse('invalid_target', `This server gives tokens for ${own} only.`);
-    return { ...found, challenge: p.get('code_challenge'), resource: own };
+    return { ...found, challenge: p.get('code_challenge'), resource: own, requested: requestedAreas(p.get('scope')) };
   }
 
   // True when this signed-in person has connected this client. Only then is a wrong request
@@ -141,7 +145,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     if (method === 'GET' && (path === '/.well-known/oauth-protected-resource' || path === '/.well-known/oauth-protected-resource/mcp')) {
       take('discovery', req);
       if (!served(req)) return oauthError(res, 503, 'temporarily_unavailable', NO_ADDRESS), true;
-      send(res, 200, { resource: resourceOf(req), authorization_servers: [baseUrl(req)], scopes_supported: [SCOPE], bearer_methods_supported: ['header'], resource_name: 'Olna' });
+      send(res, 200, { resource: resourceOf(req), authorization_servers: [baseUrl(req)], scopes_supported: SCOPES, bearer_methods_supported: ['header'], resource_name: 'Olna' });
       return true;
     }
     if (method === 'GET' && path === '/.well-known/oauth-authorization-server') {
@@ -160,7 +164,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['none'],
         revocation_endpoint_auth_methods_supported: ['none'],
-        scopes_supported: [SCOPE],
+        scopes_supported: SCOPES,
         client_id_metadata_document_supported: true,
         authorization_response_iss_parameter_supported: true,
       });
@@ -232,7 +236,10 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
           redirect_host: new URL(request.redirectUri).host,
           // An app on this computer cannot prove which app it is.
           loopback: isLoopbackRedirect(request.redirectUri),
-          scope: SCOPE,
+          // What the client asked for, and a box for each area: ticked are those it asked for,
+          // except meals, the cycle and pregnancy, which the person has to tick themselves.
+          scope: scopeOf(request.requested),
+          areas: areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: proposedAreas(request.requested).includes(item.area) })),
           resource: request.resource,
           person: who.user?.name ?? null,
           ticket: `${expires}.${ticketFor(userId, request, expires)}`,
@@ -254,9 +261,17 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       if (usedTickets.has(mac)) throw new HttpError(400, 'This approval screen was used already. Start connecting again from the app.');
       usedTickets.set(mac, Number(expires));
       if (body.approve !== true) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, { error: 'access_denied', error_description: 'The request was refused.' }) }), true;
+      // What the person ticked. Without a list, what the screen ticks by itself.
+      let areas;
+      try {
+        areas = body.areas === undefined ? proposedAreas(request.requested) : checkAreas(body.areas);
+      } catch (err) {
+        usedTickets.delete(mac);
+        throw new HttpError(400, err.message);
+      }
 
       const code = randomBytes(32).toString('base64url');
-      codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, expires: now + CODE_TTL * 1000, used: null });
+      codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, areas, expires: now + CODE_TTL * 1000, used: null });
       if (!request.client.document) people.clients.approved(request.client.id);
       send(res, 200, { redirect: back(req, request.redirectUri, request.state, { code }) });
       return true;
@@ -316,7 +331,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         const handle = people.acquireById(entry.user);
         if (!handle) return invalid('This code is unknown or has expired.'), true;
         try {
-          const { grant, ...tokens } = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource });
+          const { grant, ...tokens } = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource, areas: entry.areas });
           codes.delete(hash);
           trim(spent, (kept) => kept.forget <= now);
           spent.set(hash, { user: entry.user, grant, forget: now + ACCESS_TTL * 1000 });
@@ -360,13 +375,30 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       return true;
     }
 
-    // --- the person ends a grant on the web page -----------------------------------------------
+    // --- the person ends a grant, or changes what it may read --------------------------------
     const grantId = /^\/api\/oauth\/grants\/(\d+)$/.exec(path)?.[1];
     if (method === 'DELETE' && grantId) {
       const who = need(identify(req), 'owner');
       sameOrigin(req);
       if (!who.grants.end(Number(grantId))) throw new HttpError(404, 'There is no such connected agent.');
       send(res, 200, { ok: true });
+      return true;
+    }
+    // { "areas": ["sleep", "workouts"] } or { "areas": "all" }. It counts from the agent's
+    // next request, also with the access token it holds now.
+    if (method === 'PUT' && grantId) {
+      const who = need(identify(req), 'owner');
+      sameOrigin(req);
+      const body = await readJson(req, SMALL_BODY);
+      if (!body || typeof body !== 'object' || !('areas' in body)) throw new HttpError(400, 'Send areas: the list of what this agent may read, or "all".');
+      let changed;
+      try {
+        changed = who.grants.limit(Number(grantId), body.areas);
+      } catch (err) {
+        throw new HttpError(400, err.message);
+      }
+      if (!changed) throw new HttpError(404, 'There is no such connected agent.');
+      send(res, 200, { ok: true, agent: who.grants.list().find((a) => a.id === Number(grantId)) });
       return true;
     }
     return false;

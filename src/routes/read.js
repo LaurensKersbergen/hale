@@ -8,6 +8,9 @@
 //   need(identify(req), 'read' | 'write' | 'owner') throws 401/403 unless the caller has that access.
 //     A read key limited to a few kinds of data is refused unless a third argument says what
 //     the request reads ({ sleep }, { workouts } or { metrics }) and its list allows that.
+//     An agent or agent key is refused unless it may read the area of the address
+//     (ROUTE_AREAS in permissions.js). An address that reads needs an area there: without
+//     one it is refused to every agent and key. Each such request goes in the activity log.
 //   send(res, status, body, headers) answers with JSON (or a string as given).
 import { events, metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
 import { workoutDetail, workoutStats } from '../workouts.js';

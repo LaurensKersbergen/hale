@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFailureGate } from './ratelimit.js';
+import { checkAreas } from './permissions.js';
 
 export const SESSION_DAYS = 30;
 export const PAIRING_TTL_MS = 10 * 60_000;
@@ -109,19 +110,39 @@ export function createAuth(db, ownerKey) {
     },
 
     // Tokens are shown once; only their hash is stored. A read key can be limited to a few
-    // kinds of data (limitedTo, see LIMITS); such a key reads those through the REST API only.
-    createToken(name, scope, { limitedTo = null } = {}) {
+    // kinds of data for a website (limitedTo, see LIMITS); such a key reads those through the
+    // REST API only. An agent key can be limited to areas (areas, see permissions.js).
+    createToken(name, scope, { limitedTo = null, areas = null } = {}) {
       if (scope !== 'read' && scope !== 'write') throw new Error('scope must be "read" or "write"');
       const limits = limitedTo == null ? null : checkLimits(limitedTo);
-      if (limits && scope !== 'read') throw new Error('Only a read key can be limited.');
+      const allowed = areas == null ? null : checkAreas(areas);
+      if ((limits || allowed) && scope !== 'read') throw new Error('Only a read key can be limited.');
+      if (limits && allowed) throw new Error('A key is limited either to areas (an agent key) or to a few kinds of data (a key for a website), not both.');
       const token = `hale_${scope === 'read' ? 'r' : 'w'}_${randomBytes(32).toString('base64url')}`;
       const cleanName = (typeof name === 'string' ? name : '').trim().slice(0, 40) || (scope === 'read' ? (limits ? 'website' : 'agent') : 'iPhone');
-      const info = db.run('INSERT INTO tokens (name, scope, hash, created, limited_to) VALUES (?, ?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000), limits && JSON.stringify(limits));
-      return { id: Number(info.lastInsertRowid), name: cleanName, scope, ...(limits ? { limited_to: limits } : {}), token };
+      const info = db.run('INSERT INTO tokens (name, scope, hash, created, limited_to, areas) VALUES (?, ?, ?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000), limits && JSON.stringify(limits), allowed && JSON.stringify(allowed));
+      return { id: Number(info.lastInsertRowid), name: cleanName, scope, ...(limits ? { limited_to: limits } : {}), ...(allowed ? { areas: allowed } : {}), token };
     },
 
     listTokens() {
-      return db.all('SELECT id, name, scope, created, last_used, limited_to FROM tokens ORDER BY id').map(withLimits);
+      return db.all('SELECT id, name, scope, created, last_used, limited_to, areas FROM tokens ORDER BY id').map(withLimits);
+    },
+
+    // Changes what a read key may read, from the next request on. For an agent key: areas
+    // (null is everything). For a key made for a website: limitedTo, its list of kinds.
+    //   the key as listTokens shows it | null when there is no such read key
+    limitToken(id, { areas, limitedTo } = {}) {
+      const row = db.get('SELECT id, scope, limited_to FROM tokens WHERE id = ?', id);
+      if (!row || row.scope !== 'read') return null;
+      if (row.limited_to != null) {
+        if (limitedTo === undefined) throw new Error('This key was made for a website: send limited_to, the list of what it may read, such as ["sleep", "hrv"].');
+        db.run('UPDATE tokens SET limited_to = ? WHERE id = ?', JSON.stringify(checkLimits(limitedTo)), id);
+      } else {
+        if (areas === undefined) throw new Error('Send areas: the list of what this key may read, or "all".');
+        const allowed = checkAreas(areas);
+        db.run('UPDATE tokens SET areas = ? WHERE id = ?', allowed && JSON.stringify(allowed), id);
+      }
+      return withLimits(db.get('SELECT id, name, scope, created, last_used, limited_to, areas FROM tokens WHERE id = ?', id));
     },
 
     revokeToken(id) {
@@ -132,16 +153,17 @@ export function createAuth(db, ownerKey) {
       return Number(db.run('DELETE FROM tokens').changes);
     },
 
-    // Returns { id, name, scope } for a valid token, with limited_to for a limited read key,
-    // otherwise null.
+    // Returns { id, name, scope } for a valid token, with limited_to for a key made for a
+    // website and areas for an agent key that reads part of the data, otherwise null. Both are
+    // read at every request, so a change counts from the next one.
     checkToken(token) {
       if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
-      const row = db.get('SELECT id, name, scope, last_used, limited_to FROM tokens WHERE hash = ?', sha256(token));
+      const row = db.get('SELECT id, name, scope, last_used, limited_to, areas FROM tokens WHERE hash = ?', sha256(token));
       if (!row) return null;
       const now = Math.floor(Date.now() / 1000);
       if (!row.last_used || now - row.last_used > 60) db.run('UPDATE tokens SET last_used = ? WHERE id = ?', now, row.id);
-      const { limited_to } = withLimits(row);
-      return { id: row.id, name: row.name, scope: row.scope, ...(limited_to ? { limited_to } : {}) };
+      const { limited_to, areas } = withLimits(row);
+      return { id: row.id, name: row.name, scope: row.scope, ...(limited_to ? { limited_to } : {}), ...(areas ? { areas } : {}) };
     },
   };
 }
@@ -165,15 +187,20 @@ export function checkLimits(list) {
 }
 
 function withLimits(row) {
-  const { limited_to, ...rest } = row;
-  let list = null;
-  try {
-    list = limited_to ? JSON.parse(limited_to) : null;
-  } catch {
-    // A damaged list limits the key to nothing rather than to everything.
-    list = [];
-  }
-  return { ...rest, ...(list ? { limited_to: list } : {}) };
+  const { limited_to, areas, ...rest } = row;
+  // A damaged list limits the key to nothing rather than to everything.
+  const read = (text) => {
+    if (text == null) return null;
+    try {
+      const list = JSON.parse(text);
+      return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  const list = read(limited_to);
+  const allowed = read(areas);
+  return { ...rest, ...(list ? { limited_to: list } : {}), ...(allowed ? { areas: allowed } : {}) };
 }
 
 // Characters that do not show, or that change the direction of the text around them: control
