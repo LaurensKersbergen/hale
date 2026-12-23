@@ -13,16 +13,19 @@ final class Refusals: URLProtocol {
     nonisolated(unsafe) private static var countdown = 0
     nonisolated(unsafe) private static var status = 0
     nonisolated(unsafe) private static var _given = 0
+    nonisolated(unsafe) private static var counted = Set<Data>()
     static var given: Int { lock.withLock { _given } }
 
     /// Refuses the nth delivery of history from now with this status, and no other.
-    static func refuse(_ nth: Int, with code: Int) { lock.withLock { countdown = nth; status = code; _given = 0 } }
+    static func refuse(_ nth: Int, with code: Int) { lock.withLock { countdown = nth; status = code; _given = 0; counted = [] } }
 
     override class func canInit(with request: URLRequest) -> Bool {
         guard request.value(forHTTPHeaderField: "X-Hale-Sync-Type") == "historical", request.value(forHTTPHeaderField: "X-Refused") == nil else { return false }
         return lock.withLock {
             // URLSession may ask more than once about one request; only the chosen one is answered.
             guard countdown > 0 else { return false }
+            // On Linux it asks twice about every request, which must not count as two.
+            if let body = request.httpBody, !counted.insert(body).inserted { return false }
             countdown -= 1
             return countdown == 0
         }
@@ -31,7 +34,15 @@ final class Refusals: URLProtocol {
     override func startLoading() {
         Refusals.lock.withLock { Refusals._given += 1 }
         // Late, so that the deliveries that left after this one are stored before it fails.
+        #if canImport(Darwin)
         Thread.sleep(forTimeInterval: 1)
+        answer()
+        #else
+        // Here every request of a session starts on one queue: sleeping on it would hold up the others.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self.answer() }
+        #endif
+    }
+    private func answer() {
         let response = HTTPURLResponse(url: request.url!, statusCode: Refusals.lock.withLock { Refusals.status }, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(#"{"error":"Refused by the check."}"#.utf8))
@@ -75,6 +86,9 @@ struct Check {
 
     static func main() async {
         setvbuf(stdout, nil, _IONBF, 0)
+        // Before the first request: on Linux a session keeps the list from when it was made, and
+        // asks what was registered first.
+        _ = URLProtocol.registerClass(Refusals.self)
         base = CommandLine.arguments[1]
         let ownerKey = CommandLine.arguments[2]
         let health = FakeHealth.shared
@@ -231,7 +245,6 @@ struct Check {
         let link = PairingLink(text: pairing["link"] as? String ?? "")
         expect(link != nil, "the app understands the server's pairing link", "\(pairing)")
         // One delivery of history finds the server restarting. It is sent again, and nobody notices.
-        URLProtocol.registerClass(Refusals.self)
         Refusals.refuse(3, with: 503)
         await model.pair(link!)
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
