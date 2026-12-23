@@ -19,6 +19,9 @@ function rng(seed) {
 export function demoPayload({ days = 120, now = Date.now(), tz = 60 } = {}) {
   const rand = rng(42);
   const between = (a, b) => a + rand() * (b - a);
+  // A chance of its own, so the rest of the example stays as it was.
+  const beat = rng(7);
+  const around = (a, b) => a + beat() * (b - a);
   const samples = [];
   const workouts = [];
   const WATCH = 'Apple Watch';
@@ -84,8 +87,12 @@ export function demoPayload({ days = 120, now = Date.now(), tz = 60 } = {}) {
     }
     add('exercise_min', midnight + 12 * 3600, midnight + 12 * 3600 + exercise * 60, exercise);
 
+    // The watch measures the heart rate every ten minutes of the night: high at first, lowest near waking.
+    const asleep = around(49, 54) + (recentDip ? 2.5 : 0);
+    for (let at = bedtime + 300; at < bedtime + total; at += 600) add('heart_rate', Math.round(at), Math.round(at), Math.round(asleep + 4 - (8 * (at - bedtime)) / total + around(-2, 2)));
     add('resting_hr', midnight + 9 * 3600, midnight + 9 * 3600, Math.round(between(51, 55) + (recentDip ? 3 : 0)));
     add('hrv', midnight + 4 * 3600, midnight + 4 * 3600, between(58, 72) * (recentDip ? 0.86 : 1));
+    for (const hour of [2, 3, 5]) add('hrv', midnight + hour * 3600, midnight + hour * 3600, around(58, 72) * (recentDip ? 0.86 : 1));
     if (runDay) add('vo2max', midnight + 8.5 * 3600, midnight + 8.5 * 3600, 44.5 + age * 0.012 + between(-0.4, 0.4));
     add('weight', midnight + 7 * 3600, midnight + 7 * 3600, 79.5 - age * 0.012 + between(-0.4, 0.4), 'Scale');
     if (weekday === 0) add('body_fat', midnight + 7 * 3600, midnight + 7 * 3600, 0.185 - age * 0.00008 + between(-0.003, 0.003), 'Scale');

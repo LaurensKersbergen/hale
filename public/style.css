@@ -858,7 +858,8 @@ input.switch:checked::before {
   padding: var(--space-2) var(--space-5) var(--space-5);
 }
 
-.page-body > section {
+.page-body > section,
+.pillar-block {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -1840,6 +1841,12 @@ tbody tr:last-child > * {
   letter-spacing: 0;
 }
 
+/* The night and the week: side by side where four tiles fit in a row, else under each other. */
+.pillar-blocks {
+  display: grid;
+  gap: inherit;
+}
+
 .pillars {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1936,7 +1943,9 @@ a.pillar-name .icon {
   display: block;
   width: 100%;
   height: 3.5rem;
-  margin-top: var(--space-4);
+  margin-top: auto;
+  padding-top: var(--space-4);
+  box-sizing: content-box;
   overflow: visible;
 }
 
@@ -2012,7 +2021,7 @@ svg.spark .ring {
 /* The first look at Today: the tiles arrive one after the other and their lines are drawn. It
    happens once. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-today.is-first .page-body > :not(section, .foot),
+  .page-today.is-first .page-body > :not(section, .foot, .pillar-blocks),
   .page-today.is-first section > :not(.pillars),
   .page-today.is-first .pillar {
     animation: enter var(--move-enter) backwards;
@@ -2038,11 +2047,11 @@ svg.spark .ring {
     --i: 1;
   }
 
-  .pillar:nth-child(3) {
+  .pillar-block + .pillar-block .pillar {
     --i: 2;
   }
 
-  .pillar:nth-child(4) {
+  .pillar-block + .pillar-block .pillar:nth-child(2) {
     --i: 3;
   }
 

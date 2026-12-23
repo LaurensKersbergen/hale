@@ -6,6 +6,7 @@ import { createSecrets, loadMasterKeys, weakKey } from './src/secrets.js';
 import { SECURITY_HEADERS, createApp, VERSION } from './src/app.js';
 import { SENDS_GRACE_MS, STOP_GRACE_MS, createGate, prepareDatabases, stopServer } from './src/lifecycle.js';
 import { startScheduler } from './src/scheduler.js';
+import { napBackfillSteps } from './src/aggregate.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
 import { createSends, defaultWorkers } from './src/sends.js';
@@ -128,7 +129,10 @@ async function open() {
   scheduler = startScheduler({ people: accounts, secrets, sends, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
   // Day values that are new in this version, for readings stored before it. In slices, so the
   // server answers meanwhile. One person after the other.
-  accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id, db }).finished).catch(() => {});
+  accounts.each((db, user) => Promise.all([
+    startJob('day values for stored readings', backfillSteps(db), { owner: user.id, db }).finished,
+    startJob('nights in stored readings', napBackfillSteps(db), { owner: user.id, db }).finished,
+  ])).catch(() => {});
 }
 
 // SIGTERM is how a host stops the old version at a deploy. Requests under way get a few

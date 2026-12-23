@@ -2,8 +2,15 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Unreleased
+## 3.6
 
+- **Recovery is judged each morning, from last night.** HRV and resting heart rate are now measured while you sleep, and held against your own usual range: what was normal for you in the 60 days before. Until now a 7-day average was held against a baseline, so one bad night showed up days late. *Recovery* and *Sleep* lead with last night, with the last 7 days next to it.
+- Your resting heart rate can differ from the one in Apple Health, which works it out over the whole day. Olna averages your heart rate while you are asleep. Without sleep data it uses the value from your watch, as before.
+- A usual range needs 14 nights. Until then *Recovery* shows last night without a verdict, and days measured awake stay in the charts.
+- Breathing rate, blood oxygen and wrist temperature are measured during sleep too. Nights you already have are worked out again once, in the background, after the first start of this version.
+- **The same number everywhere.** Each kind of reading has one name, one unit, one rounding and one headline number, and the page, your assistants and other apps all give that one, with what it covers: last night, the last 7 days, or the latest value. `list_metrics` and `/api/metric-types` have it as `headline`, with `text` ready to show. Weekly targets are held against the last 7 days everywhere.
+- `/api/sleep` and `get_sleep` have `night_min`: the sleep of the night, without naps. A headline can have the period `night`, and gives your usual range as `usual`.
+- Weight, body fat and lean mass show a trend line through the daily ups and downs.
 - You can write a profile for your assistants under *Settings › Profile*: who you are, your goals, conditions, injuries and medication, how you want advice, and anything else. Every assistant you connect reads the same text with `get_profile`, together with your targets and, if you entered them, your birth year and maximum heart rate. Assistants are asked to read it with the briefing and to follow how you want advice. Only you can change it.
 - `node hale profile edit` opens the profile in your editor, one heading per section. `node hale profile set goals "..."` changes one section, and `-` reads it from standard input. `node hale profile` shows it, with the birth year and maximum heart rate as before.
 - An app with a read key reads the profile at `/api/profile`. That address used to be for you alone; it now also answers read keys, and you still change it only when signed in. A key for a website reads no profile, and gets no MCP, as before.

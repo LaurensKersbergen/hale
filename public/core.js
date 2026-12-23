@@ -1,6 +1,9 @@
 // What every part of the page shares: the state, the one way to ask the server, how numbers,
 // times and names are written, and the frame of a page.
 import { h } from './ui.js';
+import { hm, metricInText, metricName, num } from './metrics.js';
+
+export { hm, metricInText, metricName, num };
 
 export async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
@@ -27,9 +30,7 @@ export const hooks = { refresh: async () => {}, addCleanup: () => {} };
 export const refresh = (force) => hooks.refresh(force);
 export const addCleanup = (fn) => hooks.addCleanup(fn);
 
-export const num = (n, digits = 0) => Number(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const signed = (n, digits = 0) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${num(Math.abs(n), digits)}`;
-export const hm = (min) => `${Math.floor(Math.round(min) / 60)}h${String(Math.round(min) % 60).padStart(2, '0')}`;
 export const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
 export const shiftDay = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 export const dayText = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -44,17 +45,6 @@ export function ago(epoch) {
   if (min < 48 * 60) return `${Math.round(min / 60)} h ago`;
   return `${Math.round(min / 1440)} days ago`;
 }
-
-// The names people know for kinds of readings. Every screen takes them from here; a kind
-// that is not listed gets its code with spaces and a capital.
-const METRIC_NAMES = {
-  vo2max: 'VO₂ max', hrv: 'HRV', spo2: 'SpO₂', resting_hr: 'Resting heart rate', heart_rate: 'Heart rate',
-  exercise_min: 'Exercise minutes', sleep_min: 'Sleep', body_fat: 'Body fat', bmi: 'BMI',
-  respiratory_rate: 'Breathing rate', active_energy: 'Active energy', resting_energy: 'Resting energy',
-};
-export const metricName = (code) => METRIC_NAMES[code] || code.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
-// A name inside a sentence: "heart rate", but "HRV" and "VO₂ max" keep their capitals.
-export const metricInText = (code) => (/[A-Z]/.test(metricName(code).slice(1)) ? metricName(code) : metricName(code).replace(/^./, (c) => c.toLowerCase()));
 
 // The names people know for where readings come from. The server keeps its own codes; only
 // what the page shows goes through here. "direct" is what the phone app delivers as.
