@@ -1013,7 +1013,7 @@ test('the monitor hands the alert address to curl on standard input, never on it
     writeFileSync(join(dir, 'curl'), `#!/bin/sh\nprintf '%s\\n' "$*" >>"${dir}/args"\ncase "$*" in *--config*) cat >>"${dir}/stdin" ;; esac\nexit 0\n`);
     chmodSync(join(dir, 'curl'), 0o755);
     const ALERT = 'https://alerts.example.com/secret-topic-93817';
-    const run = (alert) => new Promise((resolve) => execFile('sh', [fileURLToPath(new URL('../scripts/watch.sh', import.meta.url))], { env: { PATH: `${dir}:${process.env.PATH}`, HALE_URL: 'https://hale.example.com', ALERT_URL: alert } }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+    const run = (alert) => new Promise((resolve) => execFile('sh', [fileURLToPath(new URL('../scripts/watch.sh', import.meta.url))], { env: { PATH: `${dir}:${process.env.PATH}`, HALE_URL: 'https://hale.example.com', ALERT_URL: alert, WATCH_GRACE: '0' } }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
     const out = await run(ALERT);
     assert.equal(out.code, 1);
     assert.match(out.stdout, /^Olna at https:\/\/hale\.example\.com: /);
