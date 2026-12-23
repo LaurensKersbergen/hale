@@ -12,7 +12,8 @@ import { eraseData } from '../src/archive.js';
 import { buildExternalIndex, externalIndexDue, hasExternalIndex, openDb } from '../src/db.js';
 import { ingest } from '../src/ingest.js';
 import { startJob } from '../src/jobs.js';
-import { createSends } from '../src/sends.js';
+import { startScheduler } from '../src/scheduler.js';
+import { createSends, defaultWorkers } from '../src/sends.js';
 import { takeTurn } from '../src/turns.js';
 
 const OWNER_KEY = 'test-owner-key-0123456789';
@@ -308,6 +309,15 @@ test('a job on a database and the sends into it take turns', async () => {
   }
 });
 
+test('the number of processes follows the processors and the memory there are', () => {
+  const GB = 1024 ** 3;
+  assert.equal(defaultWorkers({ processors: 10, bytes: 16 * GB }), 8);
+  assert.equal(defaultWorkers({ processors: 4, bytes: 16 * GB }), 3);
+  assert.equal(defaultWorkers({ processors: 32, bytes: GB }), 2);
+  assert.equal(defaultWorkers({ processors: 1, bytes: GB / 4 }), 1);
+  assert.ok(defaultWorkers() >= 1);
+});
+
 test('turns come in order, and one that comes too late is not waited for', async () => {
   const db = { path: '/somewhere/hale.db' };
   const order = [];
@@ -357,6 +367,27 @@ test('history goes in without the index on ids, removals work without it, and it
     db.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the daily round builds the index of whoever is done sending history, and of nobody else', async () => {
+  const s = await boot({ workers: 1 });
+  let scheduler;
+  try {
+    const [anna, ben, cas] = ['Anna', 'Ben', 'Cas'].map((name) => s.member(name));
+    await s.send(anna.token, readings(50));
+    await s.send(ben.token, readings(50));
+    const old = s.accounts.acquireById(anna.id);
+    old.db.run('UPDATE sync_runs SET started = started - 90000');
+    old.release();
+    scheduler = startScheduler({ people: s.accounts, sends: s.sends, secrets: null, upkeepAfter: 0, log: (line) => assert.fail(line) });
+    const indexed = (file) => s.count(file, "SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'samples_external'");
+    for (let i = 0; i < 400 && !indexed(anna.file); i++) await pause(5);
+    await pause(50);
+    assert.deepEqual([anna, ben, cas].map((p) => indexed(p.file)), [1, 0, 0]);
+  } finally {
+    scheduler?.stop();
+    await s.close();
   }
 });
 

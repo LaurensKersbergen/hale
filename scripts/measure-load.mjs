@@ -1,12 +1,12 @@
 // Many phones sending their history at the same moment, against a server of its own.
 //
-//   node scripts/load-test.mjs [--people=1000] [--sends=3] [--readings=5000] [--server=<folder of another version>]
+//   node scripts/measure-load.mjs [--people=1000] [--sends=3] [--readings=5000] [--server=<folder of another version>]
 //
 // It makes the people in a temporary data folder, starts the server on it, and lets every
 // phone send like the iPhone app does: gzipped, three requests at a time, coming back when the
 // server says so. Meanwhile some phones send a little new data, and the health check is asked
 // all the time: that shows whether the rest of the server still answers. The folder is removed
-// at the end. It needs about 2 GB of free disk for every million readings.
+// at the end. It needs about half a gigabyte of free disk for every million readings (15 million as it stands).
 import { spawn, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, statSync, readdirSync } from 'node:fs';

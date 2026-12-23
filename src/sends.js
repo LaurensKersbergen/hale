@@ -20,7 +20,7 @@
 // What waits is taken in this order: new data first, history after it. Someone who opens the
 // app sees today arrive, also while a thousand others send years of history.
 import { fork } from 'node:child_process';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, totalmem } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { HttpError, parseBody, unpack } from './body.js';
 import { buildExternalIndex } from './db.js';
@@ -35,8 +35,13 @@ const MOST_WORKERS = 8;
 // hundred kilobytes or more, which is memory of this computer too.
 const MOST_WAITING = 1000;
 
-// One processor is left for the server itself, which answers everything else.
-export const defaultWorkers = () => Math.min(MOST_WORKERS, Math.max(1, availableParallelism() - 1));
+const WORKER_MEMORY = 250 * MB;
+
+// One processor is left for the server itself, which answers everything else, and half of the
+// memory. In a container the memory is what the container may use, not what the computer has.
+export function defaultWorkers({ processors = availableParallelism(), bytes = Math.min(totalmem(), process.constrainedMemory() || Infinity) } = {}) {
+  return Math.max(1, Math.min(MOST_WORKERS, processors - 1, Math.floor(bytes / 2 / WORKER_MEMORY)));
+}
 
 export function createSends({ workers: most = 0, maxWaitMs = 40_000, memory = 128 * MB, mostWaiting = MOST_WAITING, random = Math.random } = {}) {
   let closed = false;
@@ -266,7 +271,7 @@ export function createSends({ workers: most = 0, maxWaitMs = 40_000, memory = 12
         ),
       );
     },
-    // For the tests and the load test.
+    // For the tests.
     state: () => ({ workers: workers.size, ready, held, waiting: queue.live.length + queue.history.length, usual_ms: Math.round(usualMs), pids: [...workers].map((w) => w.child.pid) }),
   };
 }
