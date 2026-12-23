@@ -77,6 +77,9 @@ Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text
   `.btn-small` in rows. `busy(button, work)` shows a turning ring inside the button and
   blocks a second press.
 - **Fields**: `textField(label, input, error)`. A visible label, the error under the field.
+- **One field** `arrowField(input, label, action)`: for a step that asks one thing. The label is
+  the placeholder and the name for a screen reader; the arrow inside the field sends it. The
+  line under it holds the error and one way out, so nothing moves when something is wrong.
 - **Lists** `.list` of `row(main, ...controls)`: one bordered group, hairlines between rows,
   the control at the end. A row that opens something is one button (`.row-press`).
 - **Marks** `.status`, `.badge`: a shape and a word. Full dot is good, ring is attention,
@@ -97,12 +100,16 @@ both in `core.js`. The server keeps its own codes; only the page's display is ma
 
 Sign in, join, consent, save your key, a lost key, approving an agent, first setup: one
 step per screen, a narrow column, a mark of progress when there is more than one step.
+Aim for a title, one thing to do and one way out. Everything else is behind that way out:
+"No key?" on the sign-in page, "Need help?" where a phone is paired. The mark and the title keep
+their place from step to step; the progress sits beside the mark.
 Focus lands on the first field. Enter submits. The button that moves on wakes up when the
 step is complete (`gate`). One exception: the consent screens keep their button awake and
 say what is missing, because a sleeping button cannot explain itself.
 
-Pairing a phone: on a phone "Open in the Olna app" leads and the code is for another
-device. On a wide screen the code leads.
+Pairing a phone: on a phone "Open in the Olna app" leads and the code, for another device, is
+under "Need help?". On a wide screen the code leads. "What is sent" says in full what the app
+sends, and is always there.
 
 ## Dialogs
 
@@ -143,7 +150,8 @@ off in the list. Everything a key does can also be done with a visible control.
 
 ## Motion
 
-Short and for a reason: a dialog or sheet arriving, a toast, a page the person asked for,
+Short and for a reason: a dialog or sheet arriving, a toast, a page or step the person asked for,
+the tick when a phone is paired,
 the numbers of Today settling the first time, a chart drawing in once. Nothing moves on a
 redraw because data changed, on typing, or on things done all day. All of it is off under
 `prefers-reduced-motion`. Nothing blocks input while it plays.

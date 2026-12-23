@@ -34,7 +34,7 @@ let chartSeen = false;
 
 function dataBody(types) {
   if (!types.length) {
-    return h('div', { cls: 'empty' }, h('span', { cls: 'empty-mark' }, icon('data', 20)), h('h2', {}, 'No readings yet'), h('p', {}, 'Each kind of reading shows up here once a device delivers it.'), h('a', { cls: 'btn', href: '#/connections' }, 'Connect a source'));
+    return h('div', { cls: 'empty' }, h('span', { cls: 'empty-mark' }, icon('data', 20)), h('h2', {}, 'No readings yet'), h('a', { cls: 'btn', href: '#/connections' }, 'Connect a source'));
   }
   if (!types.some((t) => t.code === view.code)) view.code = (types.find((t) => t.code === 'heart_rate') || types[0]).code;
 
@@ -176,7 +176,7 @@ function providersPart() {
     if (!byProvider.has(s.provider)) byProvider.set(s.provider, []);
     byProvider.get(s.provider).push(s);
   }
-  if (!byProvider.size) return h('div', { cls: 'empty' }, h('span', { cls: 'empty-mark' }, icon('sources', 20)), h('h2', {}, 'Nothing has arrived yet'), h('p', {}, 'The devices and apps that deliver data show up here.'), h('a', { cls: 'btn', href: '#/connections' }, 'Connect a source'));
+  if (!byProvider.size) return h('div', { cls: 'empty' }, h('span', { cls: 'empty-mark' }, icon('sources', 20)), h('h2', {}, 'Nothing has arrived yet'), h('a', { cls: 'btn', href: '#/connections' }, 'Connect a source'));
   const health = new Map((state.health?.providers || []).map((p) => [p.provider.toLowerCase(), p]));
   const rows = [...byProvider].map(([provider, devices]) => {
     const p = health.get(provider.toLowerCase());
@@ -502,7 +502,7 @@ export function peopleSection() {
               h('div', { cls: 'stack' },
                 h('p', {}, `Give this code to ${u.name} and to nobody else. It works once, for 24 hours, and is shown only now.`),
                 copyField('Reset code', made.code, { secret: true }),
-                h('p', {}, `They open the sign-in page, choose “Lost key” and enter it. The server then shows them a new key. You never see it.`),
+                h('p', {}, `On the sign-in page they choose “No key?”, then “I lost my key”. You never see their new key.`),
                 h('p', { cls: 'caption' }, `Whoever redeems the code gets the new key. If you redeemed it yourself, you would be signed in as ${u.name}. They would notice: their key stops working, and their page says from then on that the key was replaced, and when.`),
               ),
               { onClose: reload },
@@ -541,15 +541,14 @@ export function peopleSection() {
         openDialog(
           'Invitation',
           h('div', { cls: 'stack' },
-            h('p', {}, 'Give this code or link to one person. It works once, for 7 days, and is shown only now.'),
+            h('p', {}, 'For one person. It works once, for 7 days, and is shown only now.'),
             copyField('Code', made.code),
             copyField('Link', made.link),
-            h('p', { cls: 'caption' }, 'They choose a name and get a key of their own. You will see that they joined, not what they store.'),
           ),
           { onClose: reload },
         );
       }).catch(failed));
-      return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, people, open), h('div', {}, invite), h('p', { cls: 'caption' }, 'Everyone has a database of their own. You see who is here and how much room they take, never their data.'));
+      return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, people, open), h('div', {}, invite), h('p', { cls: 'caption' }, 'You see who is here, never their data.'));
     },
   );
 }

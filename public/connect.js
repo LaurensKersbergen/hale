@@ -8,20 +8,21 @@ import { fitbitRow } from './views.js';
 
 // ---------------------------------------------------------- pairing panel
 
-const REACH_NOTE = {
-  'this-device': 'This address only works on this computer. Open Olna through an address your iPhone can reach, then pair again.',
-  network: 'This is an address on your local network: your iPhone syncs whenever it is on the same Wi-Fi.',
-};
+const ONLY_HERE = 'This address only works on this computer. Open Olna through an address your iPhone can reach, then pair again.';
 
-// On a phone the app is one tap away, so that button leads and the code is for a second
-// device. On a wider screen the code leads, because the phone is the other device.
+// What the app sends, said in full where someone looks for it.
+const APP_SENDS = 'The Olna app sends Apple Health data to this server: every kind of measurement you allow on the Health permission screen, with sleep, workouts, meals, the cycle log and pregnancy when you allow those, and the name of the device that measured it. What you do not allow there stays on your phone.';
+
+// The code and whether it worked. What helps when it does not is one step away. On a phone the
+// app is one tap away, so that button leads and the code is for a second device.
 export function pairPanel({ onPaired } = {}) {
   const known = new Set(state.status.tokens.map((t) => t.id));
   const qrBox = h('div', { cls: 'qr' });
   const serverLine = h('code', {});
   const codeLine = h('code', { cls: 'pair-code' });
   const statusLine = h('div', { cls: 'live', 'aria-live': 'polite' });
-  const reachLine = h('p', { cls: 'caption' });
+  const reachLine = h('p', { cls: 'notice is-warn', hidden: true }, ONLY_HERE);
+  const network = [h('dt', { hidden: true }, 'Network'), h('dd', { hidden: true }, 'The same Wi-Fi as this server')];
   const openLink = h('a', { cls: 'btn btn-primary btn-block' }, 'Open in the Olna app');
   let paired = null;
   let timers = [];
@@ -41,8 +42,8 @@ export function pairPanel({ onPaired } = {}) {
       serverLine.textContent = p.server.replace(/^https?:\/\//, '');
       codeLine.textContent = `${p.code.slice(0, 4)}-${p.code.slice(4)}`;
       openLink.href = p.link;
-      reachLine.textContent = REACH_NOTE[p.reach] || '';
-      reachLine.hidden = !REACH_NOTE[p.reach];
+      reachLine.hidden = p.reach !== 'this-device';
+      for (const el of network) el.hidden = p.reach !== 'network';
       if (!paired) setStatus('waiting', 'Waiting for your iPhone…');
       timers.push(setTimeout(() => !paired && newCode(), (p.expires_in - 15) * 1000));
     } catch (err) {
@@ -57,42 +58,36 @@ export function pairPanel({ onPaired } = {}) {
       if (!device) return;
       if (!paired) {
         paired = device;
-        qrBox.classList.add('is-done');
+        stage.classList.add('is-done');
       }
       const days = status.coverage.reduce((n, c) => Math.max(n, c.days), 0);
       if (days > 0) setStatus('ok', `${device.name} is connected. ${plural(days, 'day')} of history received.`);
-      else setStatus('ok', `${device.name} is connected. Waiting for the first sync…`);
+      else setStatus('ok', `${device.name} is connected. Waiting for data…`);
       onPaired?.(status);
     } catch {}
   }
 
+  const stage = h('div', { cls: 'pair-stage' }, qrBox, h('span', { cls: 'pair-done', 'aria-hidden': 'true' }, icon('check', 28)));
   newCode();
   timers.push(setInterval(poll, 2000));
 
   const appUrl = state.status.ios_app_url;
-  const getApp = appUrl ? h('a', { href: appUrl, target: '_blank', rel: 'noopener' }, 'Get the app') : h('span', { cls: 'muted' }, 'Build it once from the ios folder; the README shows how.');
-  const manual = h('dl', { cls: 'facts' }, h('dt', {}, 'Server'), h('dd', {}, serverLine), h('dt', {}, 'Code'), h('dd', {}, codeLine));
+  const facts = h('dl', { cls: 'facts' },
+    !appUrl && [h('dt', {}, 'App'), h('dd', {}, 'Build it once from the ios folder; the README shows how')],
+    network,
+    h('dt', {}, 'Server'), h('dd', {}, serverLine),
+    h('dt', {}, 'Code'), h('dd', {}, codeLine),
+  );
   const onPhone = matchMedia('(pointer: coarse) and (max-width: 47.99rem)').matches;
-  const el = onPhone
-    ? h('div', { cls: 'pair is-phone' },
-        openLink,
-        h('p', { cls: 'caption' }, 'iOS then asks what Olna may read from Health. The app sends every kind you allow there. No app yet? ', getApp),
-        statusLine,
-        reachLine,
-        more('Pair from another device', qrBox, manual),
-      )
-    : h('div', { cls: 'pair' },
-        qrBox,
-        h('div', { cls: 'pair-text' },
-          h('ol', { cls: 'steps' },
-            h('li', {}, h('strong', {}, 'Install Olna on your iPhone.'), ' ', getApp),
-            h('li', {}, h('strong', {}, 'Point the camera at the code.'), ' ', h('span', { cls: 'muted' }, 'iOS then asks what Olna may read from Health. The app sends every kind you allow there.')),
-          ),
-          statusLine,
-          reachLine,
-          more('Type it instead', manual),
-        ),
-      );
+  const el = h('div', { cls: 'pair' },
+    onPhone ? openLink : stage,
+    h('div', { cls: 'pair-state' }, statusLine, appUrl && h('a', { cls: 'caption', href: appUrl, target: '_blank', rel: 'noopener' }, 'Get the app')),
+    reachLine,
+    h('div', { cls: 'pair-more' },
+      more('Need help?', onPhone && stage, facts),
+      more('What is sent', h('p', { cls: 'hint lead' }, APP_SENDS)),
+    ),
+  );
   return {
     el,
     stop: () => {
@@ -110,17 +105,13 @@ export function pairPanel({ onPaired } = {}) {
 // An agent signs in: it gets the plain address, and the person approves it on this page.
 export function agentPanel({ onKey } = {}) {
   const b = state.status.base_url;
-  const reach = state.status.reach !== 'public' && h('p', { cls: 'notice is-warn' }, 'Assistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet. The README shows a free way to add it; what you connect now keeps working afterwards.');
-  const useKey = onKey && h('p', { cls: 'caption' }, 'Agent cannot sign in? ', h('button', { cls: 'link', type: 'button', onclick: onKey }, 'Use a key instead'));
+  const reach = state.status.reach !== 'public' && h('p', { cls: 'notice is-warn' }, 'Agents in the cloud need a public HTTPS address, and this server has none yet. The README shows a free way to add one.');
+  const useKey = onKey && h('p', { cls: 'caption' }, h('button', { cls: 'link', type: 'button', onclick: onKey }, 'Use a key instead'));
   return {
     el: h('div', { cls: 'stack agent' },
-      reach,
       copyField('MCP address', `${b}/mcp`),
-      h('ol', { cls: 'steps' },
-        h('li', {}, 'Paste it where your agent asks for an MCP server or connector.'),
-        h('li', {}, 'When it opens this page, sign in and choose Approve. It can only read.'),
-        h('li', {}, 'Ask it: “How am I doing today?”'),
-      ),
+      h('p', { cls: 'hint' }, 'Paste it into your agent as a connector. It can only read.'),
+      reach,
       useKey,
     ),
   };
@@ -136,7 +127,7 @@ const KEY_LINKS_OFF = 'Links with a key in them are turned off, so this key work
 const KEYS = {
   read: {
     title: 'Agent keys',
-    lead: 'For an agent that cannot sign in. It gets a key that can only read.',
+    lead: 'For an agent that cannot sign in. It can only read.',
     placeholder: 'For example Claude',
     name: 'Agent',
     button: 'Create agent link',
@@ -151,17 +142,14 @@ const KEYS = {
         return [
           h('p', {}, KEY_LINKS_OFF),
           ...other,
-          h('p', { cls: 'caption' }, 'The key can only read and is shown once, so copy it now and treat it like a password.'),
+          h('p', { cls: 'caption' }, 'Shown once. Treat it like a password.'),
         ];
       }
       return [
         copyField('Agent link', `${b}/mcp/${t}`, { secret: true }),
-        h('ol', { cls: 'steps' },
-          h('li', {}, 'Paste it where your agent asks for an MCP server or connector, and choose “no authentication”: the key is in the link.'),
-          h('li', {}, 'Ask it: “How am I doing today?”'),
-        ),
-        h('p', { cls: 'caption' }, 'Opened in a browser or fetched by a script, the same link shows today’s briefing as text. It can only read and is shown once, so copy it now and treat it like a password.'),
-        more('Where to paste it, and other ways to connect',
+        h('p', { cls: 'caption' }, 'Shown once. Treat it like a password.'),
+        more('Where to paste it',
+          h('p', { cls: 'hint' }, 'Choose “no authentication”: the key is in the link. In a browser the same link shows today’s briefing as text.'),
           h('ul', { cls: 'plain' },
             h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
             h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
@@ -174,7 +162,7 @@ const KEYS = {
   },
   write: {
     title: 'Send links',
-    lead: 'Anything that can send JSON can add measurements: a script, an automation, another tracker. One link, and it can only send.',
+    lead: 'For a script or another tracker. It can only send.',
     placeholder: 'For example Garmin script',
     name: 'Source',
     button: 'Create send link',
@@ -183,12 +171,10 @@ const KEYS = {
       h('p', {}, KEY_LINKS_OFF),
       copyField('Address', `${b}/ingest`),
       copyField('Authorization header', `Bearer ${t}`, { secret: true }),
-      h('p', {}, 'POST measurements to the address as JSON, with that header. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
-      h('p', { cls: 'caption' }, 'This key cannot read anything back. It is shown once, so copy it now.'),
+      h('p', { cls: 'caption' }, 'Shown once. POST JSON with that header, as in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
     ] : [
       copyField('Send link', `${b}/ingest/${t}`, { secret: true }),
-      h('p', {}, 'POST measurements to it as JSON. The format, with an example, is in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
-      h('p', { cls: 'caption' }, 'This link cannot read anything back. It is shown once, so copy it now.'),
+      h('p', { cls: 'caption' }, 'Shown once. POST JSON to it, as in the ', h('a', { href: '/openapi.json', target: '_blank', rel: 'noopener' }, 'OpenAPI schema'), '.'),
     ],
   },
 };

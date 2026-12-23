@@ -67,7 +67,7 @@ function dataPart() {
     ? `${plural(days, 'day')} of history since ${new Date(first + 'T12:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}, ${plural(state.status.workouts.n, 'workout')}.`
     : 'Nothing is stored yet.';
 
-  const importState = h('div', { cls: 'row-sub', id: 'import-state', 'aria-live': 'polite' }, importing.text ?? 'A Health export (export.zip). It is unpacked on this device.');
+  const importState = h('div', { cls: 'row-sub', id: 'import-state', 'aria-live': 'polite' }, importing.text ?? 'export.zip from the Health app. It is unpacked on this device.');
   const file = h('input', { type: 'file', accept: '.zip,.xml,application/zip,text/xml', cls: 'visually-hidden', id: 'export-file' });
   file.disabled = importing.busy;
   file.addEventListener('change', async () => {
@@ -110,7 +110,7 @@ function dataPart() {
     h('p', { cls: 'caption' }, summary),
     h('ul', { cls: 'list' },
       row([rowName('Import from Apple Health'), importState], h('span', { cls: 'file-pick' }, file, h('label', { cls: 'btn btn-small', for: 'export-file', id: 'export-pick' }, 'Choose file'))),
-      row([rowName('Export everything'), rowSub('One file of JSON lines, gzipped. It needs no Olna to read.')], exportLink),
+      row([rowName('Export everything'), rowSub('One file of JSON lines, gzipped')], exportLink),
     ),
     more('Advanced', h('ul', { cls: 'list' }, keepingRows(exportLink))),
     h('ul', { cls: 'list list-end' }, row([rowName('Delete all health data')], wipe)),
@@ -159,7 +159,7 @@ function openChangeKey() {
   const submit = h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Make a new key');
   let dialog = null;
   const form = h('form', { cls: 'stack' },
-    h('p', {}, 'You get a new key, shown once. Your current key stops working and you are signed out on your other devices. Your data stays, and so do your connections unless you tick the box.'),
+    h('p', {}, 'Your current key stops working and you are signed out on your other devices. Your data stays.'),
     textField('Your current key', key, error),
     h('div', { cls: 'field' },
       h('label', { cls: 'check', for: 'key-end-agents' }, endAgents, h('span', {}, 'Also end every agent key, send key and connected agent')),
