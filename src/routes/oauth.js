@@ -23,7 +23,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
 import * as logger from '../log.js';
 import { ACCESS_TTL, CODE_TTL, REFRESH_RE, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
-import { AREAS, SCOPES, areaList, checkAreas, proposedAreas, requestedAreas, scopeOf } from '../permissions.js';
+import { AREAS, SCOPES, areaList, checkAreas, proposedAreas, proposedWrites, requestedAreas, requestedWrites, scopeOf, splitChoices, writeList, writeScope } from '../permissions.js';
 
 const SMALL_BODY = 16 * 1024;
 const TICKET_TTL_MS = 10 * 60_000;
@@ -114,7 +114,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     const own = resourceOf(req);
     // Without a resource the token is for the one thing there is here. Another one is refused.
     if (p.get('resource') != null && canonicalResource(p.get('resource')) !== own) return refuse('invalid_target', `This server gives tokens for ${own} only.`);
-    return { ...found, challenge: p.get('code_challenge'), resource: own, requested: requestedAreas(p.get('scope')) };
+    return { ...found, challenge: p.get('code_challenge'), resource: own, requested: requestedAreas(p.get('scope')), requestedWrites: requestedWrites(p.get('scope')) };
   }
 
   // True when this signed-in person has connected this client. Only then is a wrong request
@@ -238,8 +238,13 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
           loopback: isLoopbackRedirect(request.redirectUri),
           // What the client asked for, and a box for each area: ticked are those it asked for,
           // except meals, the cycle and pregnancy, which the person has to tick themselves.
-          scope: scopeOf(request.requested),
-          areas: areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: proposedAreas(request.requested).includes(item.area) })),
+          // After them a box for each thing an agent can write (write:memory), ticked for an
+          // agent that asks for nothing in particular, as Supermemory does.
+          scope: scopeOf(request.requested, request.requestedWrites ?? []),
+          areas: [
+            ...areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: proposedAreas(request.requested).includes(item.area) })),
+            ...writeList().map((item) => ({ ...item, requested: (request.requestedWrites ?? []).some((w) => writeScope(w) === item.area), checked: proposedWrites(request.requestedWrites).some((w) => writeScope(w) === item.area) })),
+          ],
           resource: request.resource,
           person: who.user?.name ?? null,
           ticket: `${expires}.${ticketFor(userId, request, expires)}`,
@@ -261,17 +266,26 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       if (usedTickets.has(mac)) throw new HttpError(400, 'This approval screen was used already. Start connecting again from the app.');
       usedTickets.set(mac, Number(expires));
       if (body.approve !== true) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, { error: 'access_denied', error_description: 'The request was refused.' }) }), true;
-      // What the person ticked. Without a list, what the screen ticks by itself.
+      // What the person ticked: read areas, and write:<area> for what it may write. Without a
+      // list, what the screen ticks by itself.
       let areas;
+      let writes;
       try {
-        areas = body.areas === undefined ? proposedAreas(request.requested) : checkAreas(body.areas);
+        if (body.areas === undefined) {
+          areas = proposedAreas(request.requested);
+          writes = proposedWrites(request.requestedWrites);
+        } else {
+          const chosen = splitChoices(body.areas);
+          areas = chosen.areas;
+          writes = chosen.writes ?? [];
+        }
       } catch (err) {
         usedTickets.delete(mac);
         throw new HttpError(400, err.message);
       }
 
       const code = randomBytes(32).toString('base64url');
-      codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, areas, expires: now + CODE_TTL * 1000, used: null });
+      codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, areas, writes, expires: now + CODE_TTL * 1000, used: null });
       if (!request.client.document) people.clients.approved(request.client.id);
       send(res, 200, { redirect: back(req, request.redirectUri, request.state, { code }) });
       return true;
@@ -331,7 +345,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         const handle = people.acquireById(entry.user);
         if (!handle) return invalid('This code is unknown or has expired.'), true;
         try {
-          const { grant, ...tokens } = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource, areas: entry.areas });
+          const { grant, ...tokens } = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource, areas: entry.areas, writes: entry.writes });
           codes.delete(hash);
           trim(spent, (kept) => kept.forget <= now);
           spent.set(hash, { user: entry.user, grant, forget: now + ACCESS_TTL * 1000 });
@@ -384,16 +398,19 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       send(res, 200, { ok: true });
       return true;
     }
-    // { "areas": ["sleep", "workouts"] } or { "areas": "all" }. It counts from the agent's
-    // next request, also with the access token it holds now.
+    // { "areas": ["sleep", "workouts"] } or { "areas": "all" }, and { "writes": ["memory"] } or
+    // { "writes": "none" }. What is left out stays as it is. It counts from the agent's next
+    // request, also with the access token it holds now.
     if (method === 'PUT' && grantId) {
       const who = need(identify(req), 'owner');
       sameOrigin(req);
       const body = await readJson(req, SMALL_BODY);
-      if (!body || typeof body !== 'object' || !('areas' in body)) throw new HttpError(400, 'Send areas: the list of what this agent may read, or "all".');
+      if (!body || typeof body !== 'object' || !('areas' in body || 'writes' in body)) throw new HttpError(400, 'Send areas: the list of what this agent may read, or "all"; or writes: what it may write, such as ["memory"] or "none".');
       let changed;
       try {
-        changed = who.grants.limit(Number(grantId), body.areas);
+        // A list from the screen may hold write:memory next to the read areas.
+        const chosen = body.areas === undefined ? { areas: undefined, writes: undefined } : splitChoices(body.areas);
+        changed = who.grants.limit(Number(grantId), chosen.areas === undefined && body.areas === undefined ? undefined : chosen.areas, body.writes !== undefined ? body.writes : chosen.writes);
       } catch (err) {
         throw new HttpError(400, err.message);
       }

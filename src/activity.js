@@ -1,6 +1,7 @@
-// The record of what agents and keys read: who, when, how, what they asked for, and whether
-// they got it. One row per MCP tool call, REST request or briefing link, in the database of
-// the person whose data it is. What the person does on their own page is not written down.
+// The record of what agents and keys read and wrote: who, when, how, what they asked for, and
+// whether they got it. One row per MCP tool call, REST request or briefing link, in the
+// database of the person whose data it is. A write also keeps the ids it takes to undo it
+// (memory.js). What the person does on their own page is not written down.
 //
 // A row says what was asked, never what came back: the tool or address, the period, the
 // codes of the kinds of readings and the category, the outcome and the size of the answer.
@@ -57,14 +58,15 @@ const written = new WeakMap();
 
 // Writes one row. Never throws: a full disk or a closed file loses a line of the record, not
 // the answer the agent is waiting for.
-//   entry  { how: 'mcp' | 'rest' | 'link', what, area, summary, outcome: 'ok' | 'refused' | 'error', bytes }
+//   entry  { how: 'mcp' | 'rest' | 'link', what, area, summary, outcome: 'ok' | 'refused' | 'error', bytes, undo }
+//   undo   for a write that was made: what it takes to undo it (memory.js), as ids, never text
 export function record(db, reader, entry, now = Date.now()) {
   if (!db || !reader) return;
   try {
     db.run(
-      'INSERT INTO access_log (at, kind, ref, name, how, what, area, summary, outcome, bytes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO access_log (at, kind, ref, name, how, what, area, summary, outcome, bytes, undo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       Math.floor(now / 1000), reader.kind, reader.ref, String(reader.name ?? '').slice(0, 80), entry.how, String(entry.what).slice(0, 80), entry.area ?? null,
-      String(entry.summary ?? '').slice(0, MAX_SUMMARY), entry.outcome, Math.max(0, Math.floor(entry.bytes ?? 0)),
+      String(entry.summary ?? '').slice(0, MAX_SUMMARY), entry.outcome, Math.max(0, Math.floor(entry.bytes ?? 0)), entry.undo ? JSON.stringify(entry.undo) : null,
     );
     const count = (written.get(db) ?? 0) + 1;
     written.set(db, count);
@@ -124,6 +126,8 @@ export function listActivity(db, { who = null, since = null, before = null, limi
     summary: r.summary,
     outcome: r.outcome,
     bytes: r.bytes,
+    // A write that can be undone (node hale undo <id>), and when it was.
+    ...(r.undo ? { write: true, undone: r.undone ?? null } : {}),
   }));
 }
 

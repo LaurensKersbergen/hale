@@ -1,6 +1,6 @@
 # Your health context in every session
 
-An assistant connected to Olna over MCP sees your health data only when the model decides to call a tool. These integrations give it your **health context** at the start of every session instead, before you ask anything: today's focus and pillars from the briefing, the health profile you wrote, and how fresh the data is. It is one short document (at most 3,000 characters), the same in every app, with only what the key may read. The full archive stays one tool call away.
+An assistant connected to Olna over MCP sees your health data only when the model decides to call a tool. These integrations give it your **health context** at the start of every session instead, before you ask anything: today's focus and pillars from the briefing, your health profile with what your assistants remembered, and how fresh the data is. It is one short document (at most 4,000 characters), the same in every app, with only what the key may read. The full archive stays one tool call away.
 
 ```bash
 node hale context                     # what your agents get, as the owner sees it

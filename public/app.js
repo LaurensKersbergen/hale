@@ -374,9 +374,12 @@ async function renderConsent() {
     renderLogin('');
   });
   flow({ title: 'Connect an agent?', wide: true, cls: 'consent' },
-    h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' asks to read your health data on this server.'),
+    h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), (info.areas || []).some((a) => a.write) ? ' asks to read your health data on this server, and to remember things for you.' : ' asks to read your health data on this server.'),
     h('ul', { cls: 'plain consent-facts' },
-      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything. You can change what it may read later, under Connections.'),
+      // With a box for remembering, what it cannot do is said around that box.
+      h('li', {}, h('strong', {}, 'It cannot: '), (info.areas || []).some((a) => a.write)
+        ? 'change or delete your health data, or connect anything. If you let it remember, it saves notes you can see, undo and forget under Settings › Profile. You can change all of this later, under Connections.'
+        : 'change, add or delete anything. You can change what it may read later, under Connections.'),
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
     ),

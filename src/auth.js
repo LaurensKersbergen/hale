@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createFailureGate } from './ratelimit.js';
-import { checkAreas } from './permissions.js';
+import { checkAreas, checkWrites } from './permissions.js';
 
 export const SESSION_DAYS = 30;
 export const PAIRING_TTL_MS = 10 * 60_000;
@@ -111,38 +111,51 @@ export function createAuth(db, ownerKey) {
 
     // Tokens are shown once; only their hash is stored. A read key can be limited to a few
     // kinds of data for a website (limitedTo, see LIMITS); such a key reads those through the
-    // REST API only. An agent key can be limited to areas (areas, see permissions.js).
-    createToken(name, scope, { limitedTo = null, areas = null } = {}) {
+    // REST API only. An agent key can be limited to areas (areas, see permissions.js), and
+    // allowed to write (writes: what it may write, such as ["memory"]; nothing by default).
+    createToken(name, scope, { limitedTo = null, areas = null, writes = null } = {}) {
       if (scope !== 'read' && scope !== 'write') throw new Error('scope must be "read" or "write"');
       const limits = limitedTo == null ? null : checkLimits(limitedTo);
       const allowed = areas == null ? null : checkAreas(areas);
+      const writing = checkWrites(writes);
       if ((limits || allowed) && scope !== 'read') throw new Error('Only a read key can be limited.');
+      if (writing.length && (scope !== 'read' || limits)) throw new Error('Only a key for an agent can be allowed to write: not a send key, and not a key for a website.');
       if (limits && allowed) throw new Error('A key is limited either to areas (an agent key) or to a few kinds of data (a key for a website), not both.');
       const token = `hale_${scope === 'read' ? 'r' : 'w'}_${randomBytes(32).toString('base64url')}`;
       const cleanName = (typeof name === 'string' ? name : '').trim().slice(0, 40) || (scope === 'read' ? (limits ? 'website' : 'agent') : 'iPhone');
-      const info = db.run('INSERT INTO tokens (name, scope, hash, created, limited_to, areas) VALUES (?, ?, ?, ?, ?, ?)', cleanName, scope, sha256(token), Math.floor(Date.now() / 1000), limits && JSON.stringify(limits), allowed && JSON.stringify(allowed));
-      return { id: Number(info.lastInsertRowid), name: cleanName, scope, ...(limits ? { limited_to: limits } : {}), ...(allowed ? { areas: allowed } : {}), token };
+      const info = db.run(
+        'INSERT INTO tokens (name, scope, hash, created, limited_to, areas, writes) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        cleanName, scope, sha256(token), Math.floor(Date.now() / 1000), limits && JSON.stringify(limits), allowed && JSON.stringify(allowed), writing.length ? JSON.stringify(writing) : null,
+      );
+      return { id: Number(info.lastInsertRowid), name: cleanName, scope, ...(limits ? { limited_to: limits } : {}), ...(allowed ? { areas: allowed } : {}), ...(scope === 'read' && !limits ? { writes: writing } : {}), token };
     },
 
     listTokens() {
-      return db.all('SELECT id, name, scope, created, last_used, limited_to, areas FROM tokens ORDER BY id').map(withLimits);
+      return db.all('SELECT id, name, scope, created, last_used, limited_to, areas, writes FROM tokens ORDER BY id').map(withLimits);
     },
 
     // Changes what a read key may read, from the next request on. For an agent key: areas
-    // (null is everything). For a key made for a website: limitedTo, its list of kinds.
+    // (null is everything) and writes (what it may write; left as it is when not given). For
+    // a key made for a website: limitedTo, its list of kinds.
     //   the key as listTokens shows it | null when there is no such read key
-    limitToken(id, { areas, limitedTo } = {}) {
+    limitToken(id, { areas, limitedTo, writes } = {}) {
       const row = db.get('SELECT id, scope, limited_to FROM tokens WHERE id = ?', id);
       if (!row || row.scope !== 'read') return null;
       if (row.limited_to != null) {
+        if (writes !== undefined && checkWrites(writes).length) throw new Error('A key made for a website cannot be allowed to write.');
         if (limitedTo === undefined) throw new Error('This key was made for a website: send limited_to, the list of what it may read, such as ["sleep", "hrv"].');
         db.run('UPDATE tokens SET limited_to = ? WHERE id = ?', JSON.stringify(checkLimits(limitedTo)), id);
       } else {
-        if (areas === undefined) throw new Error('Send areas: the list of what this key may read, or "all".');
-        const allowed = checkAreas(areas);
-        db.run('UPDATE tokens SET areas = ? WHERE id = ?', allowed && JSON.stringify(allowed), id);
+        if (areas === undefined && writes === undefined) throw new Error('Send areas: the list of what this key may read, or "all"; or writes: what it may write, such as ["memory"] or "none".');
+        // Everything is checked before anything changes.
+        const allowed = areas === undefined ? undefined : checkAreas(areas);
+        const writing = writes === undefined ? undefined : checkWrites(writes);
+        db.tx(() => {
+          if (allowed !== undefined) db.run('UPDATE tokens SET areas = ? WHERE id = ?', allowed && JSON.stringify(allowed), id);
+          if (writing !== undefined) db.run('UPDATE tokens SET writes = ? WHERE id = ?', writing.length ? JSON.stringify(writing) : null, id);
+        });
       }
-      return withLimits(db.get('SELECT id, name, scope, created, last_used, limited_to, areas FROM tokens WHERE id = ?', id));
+      return withLimits(db.get('SELECT id, name, scope, created, last_used, limited_to, areas, writes FROM tokens WHERE id = ?', id));
     },
 
     revokeToken(id) {
@@ -158,12 +171,12 @@ export function createAuth(db, ownerKey) {
     // read at every request, so a change counts from the next one.
     checkToken(token) {
       if (typeof token !== 'string' || !TOKEN_RE.test(token)) return null;
-      const row = db.get('SELECT id, name, scope, last_used, limited_to, areas FROM tokens WHERE hash = ?', sha256(token));
+      const row = db.get('SELECT id, name, scope, last_used, limited_to, areas, writes FROM tokens WHERE hash = ?', sha256(token));
       if (!row) return null;
       const now = Math.floor(Date.now() / 1000);
       if (!row.last_used || now - row.last_used > 60) db.run('UPDATE tokens SET last_used = ? WHERE id = ?', now, row.id);
-      const { limited_to, areas } = withLimits(row);
-      return { id: row.id, name: row.name, scope: row.scope, ...(limited_to ? { limited_to } : {}), ...(areas ? { areas } : {}) };
+      const { limited_to, areas, writes } = withLimits(row);
+      return { id: row.id, name: row.name, scope: row.scope, ...(limited_to ? { limited_to } : {}), ...(areas ? { areas } : {}), ...(writes?.length ? { writes } : {}) };
     },
   };
 }
@@ -187,7 +200,7 @@ export function checkLimits(list) {
 }
 
 function withLimits(row) {
-  const { limited_to, areas, ...rest } = row;
+  const { limited_to, areas, writes, ...rest } = row;
   // A damaged list limits the key to nothing rather than to everything.
   const read = (text) => {
     if (text == null) return null;
@@ -200,7 +213,9 @@ function withLimits(row) {
   };
   const list = read(limited_to);
   const allowed = read(areas);
-  return { ...rest, ...(list ? { limited_to: list } : {}), ...(allowed ? { areas: allowed } : {}) };
+  // What a key may write: nothing unless it is named, and a damaged list is nothing too.
+  const writing = rest.scope === 'read' && !list ? (read(writes) ?? []) : undefined;
+  return { ...rest, ...(list ? { limited_to: list } : {}), ...(allowed ? { areas: allowed } : {}), ...(writing ? { writes: writing } : {}) };
 }
 
 // Characters that do not show, or that change the direction of the text around them: control

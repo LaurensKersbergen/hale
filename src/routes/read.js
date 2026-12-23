@@ -19,6 +19,7 @@ import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
 import * as written from '../profile.js';
+import { updateSection, writeSummary, writerOf } from '../memory.js';
 
 // A profile of 8,000 characters fits many times over, also when every one is escaped.
 const PROFILE_BODY = 256 * 1024;
@@ -66,7 +67,25 @@ export async function handle(ctx) {
   // Every agent with read access reads it. A key limited to a few kinds of data does not:
   // need refuses it, as on every route that does not say what it reads. Only the person writes.
   if (path === '/api/profile' && (method === 'GET' || method === 'PUT')) {
-    need(identify(req), method === 'GET' ? 'read' : 'owner');
+    const caller = identify(req);
+    // An agent or a key allowed to remember may change the text of the sections too, each
+    // change logged with what it takes to undo it. The numbers stay the person's.
+    if (method === 'PUT' && caller.token) {
+      need(caller, 'memory', null, { write: 'memory' });
+      const body = await readJson(req, PROFILE_BODY);
+      if (body == null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send an object: { "sections": { "goals": "..." } }.');
+      const { sections, ...numbers } = body;
+      if (Object.keys(numbers).length) throw new HttpError(403, 'An agent changes the text of the profile (sections) only. Birth year, maximum heart rate and where exercise minutes come from are for the user to set.');
+      const by = writerOf(caller);
+      // Everything is checked before anything is saved.
+      const changes = written.checkProfile(db, sections);
+      for (const [section, text] of Object.entries(changes)) {
+        const done = updateSection(db, section, text, { by });
+        if (!done.unchanged) ctx.logWrite({ what: 'PUT /api/profile', area: 'memory', summary: writeSummary('profile', { section }), undo: { op: 'profile', section, before: done.before } });
+      }
+      return send(res, 200, written.getProfile(db)), true;
+    }
+    need(caller, method === 'GET' ? 'read' : 'owner');
     // Counting years of heart rate again takes a while, so it runs after the answer.
     let recount = null;
     if (method === 'PUT') {

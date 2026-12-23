@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { DATA_TABLES, removeUpgradeCopy } from './db.js';
+import { DATA_TABLES, rebuildMemoryIndex, removeUpgradeCopy } from './db.js';
 import { DEVICE_TYPES } from './registry.js';
 
 const text = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -105,6 +105,8 @@ export function eraseData(db) {
     // The day values are gone too, and with them the list of frozen ones (a data table), so
     // history can be sent again.
     db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until', 'retention_last')");
+    // The memories are gone, so their words leave the search index as well.
+    rebuildMemoryIndex(db);
   });
   // The copy from before an upgrade holds the readings that were just removed. It goes too.
   removeUpgradeCopy(db.path, { force: true });
@@ -126,7 +128,9 @@ export function removeRaw(db) {
 }
 
 // access_log is the record of what agents and keys read (activity.js): it is about the person too.
-const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs', 'profile', 'access_log'];
+// memories and profile_history are what agents and the person saved, and the profile text an
+// agent replaced. The search index is left out: it is made from the memories.
+const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs', 'profile', 'profile_history', 'memories', 'access_log'];
 
 // Everything Hale holds about the user, one JSON object per line, in a format that needs no
 // Hale to read: {"table": "...", "row": {...}}. Keys and credentials are left out.

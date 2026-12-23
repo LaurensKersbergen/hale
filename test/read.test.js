@@ -233,8 +233,9 @@ test('an MCP client can list and call the archive tools', async () => {
     const rpc = async (id, method, params) => (await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id, method, params }, headers: read })).json.result;
 
     const tools = (await rpc(1, 'tools/list')).tools;
-    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events']);
-    assert.ok(tools.length <= 8 && tools.every((t) => t.annotations.readOnlyHint === true));
+    // A key made before agents could write reads, and writes nothing.
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events', 'recall']);
+    assert.ok(tools.length <= 9 && tools.every((t) => t.annotations.readOnlyHint === true));
     assert.match((await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, headers: read })).json.result.instructions, /^Read-only access.*Start with get_longevity_briefing/);
 
     const text = async (name, args) => {

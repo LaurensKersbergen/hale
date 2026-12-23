@@ -11,7 +11,8 @@ import { LEGAL_PAGES, createLegal } from './legal.js';
 import * as logger from './log.js';
 import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { listActivity, outcomeOf, readerOf, record, summarize } from './activity.js';
-import { CODE_ROUTES, ROUTE_AREAS, areaList, areaOfCode, areaFor, checkAreas, mayRead, mayReadCode, permissionsOf, refusal } from './permissions.js';
+import { CODE_ROUTES, ROUTE_AREAS, areaList, areaOfCode, areaFor, checkAreas, checkWrites, mayRead, mayReadCode, mayWrite, permissionsOf, refusal, writeList, writeRefusal } from './permissions.js';
+import { undoActivity, writerOf } from './memory.js';
 import { DAILY_METRICS } from './metrics.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
@@ -28,11 +29,12 @@ import { createFailureGate, createRateLimiter } from './ratelimit.js';
 import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
 import { handle as readRoutes } from './routes/read.js';
+import { handle as memoryRoutes } from './routes/memory.js';
 import { handle as replayRoutes } from './routes/replay.js';
 import { workoutsDetailed } from './workouts.js';
 
 // Each part of Hale outside the core keeps its routes in a file of its own.
-const EXTENSIONS = [readRoutes, providerRoutes, replayRoutes];
+const EXTENSIONS = [readRoutes, memoryRoutes, providerRoutes, replayRoutes];
 
 const MAX_BODY = 32 * 1024 * 1024;
 // Sign-in and pairing are open to anyone, so they read only a few bytes.
@@ -58,10 +60,12 @@ const CONSENT_FREE = [
   ['GET', /^\/api\/me$/],
   ['POST', /^\/api\/consent$/],
   ['GET', /^\/api\/(?:export|backup)$/],
-  ['DELETE', /^\/api\/(?:account|data|sources\/data|tokens(?:\/\d+)?|oauth\/grants\/\d+|providers\/[a-z-]+)$/],
+  ['DELETE', /^\/api\/(?:account|data|sources\/data|tokens(?:\/\d+)?|oauth\/grants\/\d+|providers\/[a-z-]+|memories\/\d+)$/],
   // Changing what an agent or a key may read, and seeing what they read.
   ['PUT', /^\/api\/(?:tokens\/\d+|oauth\/grants\/\d+)$/],
   ['GET', /^\/api\/activity$/],
+  // Undoing what an agent wrote.
+  ['POST', /^\/api\/activity\/\d+\/undo$/],
   ['POST', /^\/api\/account\/key$/],
   [null, /^\/api\/admin\//],
 ];
@@ -278,6 +282,16 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
   // one of those areas, and each of the codes.
   const access = (who, kind, reads = null, area = null) => {
     if (kind === 'owner' && who.owner) return who;
+    // Writing to the memory: the person, or an agent or agent key they allowed to. A key or a
+    // token speaks for itself, also next to the person's own session.
+    if (kind === 'memory') {
+      if (who.token) {
+        if (mayWrite(permissionsOf(who), 'memory')) return who;
+        throw new HttpError(403, writeRefusal('memory'));
+      }
+      if (who.owner) return who;
+      throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
+    }
     if (kind === 'read' && who.token?.limited_to) {
       const list = who.token.limited_to;
       const allowed = (metric) => list.includes(metric) || (metric.startsWith('sleep_') && list.includes('sleep'));
@@ -381,7 +395,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // What an agent or a key read, written to the activity log once the answer is out.
     let audit = null;
     res.once('finish', () => {
-      const outcome = audit && outcomeOf(res.statusCode);
+      // A write was logged when it was made (logWrite).
+      const outcome = audit && !audit.logged && outcomeOf(res.statusCode);
       if (outcome) record(audit.db, audit.reader, { ...audit, outcome, bytes: res.sentBytes ?? 0 });
     });
     // oauth: this address also takes an access token an agent got by signing in.
@@ -413,6 +428,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       const reader = readerOf(caller);
       // The address is written down without anything that looks like a key in it.
       if (reader && !area?.mcp) audit = { db: caller.db, reader, how: area?.link ? 'link' : 'rest', what: area?.link ? (area.what ?? '/mcp') : path.replace(/(?:hale|vt)_[a-z]+_[\w-]*/g, 'hale_***').slice(0, 80), area: null, summary: summarize(Object.fromEntries(url.searchParams)) };
+      // A write is named with its method: the same address also reads.
+      if (audit && area?.write) Object.assign(audit, { what: `${method} ${audit.what}`.slice(0, 80), area: area.write, summary: '' });
       if (kind === 'read' && !area) area = routeArea();
       if (audit && area?.areas) audit.area = area.codes?.length && area.codes.every((c) => areaOfCode(c) === 'sleep') ? 'sleep' : areaFor(area.areas, permissionsOf(caller));
       const found = access(caller, kind, reads, area);
@@ -496,7 +513,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (!who.token) sameOrigin(req);
       const caller = readerOf(who);
       const onCall = caller ? (entry) => record(db, caller, { ...entry, how: 'mcp' }) : undefined;
-      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION, perm: permissionsOf(who), onCall });
+      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION, perm: permissionsOf(who), onCall, writer: writerOf(who) });
       return send(res, status, body);
     }
 
@@ -647,6 +664,14 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // --- everything outside the core ------------------------------------------
     const ctx = {
       req, res, url, path, method, secrets, send, need, identify, readJson, sameOrigin, baseUrl, HttpError, hold,
+      // A write by an agent or a key, written to the activity log now rather than when the
+      // answer is out, so the next request already counts it (memory.js). With undo: the ids
+      // that take it back. The person's own writes are not logged.
+      logWrite(entry) {
+        if (!audit) return;
+        record(audit.db, audit.reader, { ...audit, ...entry, outcome: 'ok', bytes: 0 });
+        audit.logged = true;
+      },
       // The caller's own database and keys. Null when the request carries no valid credentials.
       get db() {
         return identify(req).db;
@@ -795,8 +820,10 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           tokens: auth.listTokens(),
           // Agents that signed in through OAuth, and whether a key may still be part of a link.
           agents: grants.list(),
-          // The areas an agent or a key can be allowed to read, with their names.
+          // The areas an agent or a key can be allowed to read, with their names, and what
+          // it can be allowed to write (named write:<area>).
           areas: areaList(),
+          writes: writeList(),
           key_in_link: db.getSetting('key_in_link', 'on'),
           targets: getTargets(db),
           ios_app_url: iosAppUrl,
@@ -893,20 +920,23 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         return send(res, 201, { code, expires_in, server, reach: reachOf(server), link: `hale://pair?s=${encodeURIComponent(server)}&c=${code}` });
       }
       if (method === 'POST' && path === '/api/tokens') {
-        const { name, scope, limited_to: limitedTo, areas } = await readJson(req);
+        const { name, scope, limited_to: limitedTo, areas, writes } = await readJson(req);
         if (scope !== 'read' && scope !== 'write') throw new HttpError(400, 'scope must be "read" or "write".');
         let limits = null;
         let allowed = null;
+        let writing = [];
         try {
           if (limitedTo != null) limits = checkLimits(limitedTo);
           if (areas != null) allowed = checkAreas(areas);
+          writing = checkWrites(writes);
         } catch (err) {
           throw new HttpError(400, err.message);
         }
+        if (writing.length && (scope !== 'read' || limits)) throw new HttpError(400, 'Only a key for an agent can be allowed to write: writes goes with scope "read", and not with limited_to.');
         if (limits && scope !== 'read') throw new HttpError(400, 'Only a read key can be limited: limited_to goes with scope "read".');
         if (allowed && scope !== 'read') throw new HttpError(400, 'Only a read key can be limited: areas goes with scope "read".');
         if (limits && allowed) throw new HttpError(400, 'Send areas for an agent key, or limited_to for a key for a website, not both.');
-        return send(res, 201, auth.createToken(name, scope, { limitedTo: limits, areas: allowed }));
+        return send(res, 201, auth.createToken(name, scope, { limitedTo: limits, areas: allowed, writes: writing }));
       }
       const tokenId = /^\/api\/tokens\/(\d+)$/.exec(path)?.[1];
       if (method === 'DELETE' && tokenId) {
@@ -920,7 +950,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send areas, or limited_to for a key made for a website.');
         let changed;
         try {
-          changed = auth.limitToken(Number(tokenId), { areas: body.areas, limitedTo: body.limited_to });
+          changed = auth.limitToken(Number(tokenId), { areas: body.areas, limitedTo: body.limited_to, writes: body.writes });
         } catch (err) {
           throw new HttpError(400, err.message);
         }
@@ -936,6 +966,16 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         const key = whoId && !whoId.startsWith('a') ? auth.listTokens().find((t) => t.id === Number(whoId)) : null;
         const before = q.get('before') != null ? Number(q.get('before')) : null;
         return send(res, 200, { entries: listActivity(db, { who: whoId, since: key?.created ?? null, before: Number.isInteger(before) ? before : null, limit: q.get('limit') ?? 50 }) });
+      }
+      // Undoes a write an agent or a key made: the id of its line in the activity log.
+      const undoId = /^\/api\/activity\/(\d{1,12})\/undo$/.exec(path)?.[1];
+      if (method === 'POST' && undoId) {
+        try {
+          return send(res, 200, { ok: true, done: undoActivity(db, Number(undoId)) });
+        } catch (err) {
+          if (err instanceof RangeError) throw new HttpError(/There is no line/.test(err.message) ? 404 : 409, err.message);
+          throw err;
+        }
       }
       if (method === 'PUT' && path === '/api/targets') return send(res, 200, setTargets(db, await readJson(req)));
       if (method === 'DELETE' && path === '/api/data') {
@@ -964,6 +1004,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     } catch (err) {
       if (res.headersSent) return res.destroy();
       if (err instanceof HttpError) return send(res, err.status, { ok: false, error: err.message }, err.headers);
+      // A limit of the memory (memory.js) was reached: 429, so a client knows to wait.
+      if (err instanceof RangeError && err.status === 429) return send(res, 429, { ok: false, error: err.message });
       if (err instanceof IngestError || err instanceof RangeError) return send(res, 400, { ok: false, error: err.message });
       // Never log the URL: MCP paths can contain a token.
       logger.error('request failed', { method: req.method, path: safePath(req), reason: err.message });
