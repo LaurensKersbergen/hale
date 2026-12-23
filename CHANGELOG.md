@@ -2,7 +2,7 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Next
+## 3.5
 
 - The first sync from your iPhone is much faster. 100,000 readings over a 10 Mbit/s upload took 38 seconds and now take 4, and a ninth of the data goes over the line. The app reads the next part of your history while earlier parts are still being sent, three at a time, and gzips them.
 - The screen stays on while your history is being sent, so the phone no longer locks itself halfway and stops. A request that gets lost, or that finds the server restarting, is sent again instead of ending the sync.
