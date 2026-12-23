@@ -1,0 +1,59 @@
+name: MCP Registry
+# Lists Olna in the official MCP Registry (registry.modelcontextprotocol.io) as
+# io.github.LaurensKersbergen/olna, from server.json. Every install has its own address, so the
+# entry holds a template, https://{host}/mcp, that a person fills in with theirs.
+#
+# It runs only when someone starts it by hand (Actions › MCP Registry › Run workflow), never on
+# a tag or a push: whether and when Olna is listed is the owner's decision. Signing in uses
+# GitHub's OIDC token, so no secret is needed, and the registry grants io.github.<owner>/* only.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish server.json
+    runs-on: ubuntu-24.04
+    # From main only, so what is listed is what was reviewed.
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # A fixed release, checked against its Sigstore signature. Change it on purpose.
+      MCP_PUBLISHER_VERSION: v1.8.41
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm test
+      - name: The version listed is the version in package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          jq --arg v "$version" '.version = $v' server.json > server.tmp && mv server.tmp server.json
+          cat server.json
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+      - name: Sign in to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+      - name: Publish
+        run: ./mcp-publisher publish
