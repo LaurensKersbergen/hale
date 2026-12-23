@@ -399,10 +399,7 @@ test('an agent key limited to areas: REST, MCP and the link follow the same rule
   }
 });
 
-// The profile tool and an agent's read of /api/profile come with their own change; until it is
-// in, there is nothing to hold to the profile area but the map, which the test above checks.
-const PROFILE_TOOL = TOOLS.some((t) => t.name === 'get_profile');
-test('the profile area holds get_profile and the profile address', { skip: !PROFILE_TOOL && 'get_profile is not a tool yet' }, async () => {
+test('the profile area holds get_profile and the profile address', async () => {
   const s = await boot();
   try {
     const mine = await s.key('Profile only', { areas: ['profile'] });
@@ -584,7 +581,7 @@ test('the instructions and the list of tools follow what the caller may read', (
   const list = (p) => answerMcp(db, LIST, {}, { perm: p }).body.result.tools.map((t) => t.name);
   assert.deepEqual(list(permissionsOf(null)), TOOLS.map((t) => t.name));
   assert.deepEqual(list(perm(['events'])), ['get_events']);
-  assert.deepEqual(list(perm(['profile'])), PROFILE_TOOL ? ['get_profile'] : []);
+  assert.deepEqual(list(perm(['profile'])), ['get_profile']);
   assert.ok(instructionsFor(permissionsOf(null)).startsWith("Read-only access to the user's own health data. Start with get_longevity_briefing"));
   for (const areas of [['events'], ['sleep'], ['readings', 'sources'], ['briefing', 'workouts']]) {
     const said = instructionsFor(perm(areas));
