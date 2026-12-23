@@ -394,7 +394,7 @@ test('get_events shows meals and the cycle with their details', () => {
   const db = openDb(':memory:');
   send(db, { events: [MEAL, FLOW] }, 'iPhone');
   assert.equal(TOOLS.length, 7);
-  assert.deepEqual(Object.keys(TOOLS.find((t) => t.name === 'get_events').inputSchema.properties), ['category', 'days', 'end']);
+  assert.deepEqual(Object.keys(TOOLS.find((t) => t.name === 'get_events').inputSchema.properties), ['category', 'days', 'from', 'to', 'end']);
 
   const meals = callTool(db, 'get_events', { category: 'meal', days: 7, end: '2026-12-04' });
   assert.match(meals, /^2026-11-28 to 2026-12-04, events of category meal\./);
@@ -421,7 +421,7 @@ test('more events than fit are cut to the newest, over MCP and REST', async () =
 
     const text = callTool(s.db, 'get_events', { category: 'meal', days: 60, end: '2026-12-04' });
     assert.equal(text.split('\n').length, 2 + 500 + 1);
-    assert.match(text, /\nShowing the newest 500 of 511 events, from 2026-11-01 on\. To see the others, ask for fewer days, an earlier end, or one category\.$/);
+    assert.match(text, /\nShowing the newest 500 of 511 events, from 2026-11-01 on\. To see the others, ask for fewer days, an earlier to, or one category\.$/);
     assert.match(text, /Lentil soup/);
 
     const read = await s.bearer('read', 'Agent');
@@ -1033,9 +1033,9 @@ test('get_events keeps an answer within its size, cuts large details and says so
     assert.equal(got.json.note, 'The details of 40 events are cut to their first 1000 characters, because one answer holds at most 256 KB of details. To get them whole, ask for a shorter range, such as one day and one category: an answer that fits is never cut. The export (node hale export) has everything.');
 
     const text = callTool(s.db, 'get_events', { category: 'meal', days: 4, end: '2026-12-04' });
-    assert.ok(text.length < EVENTS_BUDGET_BYTES, `${text.length}`);
+    assert.ok(text.length < 50_000, `${text.length}`);
     assert.ok(text.includes(`,meal,dinner,iPhone,yes,"{""n"":0,""note"":""é${'x'.repeat(984)} ...[cut: ${first.bytes} bytes in full]"\n`));
-    assert.ok(text.endsWith(got.json.note));
+    assert.match(text, /\nDetails that end in \[cut\] are shortened because they do not fit in one answer\. .*The export \(node hale export\) has everything\.$/);
     assert.match(text, /Lentil soup/);
 
     // The way to the rest: an answer that fits is never cut.
@@ -1059,7 +1059,12 @@ test('events that are small but many are left out, oldest first, when they pass 
   assert.deepEqual([got.total, got.capped, got.details_cut, got.events.at(-1).details.n], [500, true, 0, 499]);
   assert.ok(got.events.length > 100 && got.events.length < 500, `${got.events.length}`);
   assert.equal(got.note, `Showing the newest ${got.events.length} of 500 events, from 2026-12-03 on. To see the others, ask for fewer days, an earlier end, or one category.`);
-  assert.ok(callTool(db, 'get_events', { category: 'meal', days: 2, end: '2026-12-04' }).endsWith(got.note));
+  // An answer to an assistant is smaller still, and shortens the details before it leaves events out.
+  const text = callTool(db, 'get_events', { category: 'meal', days: 2, end: '2026-12-04' });
+  assert.ok(text.length < 50_000, `${text.length}`);
+  const shown = Number(/Showing the newest (\d+) of 500 events/.exec(text)[1]);
+  assert.ok(shown > 30 && text.split('\n').length === shown + 4, `${shown}`);
+  assert.match(text, /""n"":499,/);
 });
 
 // --- a nap in the evening -------------------------------------------------------------------

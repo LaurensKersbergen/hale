@@ -2,6 +2,15 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Next
+
+For an assistant that reads your data over MCP:
+
+- It gets the period it asks for, or an error that says what to change. `get_workouts` and `get_events` take `from` and `to` like the other tools. They used to ignore them, so a question about a week in November was answered with the last two weeks. An argument a tool does not know, a number of days it cannot read, and a briefing for a day that has yet to come are refused.
+- An answer fits in a conversation: at most about 48,000 characters. A longer one is cut, says so, and says how to go on.
+- Trends over years of heart rate work by day, week and month, and are faster. More than 400,000 readings used to be refused.
+- Answers explain themselves: the units are always there, a week or month says whether it is a total or an average, stages of sleep have their names, and "no data" says whether there is any at another time.
+
 ## 3.2
 
 - A website or an app that shows a few kinds of data can have a read key for just those: `node hale read-key Website sleep,workouts,hrv,resting_hr`. It reads them through `/api/metrics`, `/api/sleep` and `/api/workouts` and gets `403` everywhere else, MCP and the briefing included. *Connections* shows what each such key may read, and `node hale status` lists it under Readers.

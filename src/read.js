@@ -1,6 +1,6 @@
-import { DAILY_METRICS, SLEEP_DAILY } from './metrics.js';
+import { DAILY_METRICS, METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { addDays, dayDiff, dayStartLocal, hhmm, weekdayIndex } from './time.js';
-import { clampDays, display, requestedDay } from './query.js';
+import { clampDays, display, metricsTable, requestedDay } from './query.js';
 import { listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
 import { CORE_DAILY, NAP_DAILY, dedupedPieces, samplePref } from './aggregate.js';
@@ -10,8 +10,8 @@ import { listPriorities, preference } from './priorities.js';
 // data, any kind over any range in any bucket, nights of sleep, and who delivered what.
 
 export const MAX_ROWS = 2000;
-// A range with more readings than this for one metric is refused, so one request cannot
-// pull the whole archive into memory.
+// A range with more readings than this for one metric is refused in a bucket below a day, so
+// one request cannot pull the whole archive into memory.
 const MAX_READINGS = 400000;
 const MAX_METRICS = 12;
 const BUCKETS = ['raw', '5min', '15min', 'hour', 'day', 'week', 'month'];
@@ -25,6 +25,10 @@ export const MAX_EVENTS = 500;
 export const EVENTS_BUDGET_BYTES = 256 * 1024;
 export const EVENT_DETAILS_BYTES = 4000;
 const EVENT_DETAILS_CHARS = 1000;
+// What one answer to an assistant may hold. Claude Code keeps the first 50,000 characters or
+// 25,000 tokens of a tool's answer in the conversation, and rows of numbers take about a token
+// per two characters. The REST endpoints have limits of their own (MAX_ROWS, MAX_EVENTS).
+export const ANSWER_CHARS = 48_000;
 // Every day value Hale computes. The nap and core sleep are in none of the default tables:
 // asking for them by name, or /api/sleep, shows them.
 const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY, CORE_DAILY];
@@ -38,7 +42,31 @@ function csvCell(v) {
   const s = v == null ? '' : String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
-export const csv = (columns, rows) => [columns.join(','), ...rows.map((r) => columns.map((c) => csvCell(r[c])).join(','))].join('\n');
+const csvLine = (columns, row) => columns.map((c) => csvCell(row[c])).join(',');
+export const csv = (columns, rows) => [columns.join(','), ...rows.map((r) => csvLine(columns, r))].join('\n');
+
+// The rows of a table that fit in one answer, from the start or, with newest, from the end.
+// The columns and the lines around the table come out of the same room. At least one row is
+// kept, cut when it is too long by itself.
+export function fitRows(columns, rows, { newest = false, around = 1500 } = {}) {
+  let room = ANSWER_CHARS - around - columns.join(',').length;
+  const kept = [];
+  for (const row of newest ? [...rows].reverse() : rows) {
+    const line = csvLine(columns, row);
+    if (kept.length > 0 && line.length + 1 > room) break;
+    kept.push(line.length > room ? `${line.slice(0, room)} ...[cut]` : line);
+    room -= line.length + 1;
+  }
+  if (newest) kept.reverse();
+  return { text: [columns.join(','), ...kept].join('\n'), shown: kept.length };
+}
+// The line under a list that was cut to its newest rows. dayOf gives the day of a row.
+function olderLeftOut(what, rows, shown, dayOf) {
+  if (shown === rows.length) return [];
+  const first = dayOf(rows[rows.length - shown]);
+  const before = dayOf(rows[rows.length - shown - 1]);
+  return [`Showing the newest ${shown} of ${rows.length} ${what}, from ${first} on. To see the earlier ones, ask again with to ${before}.`];
+}
 
 // --- the kinds that have data -------------------------------------------------------------
 
@@ -73,7 +101,7 @@ export function range(db, a, fallbackDays) {
   if ((a.from ?? '') !== '' || (a.to ?? '') !== '') {
     const to = requestedDay(db, a.to, 'to');
     const from = (a.from ?? '') === '' ? addDays(to, -(fallbackDays - 1)) : requestedDay(db, a.from, 'from');
-    if (from > to) throw new RangeError('from must not be after to');
+    if (from > to) throw new RangeError(`from must not be after to: ${from} is after ${to}`);
     if (dayDiff(to, from) > 3660) throw new RangeError('The range is limited to 10 years.');
     return { from, to };
   }
@@ -83,7 +111,7 @@ export function range(db, a, fallbackDays) {
 
 // --- readings -------------------------------------------------------------------------------
 
-const unitOfPillar = (code) => (code === 'sleep_onset' || code === 'sleep_wake' ? 'HH:MM' : code.startsWith('sleep_') ? 'min' : null);
+const unitOfPillar = (code) => (code === 'sleep_onset' || code === 'sleep_wake' ? 'HH:MM' : code.startsWith('sleep_') || code.startsWith('intensity_') ? 'min' : null);
 
 // The bucket a reading falls in, as a sortable label.
 function bucketKey(bucket, s) {
@@ -105,6 +133,14 @@ function take(c, value, at) {
   c.max = Math.max(c.max, value);
   c.min = Math.min(c.min, value);
   if (at >= c.at) [c.last, c.at] = [value, at];
+}
+// The same for the readings of one source on one day that the database added up (dayGroups).
+function takeGroup(c, g) {
+  c.sum += g.sum;
+  c.n += g.n;
+  c.max = Math.max(c.max, g.max);
+  c.min = Math.min(c.min, g.min);
+  if (g.at >= c.at) [c.last, c.at] = [g.last, g.at];
 }
 const settle = (c, agg) => (agg === 'avg' ? c.sum / c.n : c[agg]);
 
@@ -135,7 +171,7 @@ function bestPerDay(rows, metric, prefs) {
     if (!own.has(r.source_id)) own.set(r.source_id, { id: r.source_id, rank: preference(prefs, metric, r), prio: 0, n: 0 });
     const o = own.get(r.source_id);
     o.prio = Math.max(o.prio, r.prio || 0);
-    o.n++;
+    o.n += r.n ?? 1;
   }
   const chosen = new Map();
   for (const [day, own] of byDay) {
@@ -158,6 +194,36 @@ function mergedPieces(rows, metric, prefs) {
     for (const p of dedupedPieces(own)) out.push({ start: p.from, end: p.to, tz: p.tz, day, value: p.amount, source_id: 0 });
   }
   return out;
+}
+
+// The readings of one kind added up per source and day by the database. A day value or a
+// longer one needs no more than this, so years of heart rate never pass through memory.
+function dayGroups(db, metric, agg, from, to) {
+  const where = 'metric = ? AND day >= ? AND day <= ? AND unit IS NULL';
+  const groups = db.all(
+    `SELECT g.*, so.provider, so.name, so.device_type FROM (
+       SELECT day, source_id, COUNT(*) AS n, SUM(value) AS sum, MAX(value) AS max, MIN(value) AS min, MAX(prio) AS prio, MAX(start) AS at
+       FROM samples INDEXED BY samples_day WHERE ${where} GROUP BY day, source_id
+     ) AS g LEFT JOIN sources so ON so.id = g.source_id ORDER BY g.day, g.source_id`,
+    metric, from, to,
+  );
+  if (agg === 'last') {
+    // With a single MAX() SQLite takes the other columns from the row that holds it.
+    const last = new Map(
+      db.all(`SELECT day, source_id, value, MAX(start) AS at FROM samples INDEXED BY samples_day WHERE ${where} GROUP BY day, source_id`, metric, from, to).map((r) => [`${r.day} ${r.source_id}`, r.value]),
+    );
+    for (const g of groups) g.last = last.get(`${g.day} ${g.source_id}`);
+  }
+  const otherUnit = db.get('SELECT COUNT(*) AS n FROM samples INDEXED BY samples_day WHERE metric = ? AND day >= ? AND day <= ? AND unit IS NOT NULL', metric, from, to).n;
+  return { groups, otherUnit };
+}
+
+// Codes that look like one that does not exist.
+function similar(code, known) {
+  const plain = (c) => c.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const asked = plain(code);
+  const close = asked.length < 3 ? [] : known.filter((k) => plain(k).includes(asked) || asked.includes(plain(k)));
+  return close.length ? ` Did you mean ${close.slice(0, 5).join(' or ')}?` : '';
 }
 
 function checkArgs(db, a) {
@@ -203,7 +269,7 @@ export function readings(db, a = {}) {
     }
     const pillar = DAY_VALUES.includes(metric);
     const type = types.get(metric) || (pillar ? { code: metric, unit: unitOfPillar(metric), agg: 'avg' } : null);
-    if (!type) throw new RangeError(`Unknown metric "${metric}". list_metrics shows the kinds that have data.`);
+    if (!type) throw new RangeError(`Unknown metric "${metric}".${similar(metric, [...new Set([...types.keys(), ...DAY_VALUES])])} list_metrics shows the kinds that have data.`);
     units[metric] = type.unit;
     // The day values Hale computed for the pillars (steps, sleep_min, ...) are what the briefing
     // reads, so a day or longer bucket of the best source comes from them.
@@ -221,16 +287,18 @@ export function readings(db, a = {}) {
     if (metric.startsWith('sleep_')) throw new RangeError(`${metric} is a day value Olna computes: ask for it with source best and a bucket of a day or longer. get_sleep shows nights.`);
     if (metric === 'sleep' && !(bucket in STEP)) throw new RangeError('sleep holds the stages of each period. Use get_sleep for nights, or a bucket of raw to hour.');
 
-    const rows = db.all(
+    const grouped = !(bucket in STEP);
+    const { groups, otherUnit } = grouped ? dayGroups(db, metric, type.agg, from, to) : {};
+    const rows = grouped ? groups : db.all(
       `SELECT s.start, s.end, s.tz, s.day, s.value, s.prio, s.unit, s.source_id, so.provider, so.name, so.device_type
        FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
        WHERE s.metric = ? AND s.day >= ? AND s.day <= ? ORDER BY s.start LIMIT ?`,
       metric, from, to, MAX_READINGS + 1,
     );
-    if (rows.length > MAX_READINGS) throw new RangeError(`More than ${MAX_READINGS} readings of ${metric} in this range. Use a shorter range.`);
+    if (!grouped && rows.length > MAX_READINGS) throw new RangeError(`More than ${MAX_READINGS} readings of ${metric} in this range. Use a shorter range, or a bucket of day, week or month.`);
     // A reading in another unit than its kind cannot be added to the others.
-    const sameUnit = rows.filter((r) => r.unit == null);
-    leftOut += rows.length - sameUnit.length;
+    const sameUnit = grouped ? rows : rows.filter((r) => r.unit == null);
+    leftOut += grouped ? otherUnit : rows.length - sameUnit.length;
     let use = sameUnit;
     // Additive kinds below a day are cut from the same merge as the day value: each instant
     // counts once, from the preferred source recording it, so the hours add up to the day.
@@ -246,7 +314,8 @@ export function readings(db, a = {}) {
       const key = bucketKey(bucket, r);
       if (!acc.has(column)) acc.set(column, new Map());
       if (!acc.get(column).has(key)) acc.get(column).set(key, cell());
-      take(acc.get(column).get(key), r.value, r.start);
+      if (grouped) takeGroup(acc.get(column).get(key), r);
+      else take(acc.get(column).get(key), r.value, r.start);
     }
     if (acc.size === 0 && source !== 'all') addColumn(metric);
     for (const column of [...acc.keys()].sort()) {
@@ -290,15 +359,74 @@ function providerDay(db, metric, from, to, source, prefs, units, addColumn, put)
   }
 }
 
+const unitText = (units) => {
+  const list = Object.entries(units).filter(([m, u]) => u && m !== 'sleep').map(([m, u]) => `${m} in ${u}`);
+  return list.length ? `. Units: ${list.join(', ')}` : '';
+};
+
+// The days a kind has values for at all, for an answer that has none of it.
+function whenElse(db, metric, computedBy) {
+  const [table, from] = computedBy === 'provider' ? ['provider_daily', ''] : DAY_VALUES.includes(metric) ? ['daily', ''] : ['samples', ' INDEXED BY samples_day'];
+  const { first, last } = db.get(`SELECT (SELECT MIN(day) FROM ${table}${from} WHERE metric = ?) AS first, (SELECT MAX(day) FROM ${table}${from} WHERE metric = ?) AS last`, metric, metric);
+  return first == null ? `${metric} (never received)` : `${metric} (has data from ${first} to ${last})`;
+}
+// The kinds that were asked for by name and have nothing in the range.
+function missingText(db, a, columns, rows) {
+  if (!Array.isArray(a.metrics) || a.metrics.length === 0) return [];
+  const empty = [...new Set(a.metrics)].filter((m) => !columns.some((c) => (c === m || c.startsWith(`${m}@`)) && rows.some((r) => r[c] != null)));
+  return empty.length ? [`Nothing in this range for ${empty.map((m) => whenElse(db, m, a.computed_by)).join(', ')}.`] : [];
+}
+function noReadings(db, a, from, to) {
+  const missing = missingText(db, a, [], []);
+  const last = missing.length ? null : db.get('SELECT MAX(day) AS day FROM daily')?.day;
+  return [`No data between ${from} and ${to}.`, ...missing, ...(last ? [`The newest day with data is ${last}.`] : [])].join(' ');
+}
+
+// The table of an answer, cut to what fits, and the line that says how to go on.
+function tableLines(t) {
+  const { text, shown } = fitRows(t.columns, t.rows);
+  if (shown === t.total_rows) return [text];
+  const last = String(t.rows[shown - 1][t.columns[0]]);
+  // The last day shown may be there in part, so the next answer starts with it again.
+  const next = last.length === 7 ? `${last}-01` : last.slice(0, 10);
+  const more = next > t.from ? `To go on, ask again with from ${next} and to ${t.to}. For an overview` : 'To see more';
+  return [text, `Showing the first ${shown} of ${t.total_rows} rows, up to ${last}. ${more}, ask for a shorter range (days, or from and to), a bigger bucket (hour, day, week, month) or fewer metrics.`];
+}
+
+const STAGE_NAME = Object.fromEntries(Object.entries(SLEEP_STAGE).map(([name, n]) => [n, name]));
+const ADDED_UP = { sum: 'total', avg: 'average', max: 'highest', min: 'lowest', last: 'last value' };
+
+// What a row of a week or a month holds: a total for steps, an average for heart rate.
+function howAddedUp(db, t) {
+  if (t.bucket !== 'week' && t.bucket !== 'month') return '';
+  const kinds = new Map();
+  for (const m of Object.keys(t.units)) {
+    const how = ADDED_UP[db.get('SELECT agg FROM metric_types WHERE code = ?', m)?.agg ?? 'avg'];
+    kinds.set(how, [...(kinds.get(how) || []), m]);
+  }
+  return `. Each ${t.bucket} is the ${[...kinds].map(([how, list]) => `${how} of ${list.join(', ')}`).join('; the ')}. The first and last ${t.bucket} count only the days inside the range`;
+}
+
 export function readingsText(db, a = {}) {
   const t = readings(db, a);
-  if (t.rows.length === 0) return `No data between ${t.from} and ${t.to}.`;
-  const unitList = Object.entries(t.units).filter(([, u]) => u).map(([m, u]) => `${m} in ${u}`).join(', ');
+  if (t.rows.length === 0) return noReadings(db, a, t.from, t.to);
   const how = t.computed_by === 'provider' ? 'as computed by the provider' : t.source === 'best' ? 'from the best source for each day' : t.source === 'all' ? 'one column per source' : `from ${t.source} only`;
-  const lines = [`${t.from} to ${t.to}, bucket ${t.bucket}, ${how}${unitList ? `. Units: ${unitList}` : ''}`, csv(t.columns, t.rows)];
-  if (t.capped) lines.push(`Showing the first ${t.rows.length} of ${t.total_rows} rows, up to ${t.rows.at(-1)[t.columns[0]]}. To see more, ask for a shorter range (days, or from and to), a bigger bucket (hour, day, week, month) or fewer metrics.`);
+  const stages = t.columns.filter((c) => c === 'sleep' || c.startsWith('sleep@'));
+  if (stages.length) t.rows = t.rows.map((r) => ({ ...r, ...Object.fromEntries(stages.filter((c) => r[c] != null).map((c) => [c, STAGE_NAME[r[c]] ?? r[c]])) }));
+  const stageText = stages.length ? '. sleep is the stage that starts at that time (inbed, awake, core, deep, rem, or asleep when the source did not say which)' : '';
+  const lines = [`${t.from} to ${t.to}, bucket ${t.bucket}, ${how}${unitText(t.units)}${stageText}${howAddedUp(db, t)}`, ...tableLines(t)];
   if (t.left_out) lines.push(`${t.left_out} readings in another unit than their kind were left out.`);
+  lines.push(...missingText(db, a, t.columns, t.rows));
   return lines.join('\n');
+}
+
+// Day values of the pillar metrics, with group for the per-day averages of a week or a month.
+export function pillarText(db, a = {}) {
+  const t = metricsTable(db, a);
+  if (t.rows.length === 0) return noReadings(db, a, t.from, t.to);
+  const units = Object.fromEntries(t.columns.slice(1).map((m) => [m, METRICS[m]?.unit ?? unitOfPillar(m)]));
+  const note = t.group === 'day' ? '' : ` (per-day averages by ${t.group})`;
+  return [`${t.from} to ${t.to}${note}${unitText(units)}`, ...tableLines({ ...t, total_rows: t.rows.length }), ...missingText(db, a, t.columns, t.rows)].join('\n');
 }
 
 // --- sleep ----------------------------------------------------------------------------------
@@ -347,7 +475,10 @@ export function sleepNights(db, a = {}) {
 
 export function sleepText(db, a = {}) {
   const { from, to, nights } = sleepNights(db, a);
-  if (nights.length === 0) return `No sleep between ${from} and ${to}.`;
+  if (nights.length === 0) {
+    const last = db.get("SELECT MAX(day) AS day FROM daily WHERE metric = 'sleep_min'")?.day;
+    return `No sleep between ${from} and ${to}.${last ? ` The newest night is ${last}.` : ''}`;
+  }
   const rows = [];
   for (const n of nights) {
     const base = { day: n.day, sleep_min: n.sleep_min, deep_min: n.deep_min, rem_min: n.rem_min, awake_min: n.awake_min, nap_min: n.nap_min, onset: n.onset, wake: n.wake };
@@ -356,7 +487,8 @@ export function sleepText(db, a = {}) {
       rows.push({ ...base, provider: p.provider, type: p.type, start: p.start, end: p.end, final: p.final ? 'yes' : 'no', details: Object.keys(p.details).length ? JSON.stringify(p.details) : '' });
     }
   }
-  const lines = [`Nights from ${from} to ${to}. The first columns are Olna's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours, which is part of sleep_min as well). The columns from provider are what a provider reported for that night.`, csv(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows)];
+  const { text, shown } = fitRows(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows, { newest: true });
+  const lines = [`Nights from ${from} to ${to}. The first columns are Olna's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours, which is part of sleep_min as well). The columns from provider are what a provider reported for that night.`, text, ...olderLeftOut('rows', rows, shown, (r) => r.day)];
   if (nights.some((n) => n.provider_reports.some((p) => !p.final))) lines.push('final = no: the provider may still change that night.');
   return lines.join('\n');
 }
@@ -369,7 +501,11 @@ const HEART_COLUMNS = ['moderate_min', 'vigorous_min', 'hr_curve'];
 
 export function workoutsText(list, from, to, details) {
   if (list.length === 0) return `No workouts between ${from} and ${to}.`;
-  if (!details) return ['date,start,type,minutes,strength', ...list.map((w) => `${w.day},${w.start_time},${w.type},${w.minutes},${w.strength ? 'yes' : 'no'}`)].join('\n');
+  const table = (columns, rows) => {
+    const { text, shown } = fitRows(columns, rows, { newest: true });
+    return [text, ...olderLeftOut('workouts', rows, shown, (r) => r.date)];
+  };
+  if (!details) return table(['date', 'start', 'type', 'minutes', 'strength'], list.map((w) => ({ date: w.day, start: w.start_time, type: w.type, minutes: w.minutes, strength: w.strength ? 'yes' : 'no' }))).join('\n');
   const rows = list.map((w) => {
     const more = Object.fromEntries(Object.entries(w.details).filter(([k]) => !DETAIL_COLUMNS.includes(k)));
     const heart = w.heart || {};
@@ -381,7 +517,7 @@ export function workoutsText(list, from, to, details) {
       more: Object.keys(more).length ? JSON.stringify(more) : '',
     };
   });
-  const lines = [csv(['date', 'start', 'type', 'minutes', 'strength', 'source', ...DETAIL_COLUMNS, ...HEART_COLUMNS, 'more'], rows)];
+  const lines = table(['date', 'start', 'type', 'minutes', 'strength', 'source', ...DETAIL_COLUMNS, ...HEART_COLUMNS, 'more'], rows);
   if (list.some((w) => w.heart)) lines.push('avg_hr and max_hr are the source\'s own numbers when it sent them, otherwise worked out from the heart rate readings inside the session. moderate_min is minutes at 64 to 77% of maximum heart rate, vigorous_min at 77% or more (empty when no maximum heart rate is known). hr_curve is minute:bpm from the start of the session.');
   if (list.some((w) => w.heart && w.heart.curve == null && w.heart.readings > 0)) lines.push('The curve is shown for the newest sessions only. Ask for fewer days to see the others.');
   return lines.join('\n');
@@ -500,9 +636,29 @@ export function eventsText(db, a = {}) {
     const others = db.all('SELECT DISTINCT category FROM events ORDER BY category').map((c) => c.category);
     return `No ${what} between ${r.from} and ${r.to}.${others.length ? ` Categories that have events: ${others.join(', ')}.` : ''}`;
   }
-  const details = (d) => (d.cut === true && typeof d.starts_with === 'string' && Number.isInteger(d.bytes) ? `${d.starts_with} ...[cut: ${d.bytes} bytes in full]` : Object.keys(d).length ? JSON.stringify(d) : '');
-  const rows = r.events.map((e) => ({ ...e, final: e.final ? 'yes' : 'no', details: details(e.details) }));
-  const lines = [`${r.from} to ${r.to}, ${what}. start and end are local times; details are as the source sent them.`, csv(['day', 'start', 'end', 'category', 'type', 'provider', 'final', 'details'], rows)];
-  if (r.note) lines.push(r.note);
+  const columns = ['day', 'start', 'end', 'category', 'type', 'provider', 'final', 'details'];
+  const head = `${r.from} to ${r.to}, ${what}. start and end are local times; details are as the source sent them.`;
+  // Details are whole when everything fits. Otherwise each event gets an equal share of the
+  // answer, and the oldest are left out when even that is too much.
+  const table = (limit) => {
+    let cut = 0;
+    const rows = r.events.map((e) => {
+      const already = e.details.cut === true && typeof e.details.starts_with === 'string' && Number.isInteger(e.details.bytes);
+      const json = already ? e.details.starts_with : Object.keys(e.details).length ? JSON.stringify(e.details) : '';
+      const short = json.length > limit;
+      if (already || short) cut++;
+      const text = short ? json.slice(0, limit) : json;
+      return { ...e, final: e.final ? 'yes' : 'no', details: already || short ? `${text} ...[cut: ${already ? e.details.bytes : Buffer.byteLength(json)} bytes in full]` : text };
+    });
+    return { ...fitRows(columns, rows, { newest: true }), cut };
+  };
+  let t = table(Infinity);
+  if (t.shown < r.events.length || t.text.endsWith(' ...[cut]')) t = table(Math.max(EVENT_DETAILS_CHARS, Math.floor((ANSWER_CHARS / r.events.length) * 0.7)));
+  const lines = [head, t.text];
+  if (t.shown < r.total) {
+    const first = r.events[r.events.length - t.shown];
+    lines.push(`Showing the newest ${t.shown} of ${r.total} events, from ${first.day} on. To see the others, ask for fewer days, an earlier to, or one category.`);
+  }
+  if (t.cut) lines.push('Details that end in [cut] are shortened because they do not fit in one answer. A shorter range, such as one day and one category, leaves more room for each. The export (node hale export) has everything.');
   return lines.join('\n');
 }
