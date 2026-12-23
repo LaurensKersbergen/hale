@@ -293,9 +293,11 @@ async def main():
         number = int(saved.content[0].text.split("#")[1].split(",")[0])
         expect(not (await client.call_tool("forget", {"id": number})).is_error, "and so does forget")
     api("DELETE", f"/api/memories/{number}?permanently=1")
-    api("DELETE", f"/api/tokens/{writer['id']}")
     print("A key that may read part of the data")
+    # Made before the writer is removed: a key made in the same second as the newest key was
+    # removed gets its number again, and the record of a key starts at the second it was made.
     sleeper = api("POST", "/api/tokens", {"name": "MCP check (sleep only)", "scope": "read", "areas": ["sleep"]})
+    api("DELETE", f"/api/tokens/{writer['id']}")
     await limited(f"{base}/mcp", {"Authorization": f"Bearer {sleeper['token']}"})
     async with Client(f"{base}/mcp/{sleeper['token']}") as client:
         expect(sorted(t.name for t in (await client.list_tools()).tools) == ["get_metrics", "get_sleep"], "the newest client is offered the same two tools")
