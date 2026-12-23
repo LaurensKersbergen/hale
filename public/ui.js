@@ -31,6 +31,7 @@ const ICONS = {
   settings: [['path', { d: 'M3 6h6.5M14.5 6H17M3 14h2.5M10.5 14H17' }], ['circle', { cx: 12, cy: 6, r: 2.25 }], ['circle', { cx: 8, cy: 14, r: 2.25 }]],
   search: [['circle', { cx: 9, cy: 9, r: 5.25 }], ['path', { d: 'M13 13l4 4' }]],
   chevron: [['path', { d: 'M8 5l5 5-5 5' }]],
+  arrow: [['path', { d: 'M4 10h12M11 5l5 5-5 5' }]],
   back: [['path', { d: 'M12 5l-5 5 5 5' }]],
   check: [['path', { d: 'M4.5 10.5l3.5 3.5 7.5-8' }]],
   close: [['path', { d: 'M5.5 5.5l9 9M14.5 5.5l-9 9' }]],

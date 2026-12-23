@@ -411,6 +411,7 @@ test('several people: the admin invites, a member joins and sees only their own 
   await t.test('the admin sees People in Settings and makes an invitation', async () => {
     await admin.goto(`${base}/#key=${KEY}`);
     // The first step says what the app sends: every kind the person allows, not "a few".
+    await admin.getByText('What is sent').click();
     const lead = await admin.locator('.onboarding .lead').innerText();
     assert.match(lead, /every kind of measurement you allow on the Health permission screen/);
     assert.doesNotMatch(lead, /the few|Nothing else leaves/);
@@ -536,6 +537,7 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.getByText('Replace the key you sign in with.').waitFor();
     await memberContext.clearCookies();
     await member.goto(base + '/');
+    await member.locator('#show-help').click();
     await member.locator('#show-reset').click();
     await member.getByRole('heading', { name: 'I lost my key' }).waitFor();
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
