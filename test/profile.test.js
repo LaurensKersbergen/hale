@@ -143,9 +143,10 @@ test('a database from before the profile gets the table when it is opened, and k
     const before = openDb(file);
     before.run("INSERT INTO daily (day, metric, value) VALUES ('2026-12-01', 'steps', 4321)");
     before.close();
-    // What an earlier version left behind: the same file without the table.
+    // What an earlier version left behind: the same file without the table, stamped by the
+    // code of that version (openDb prepares a file whose stamp is not its own).
     const old = new DatabaseSync(file);
-    old.exec('DROP TABLE profile');
+    old.exec('DROP TABLE profile; PRAGMA user_version = 0');
     old.close();
 
     const db = openDb(file);
