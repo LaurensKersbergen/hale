@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2b6e"/><stop offset=".5" stop-color="#4750b8"/><stop offset="1" stop-color="#6a76e0"/>
+    </linearGradient>
+    <radialGradient id="lift" cx=".5" cy="1.05" r=".75">
+      <stop offset="0" stop-color="#aab2ff" stop-opacity=".55"/><stop offset="1" stop-color="#aab2ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#12123f" stop-opacity=".55"/><stop offset=".45" stop-color="#12123f" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="echo" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c9ceff"/><stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="330" x2="0" y2="830" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6e8ff"/>
+    </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 0.4 -0.16000000000000003"/>
+  </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#lift)"/>
+  <rect width="1024" height="1024" fill="url(#top)"/>
+  <rect width="1024" height="1024" filter="url(#grain)" style="mix-blend-mode:overlay"/>
+  <linearGradient id="fade" x1="352" y1="0" x2="722" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#000"/><stop offset=".2" stop-color="#fff"/><stop offset=".8" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+    <mask id="fm" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="url(#fade)"/></mask>
+    <g mask="url(#fm)"><filter id="e0" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
+    <path d="M206.7 336.2 L332.4 336.2 Q359.4 336.2 368.3 310.7 L421.7 158.1 Q430.6 132.7 439.9 158.0 L563.7 494.0 Q573.1 519.3 582.5 494.1 L655.2 300.4 Q664.6 275.1 679.6 297.6 L690.4 313.7 Q705.3 336.2 732.3 336.2 L817.3 336.2" fill="none" stroke="url(#echo)" stroke-width="39" stroke-linecap="round" stroke-linejoin="round" opacity="0.16" filter="url(#e0)"/>
+<filter id="e1" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>
+    <path d="M189.8 416.7 L322.4 416.7 Q350.9 416.7 360.3 389.8 L416.7 228.8 Q426.1 201.9 435.9 228.7 L566.6 583.3 Q576.4 610.1 586.5 583.4 L663.1 379.0 Q673.1 352.3 688.9 376.0 L700.3 393.0 Q716.1 416.7 744.6 416.7 L834.2 416.7" fill="none" stroke="url(#echo)" stroke-width="51.480000000000004" stroke-linecap="round" stroke-linejoin="round" opacity="0.3" filter="url(#e1)"/>
+<filter id="e2" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1"/></filter>
+    <path d="M172.8 499.3 L312.4 499.3 Q342.4 499.3 352.3 471.0 L411.6 301.5 Q421.5 273.2 431.9 301.3 L569.5 674.7 Q579.8 702.8 590.4 674.7 L671.1 459.6 Q681.6 431.5 698.2 456.4 L710.2 474.3 Q726.8 499.3 756.8 499.3 L851.2 499.3" fill="none" stroke="url(#echo)" stroke-width="63.959999999999994" stroke-linecap="round" stroke-linejoin="round" opacity="0.5" filter="url(#e2)"/></g>
+  <defs>
+    <mask id="p-m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" fill="none" stroke="#fff" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <filter id="p-b1" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="p-b2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
+    <filter id="p-b3" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="10.1"/></filter>
+    <filter id="p-b4" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="15.6"/></filter>
+    <filter id="p-b5" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="p-b6" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" stroke="#1a1c70" stroke-width="71.76" transform="translate(0 30)" filter="url(#p-b1)" opacity="0.55"/>
+    <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" stroke="#1a1c70" stroke-width="78" transform="translate(0 6)" filter="url(#p-b6)" opacity="0.385"/>
+    <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" stroke="url(#ink)" stroke-width="78"/>
+    <g mask="url(#p-m)">
+      <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" stroke="#5560d0" stroke-width="78" transform="translate(0 43.68000000000001)" filter="url(#p-b4)" opacity="0.3"/>
+      <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" stroke="#fff" stroke-width="32.76" transform="translate(0 -15.600000000000001)" filter="url(#p-b3)" opacity="0.9"/>
+      <path d="M172.8 583.3 L312.4 583.3 Q342.4 583.3 352.3 555.0 L411.6 385.5 Q421.5 357.2 431.9 385.3 L569.5 758.7 Q579.8 786.8 590.4 758.7 L671.1 543.6 Q681.6 515.5 698.2 540.4 L710.2 558.3 Q726.8 583.3 756.8 583.3 L851.2 583.3" stroke="#fff" stroke-width="9.36" transform="translate(0 -21.060000000000002)" filter="url(#p-b5)" opacity="0"/>
+    </g>
+  </g>
+</svg>

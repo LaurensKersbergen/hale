@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6f7be6"/><stop offset=".5" stop-color="#525dcb"/><stop offset="1" stop-color="#343ba4"/>
+    </linearGradient>
+    <radialGradient id="lift" cx=".3" cy=".1" r=".9">
+      <stop offset="0" stop-color="#b9c0ff" stop-opacity=".6"/><stop offset=".5" stop-color="#8d97f5" stop-opacity=".1"/><stop offset="1" stop-color="#5e6ad2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="180" x2="0" y2="850" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#cfd4ff"/><stop offset="1" stop-color="#8992f2"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="330" x2="0" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e3e6ff"/>
+    </linearGradient>
+  <filter id="grain" x="0" y="0" width="100%" height="100%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+    <feColorMatrix type="matrix" values="0 0 0 0 .5  0 0 0 0 .5  0 0 0 0 .5  0 0 0 0.4 -0.16000000000000003"/>
+  </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#lift)"/>
+  <rect width="1024" height="1024" filter="url(#grain)" style="mix-blend-mode:overlay"/>
+  <g opacity=".62">
+  <defs>
+    <mask id="r-m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path d="M512 196a316 316 0 1 0 .1 0Z" fill="none" stroke="#fff" stroke-width="62" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <filter id="r-b1" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="r-b2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
+    <filter id="r-b3" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="8.1"/></filter>
+    <filter id="r-b4" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12.4"/></filter>
+    <filter id="r-b5" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="r-b6" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 196a316 316 0 1 0 .1 0Z" stroke="#1d2080" stroke-width="57.04" transform="translate(0 30)" filter="url(#r-b1)" opacity="0.45"/>
+    <path d="M512 196a316 316 0 1 0 .1 0Z" stroke="#1d2080" stroke-width="62" transform="translate(0 6)" filter="url(#r-b6)" opacity="0.315"/>
+    <path d="M512 196a316 316 0 1 0 .1 0Z" stroke="url(#ring)" stroke-width="62"/>
+    <g mask="url(#r-m)">
+      <path d="M512 196a316 316 0 1 0 .1 0Z" stroke="#2a2f9a" stroke-width="62" transform="translate(0 34.720000000000006)" filter="url(#r-b4)" opacity="0.4"/>
+      <path d="M512 196a316 316 0 1 0 .1 0Z" stroke="#fff" stroke-width="26.04" transform="translate(0 -12.4)" filter="url(#r-b3)" opacity="0.5"/>
+      <path d="M512 196a316 316 0 1 0 .1 0Z" stroke="#fff" stroke-width="7.4399999999999995" transform="translate(0 -16.740000000000002)" filter="url(#r-b5)" opacity="0.5"/>
+    </g>
+  </g></g>
+  <defs>
+    <mask id="p-m" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" fill="none" stroke="#fff" stroke-width="66" stroke-linecap="round" stroke-linejoin="round"/>
+    </mask>
+    <filter id="p-b1" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="22"/></filter>
+    <filter id="p-b2" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
+    <filter id="p-b3" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="8.6"/></filter>
+    <filter id="p-b4" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="13.2"/></filter>
+    <filter id="p-b5" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+    <filter id="p-b6" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" stroke="#1d2080" stroke-width="60.720000000000006" transform="translate(0 30)" filter="url(#p-b1)" opacity="0.55"/>
+    <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" stroke="#1d2080" stroke-width="66" transform="translate(0 6)" filter="url(#p-b6)" opacity="0.385"/>
+    <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" stroke="url(#ink)" stroke-width="66"/>
+    <g mask="url(#p-m)">
+      <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" stroke="#5560d0" stroke-width="66" transform="translate(0 36.96)" filter="url(#p-b4)" opacity="0.3"/>
+      <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" stroke="#fff" stroke-width="27.72" transform="translate(0 -13.200000000000001)" filter="url(#p-b3)" opacity="0.9"/>
+      <path d="M236.8 521.2 L348.4 521.2 Q374.4 521.2 383.0 496.6 L430.0 362.2 Q438.6 337.7 447.6 362.1 L558.1 661.9 Q567.0 686.3 576.2 661.9 L640.5 490.5 Q649.6 466.1 664.0 487.8 L671.9 499.5 Q686.3 521.2 712.3 521.2 L787.2 521.2" stroke="#fff" stroke-width="7.92" transform="translate(0 -17.82)" filter="url(#p-b5)" opacity="0"/>
+    </g>
+  </g>
+</svg>
