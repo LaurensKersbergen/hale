@@ -16,6 +16,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastSync: Date?
     @Published private(set) var hasSentData = false
     @Published var problem: String?
+    /// Since when the server has not been reachable, while it is not. Kept across launches, so
+    /// that a wake-up hours later still knows how long it has been.
+    @Published private(set) var unreachableSince: Date?
+
+    /// The pauses before each new try while the server cannot be reached. A deploy takes a minute
+    /// or so; whatever lasts longer is left to the usual wake-ups, so a server that is down for
+    /// a day is not asked every few seconds by every phone. The checks make these short.
+    var retryPauses: [TimeInterval] = [30, 120, 600]
+    /// How long the server may be away before the app says so. Until then nothing is shown:
+    /// a deploy is not something to worry about.
+    var patience: TimeInterval = 15 * 60
+    private var retry: Task<Void, Never>?
+    private var retriesUsed = 0
 
     private let health = HealthReader()
     private let defaults = UserDefaults.standard
@@ -27,6 +40,7 @@ final class AppModel: ObservableObject {
         static let lastSync = "lastSync"
         static let hasSentData = "hasSentData"
         static let totalsThrough = "totalsThrough"
+        static let unreachableSince = "unreachableSince"
         /// Progress per feed, each followed by the feed's name.
         static let progress = "sync."
         /// Where the next request for changes starts.
@@ -57,6 +71,7 @@ final class AppModel: ObservableObject {
         connection = ConnectionStore.load()
         lastSync = defaults.object(forKey: Key.lastSync) as? Date
         hasSentData = defaults.bool(forKey: Key.hasSentData)
+        unreachableSince = defaults.object(forKey: Key.unreachableSince) as? Date
     }
 
     func launch() {
@@ -103,6 +118,7 @@ final class AppModel: ObservableObject {
         defaults.removeObject(forKey: Key.hasSentData)
         lastSync = nil
         hasSentData = false
+        serverBack()
     }
 
     // MARK: Sync
@@ -160,6 +176,7 @@ final class AppModel: ObservableObject {
             do {
                 try await sendEverythingNew(over: connection, cause: cause)
                 problem = nil
+                serverBack()
                 lastSync = Date()
                 defaults.set(lastSync, forKey: Key.lastSync)
             } catch HaleError.revoked {
@@ -172,6 +189,15 @@ final class AppModel: ObservableObject {
                 disconnect(tellServer: false)
                 problem = HaleError.revoked.localizedDescription
                 return
+            } catch HaleError.unreachable(_, let retryAfter) {
+                // Progress is remembered only for what the server stored, so what was not sent
+                // stays where it is and goes with the next try.
+                guard self.connection == connection else {
+                    requestedWhileBusy = true
+                    continue
+                }
+                serverAway(retryAfter: retryAfter)
+                return
             } catch is Superseded {
                 requestedWhileBusy = true
             } catch is CancellationError {
@@ -182,6 +208,8 @@ final class AppModel: ObservableObject {
                 return
             } catch {
                 problem = error.localizedDescription
+                // The server answered, with a refusal: it is reachable.
+                if error is HaleError { serverBack() }
                 return
             }
         } while requestedWhileBusy
@@ -191,6 +219,47 @@ final class AppModel: ObservableObject {
         if cause == .observer, historyRemains, mayContinueHistory(.appOpen) {
             Task { await self.sync(.appOpen) }
         }
+    }
+
+    /// The server could not be reached. Tries again after a pause, at most retryPauses.count
+    /// times in a row; says so only once it has been away for longer than patience.
+    private func serverAway(retryAfter: TimeInterval?) {
+        let since = unreachableSince ?? Date()
+        if unreachableSince == nil {
+            unreachableSince = since
+            defaults.set(since, forKey: Key.unreachableSince)
+        }
+        if Date().timeIntervalSince(since) >= patience, let server = connection?.server {
+            let format = DateFormatter()
+            format.dateStyle = Calendar.current.isDateInToday(since) ? .none : .medium
+            format.timeStyle = .short
+            let time = format.string(from: since)
+            // Plain HTTP is only used for a server on the home network.
+            let atHome = server.scheme == "http" ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network." : ""
+            problem = "Your server has not answered since \(time). Olna keeps what it has not sent yet and sends it once the server is back.\(atHome)"
+        } else {
+            problem = nil
+        }
+        guard retry == nil, retriesUsed < retryPauses.count else { return }
+        // The server may ask for a longer pause; it does not get a shorter one, nor one over an hour.
+        let pause = max(retryPauses[retriesUsed], min(retryAfter ?? 0, 3600))
+        retriesUsed += 1
+        retry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.retry = nil
+            await self.sync(.retry)
+        }
+    }
+
+    /// The server answered, or this phone is no longer paired with it.
+    private func serverBack() {
+        retry?.cancel()
+        retry = nil
+        retriesUsed = 0
+        guard unreachableSince != nil else { return }
+        unreachableSince = nil
+        defaults.removeObject(forKey: Key.unreachableSince)
     }
 
     /// Gives a sync that is under way a little time to finish when the app goes to the background.

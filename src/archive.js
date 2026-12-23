@@ -130,7 +130,8 @@ export function removeRaw(db) {
   return removed;
 }
 
-const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs'];
+// access_log is the record of what agents and keys read (activity.js): it is about the person too.
+const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs', 'profile', 'access_log'];
 
 // Everything Hale holds about the user, one JSON object per line, in a format that needs no
 // Hale to read: {"table": "...", "row": {...}}. Keys and credentials are left out.

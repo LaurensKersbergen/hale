@@ -64,6 +64,10 @@ struct StatusView: View {
             }
             return Summary(symbol: "arrow.triangle.2.circlepath", tint: .accentColor, title: "Syncing", detail: sending)
         }
+        // The server has been away for a while. Nothing is lost, so this is not an error.
+        if let problem = model.problem, model.unreachableSince != nil {
+            return Summary(symbol: "clock.arrow.circlepath", tint: .secondary, title: "Waiting for your server", detail: problem)
+        }
         if let problem = model.problem {
             return Summary(symbol: "exclamationmark", tint: .orange, title: "Could not sync", detail: problem)
         }

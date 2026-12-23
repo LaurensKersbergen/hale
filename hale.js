@@ -10,6 +10,8 @@ import { importFile } from './public/import.js';
 import { qrMatrix } from './public/qr.js';
 import { qrBlock } from './src/terminal-qr.js';
 import { newKey } from './src/secrets.js';
+import contextCli from './cli/context.js';
+import profileCli from './cli/profile.js';
 import providersCli from './cli/providers.js';
 import readCli from './cli/read.js';
 import replayCli from './cli/replay.js';
@@ -20,7 +22,14 @@ const USAGE = `Usage: node hale <command>
   status                      where the server is, when it last synced, what it holds
   pair                        show the code that pairs an iPhone, and wait for it
   agent [name]                show the address an agent signs in at; with a name, create a
-                              key for an agent that cannot sign in (the older way)
+                              key for an agent that cannot sign in (the older way). With
+                              --areas=sleep,workouts the key reads only those areas
+  allow <id> <areas|all>      change what an agent or a key may read, for example:
+                              node hale allow a3 briefing,sleep,workouts. The areas are
+                              briefing, profile, sleep, workouts, readings, events (meals,
+                              the cycle and pregnancy) and sources
+  activity [id] [--all]       what agents and keys read, newest first; with an id from
+                              "links", only that one
   connect [app]               the apps you can connect, and how; with an app (claude-code,
                               cursor, vscode, codex, ...) the exact steps for this server
   read-key <name> <list>      create a read key for a website or an app that only reads the
@@ -54,6 +63,8 @@ const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const [command, ...rest] = args.filter((a) => !a.startsWith('--'));
 const asJson = flags.has('--json');
+// An option with a value is written --name=value.
+const option = (name) => [...flags].find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
 const base = (process.env.HALE_URL || `http://127.0.0.1:${process.env.PORT || 4319}`).replace(/\/+$/, '');
 
 function fail(message) {
@@ -120,6 +131,12 @@ const stamp = () => new Date().toISOString().slice(0, 10);
 const size = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} kB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 const num = (n) => Number(n).toLocaleString('en-US');
+// "sleep, workouts and readings", or "everything", with the names the server gives the areas.
+function readsText(list, known = []) {
+  if (list == null || (known.length && known.every((a) => list.includes(a.area)))) return 'everything';
+  const names = list.map((area) => known.find((a) => a.area === area)?.short ?? area);
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
 const plural = (n, word, many = `${word}s`) => `${num(n)} ${n === 1 ? word : many}`;
 
 function ago(epoch) {
@@ -221,27 +238,29 @@ const commands = {
   async agent() {
     let s = await api('/api/status');
     const cloud = '\nAssistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet.\nThe README shows a free way to add it; this link keeps working afterwards.';
+    const areas = option('areas');
     // Without a name: the address an agent signs in at. No key is made.
-    if (rest.length === 0 && !asJson) {
+    if (rest.length === 0 && !asJson && !areas) {
       console.log(`MCP address for an agent that can sign in:\n\n  ${s.base_url}/mcp\n`);
       console.log('Paste it where your agent asks for an MCP server or connector. It opens the web page, where you sign in and approve it.');
-      console.log('It can only read, and you end it under Connections or with "node hale revoke".\n');
+      console.log('It can only read. You choose what it may read when you approve it, change that with "node hale allow", and end it under Connections or with "node hale revoke".\n');
       console.log('For an agent that cannot sign in, the older way is a key: node hale agent <name>');
       if (s.reach !== 'public') console.log(cloud);
       return;
     }
-    const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Agent', scope: 'read' } });
+    const t = await api('/api/tokens', { method: 'POST', body: { name: rest.join(' ') || 'Agent', scope: 'read', ...(areas ? { areas: areas === 'all' ? 'all' : areas.split(',') } : {}) } });
     s = await api('/api/status');
+    const reads = t.areas ? ` It may read ${readsText(t.areas, s.areas)} only.` : '';
     const inLink = s.key_in_link !== 'off';
     const links = { ...(inLink ? { link: `${s.base_url}/mcp/${t.token}` } : {}), mcp_url: `${s.base_url}/mcp`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
     if (asJson) return console.log(JSON.stringify({ ...t, ...links, reach: s.reach, key_in_link: s.key_in_link }));
     if (inLink) {
-      console.log(`Agent link for ${t.name}. It can only read, and it is shown once.\n\n  ${links.link}\n`);
+      console.log(`Agent link for ${t.name}. It can only read, and it is shown once.${reads}\n\n  ${links.link}\n`);
       console.log('Paste it where your agent asks for an MCP server or connector, without authentication: the key is in the link.');
       console.log('This is the older way: the key is part of the address, so it shows up in the request logs of whoever hosts this server.');
       console.log('Opened in a browser or fetched by a script, the same link shows today\'s briefing as text.\n');
     } else {
-      console.log(`Agent key for ${t.name}. It can only read, and it is shown once.`);
+      console.log(`Agent key for ${t.name}. It can only read, and it is shown once.${reads}`);
       console.log('Links with a key in them are turned off, so it works in an Authorization header only.\n');
     }
     console.log('Other ways to connect:');
@@ -301,17 +320,51 @@ const commands = {
   },
 
   async links() {
-    const { tokens, agents = [] } = await api('/api/status');
+    const { tokens, agents = [], areas: known } = await api('/api/status');
     if (asJson) return console.log(JSON.stringify(tokens));
     if (tokens.length + agents.length === 0) return console.log('Nothing is connected yet.');
     for (const t of tokens) {
       const kind = t.scope === 'write' ? 'source' : t.limited_to ? 'reader' : 'agent';
-      const only = t.limited_to ? `, reads ${t.limited_to.join(', ')} only` : '';
+      const only = t.limited_to ? `, reads ${t.limited_to.join(', ')} only` : t.areas ? `, reads ${readsText(t.areas, known)}` : '';
       console.log(`  ${String(t.id).padStart(3)}   ${kind.padEnd(6)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}${only}`);
     }
     // Agents that signed in have numbers of their own, written with an "a" in front.
     for (const a of agents) {
-      console.log(`  ${`a${a.id}`.padStart(3)}   ${'agent'.padEnd(6)}   ${a.name.padEnd(24)} signed in, ${a.last_used ? `active ${ago(a.last_used)}` : 'not used yet'}`);
+      const only = a.areas ? `, reads ${readsText(a.areas, known)}` : '';
+      console.log(`  ${`a${a.id}`.padStart(3)}   ${'agent'.padEnd(6)}   ${a.name.padEnd(24)} signed in, ${a.last_used ? `active ${ago(a.last_used)}` : 'not used yet'}${only}`);
+    }
+  },
+
+  // What an agent or a key may read, changed without connecting it again. It counts from its
+  // next request. A key made for a website takes its own list: sleep, workouts and codes.
+  async allow() {
+    const [id, list] = rest;
+    const status = await api('/api/status');
+    const names = status.areas.map((a) => a.area).join(', ');
+    if (!id || !list) fail(`Usage: node hale allow <id> <areas>, for example: node hale allow a3 briefing,sleep,workouts\nThe areas are ${names}; "all" is everything. The id comes from "node hale links".`);
+    const areas = list === 'all' ? 'all' : list.split(',');
+    const agent = (status.agents || []).find((a) => `a${a.id}` === id);
+    if (agent) {
+      const result = await api(`/api/oauth/grants/${agent.id}`, { method: 'PUT', body: { areas } });
+      return console.log(asJson ? JSON.stringify(result) : `${agent.name} may now read ${readsText(result.agent.areas, status.areas)}. It counts from its next request.`);
+    }
+    const key = status.tokens.find((t) => String(t.id) === id && t.scope === 'read');
+    if (!key) fail(`Which one? Give the id of an agent or a read key from "node hale links"${id ? `; there is no ${id}` : ''}.`);
+    const result = await api(`/api/tokens/${key.id}`, { method: 'PUT', body: key.limited_to ? { limited_to: list.split(',') } : { areas } });
+    if (asJson) return console.log(JSON.stringify(result));
+    console.log(`${key.name} may now read ${result.token.limited_to ? `${result.token.limited_to.join(', ')} only` : readsText(result.token.areas, status.areas)}. It counts from its next request.`);
+  },
+
+  // What agents and keys read: one line per tool call, request or opened link.
+  async activity() {
+    const who = rest[0];
+    const { entries } = await api(`/api/activity?limit=${flags.has('--all') ? 500 : 30}${who ? `&who=${encodeURIComponent(who)}` : ''}`);
+    if (asJson) return console.log(JSON.stringify(entries));
+    if (entries.length === 0) return console.log(who ? `Nothing read by ${who} yet.` : 'No agent or key has read anything yet.');
+    for (const e of entries) {
+      const when = new Date(e.at * 1000).toISOString().slice(0, 16).replace('T', ' ');
+      const outcome = e.outcome === 'ok' ? size(e.bytes) : e.outcome === 'refused' ? 'REFUSED' : 'ERROR';
+      console.log(`  ${when}   ${`${e.who.id} ${e.who.name}`.slice(0, 22).padEnd(22)} ${e.how.padEnd(4)}  ${e.what.padEnd(24)} ${(e.summary || '').slice(0, 40).padEnd(40)} ${outcome}`);
     }
   },
 
@@ -456,7 +509,7 @@ const commands = {
   },
 
   async erase() {
-    if (!flags.has('--yes')) fail('This deletes all stored health data; connections and targets are kept. To go ahead: node hale erase --yes');
+    if (!flags.has('--yes')) fail('This deletes all stored health data and the profile you wrote for your agents; connections and targets are kept. To go ahead: node hale erase --yes');
     const result = await api('/api/data', { method: 'DELETE' });
     console.log(asJson ? JSON.stringify(result) : 'All health data is deleted. Pair the phone again to have it send its history once more.');
   },
@@ -464,7 +517,7 @@ const commands = {
 
 // Each part of Hale outside the core brings its own commands.
 let moreUsage = '';
-for (const part of [readCli, providersCli, replayCli, usersCli]) {
+for (const part of [readCli, profileCli, contextCli, providersCli, replayCli, usersCli]) {
   const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base });
   Object.assign(commands, added.commands);
   moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';

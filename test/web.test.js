@@ -189,6 +189,29 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.waitForFunction(() => /Heart rate zones count from/.test(document.body.innerText));
   });
 
+  await t.test('the written profile is saved as the person leaves a field, and shown as text only', async () => {
+    await go('settings/profile');
+    await page.waitForSelector('textarea[name=goals]');
+    assert.match(await page.locator('main').innerText(), /Every agent you connect reads this/);
+    assert.deepEqual(await page.locator('textarea').evaluateAll((fields) => fields.map((f) => f.name)), ['about', 'goals', 'health', 'preferences', 'other']);
+    const markup = '<img src=x onerror="window.injected = 1">Run 10 km\nunder 50 minutes';
+    await page.fill('textarea[name=goals]', markup);
+    await page.press('textarea[name=goals]', 'Tab');
+    await page.getByText('Saved', { exact: true }).first().waitFor();
+    assert.equal((await (await page.request.get(app.base + '/api/profile')).json()).sections.goals.text, markup);
+    // Opened again, it is the same text, and none of it became part of the page.
+    await go('settings/profile');
+    await page.waitForSelector('textarea[name=goals]');
+    assert.equal(await page.inputValue('textarea[name=goals]'), markup);
+    assert.match(await page.locator('main').innerText(), /Last changed on/);
+    assert.deepEqual([await page.evaluate(() => window.injected), await page.locator('main img').count()], [undefined, 0]);
+    // Emptying a field removes the section.
+    await page.fill('textarea[name=goals]', '');
+    await page.press('textarea[name=goals]', 'Tab');
+    await page.getByText('Removed', { exact: true }).first().waitFor();
+    assert.equal((await (await page.request.get(app.base + '/api/profile')).json()).sections.goals.text, '');
+  });
+
   await t.test('keeping and leaving, and the server', async () => {
     await go('settings/data');
     // What a good default covers is behind Advanced, closed until asked for.
@@ -416,14 +439,14 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.waitForFunction(() => location.hash === '#/settings');
     // The URL changes before the settings view finishes rendering.
     await page.locator('.subnav').waitFor({ state: 'visible', timeout: 5000 });
-    for (const route of ['', 'data', 'sources', 'sources/deliveries', 'sources/priority', 'connections', 'settings', 'settings/general', 'settings/data', 'settings/account', 'settings/server']) {
+    for (const route of ['', 'data', 'sources', 'sources/deliveries', 'sources/priority', 'connections', 'settings', 'settings/general', 'settings/profile', 'settings/data', 'settings/account', 'settings/server']) {
       await go(route);
       await page.waitForTimeout(600);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(width <= 375, `${route || 'today'} is ${width}px wide`);
     }
     await page.setViewportSize({ width: 320, height: 700 });
-    for (const route of ['', 'data', 'connections', 'settings/data']) {
+    for (const route of ['', 'data', 'connections', 'settings/data', 'settings/profile']) {
       await go(route);
       await page.waitForTimeout(400);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -696,6 +719,10 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
     const text = await page.locator('main').innerText();
     assert.match(text, /It cannot: change, add or delete anything/);
+    // A box for each area. Meals, the cycle and pregnancy are for the person to tick.
+    assert.match(text, /Meals, the menstrual cycle and pregnancy/);
+    assert.equal(await page.locator('#consent-area-events').isChecked(), false);
+    for (const area of ['briefing', 'sleep', 'workouts', 'readings', 'sources']) assert.equal(await page.locator(`#consent-area-${area}`).isChecked(), true, area);
     assert.match(text, /runs on the computer your browser is on/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
   });
@@ -721,8 +748,22 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     await page.getByRole('button', { name: 'Manage agents' }).click();
     const row = page.locator('#connected-agents .conn');
     assert.equal(await row.locator('.conn-name').innerText(), NAME);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can only read · connected \w+ \d+, \d{4} · last used just now/);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · connected \w+ \d+, \d{4} · last used just now/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    // What it may read is changed in place, and counts for the token it holds.
+    await row.getByRole('button', { name: /^What .* may read$/ }).click();
+    const access = page.locator('dialog.is-sheet').last();
+    await access.getByText('It has not read anything yet.').waitFor();
+    assert.equal(await access.locator('input[name=events]').isChecked(), false);
+    await access.locator('input[name=sleep]').uncheck();
+    await access.getByRole('button', { name: 'Save' }).click();
+    await access.getByText('Saved').waitFor();
+    const tools = async () => (await (await read()).json()).result.tools.map((t) => t.name);
+    assert.equal((await tools()).includes('get_sleep'), false);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await access.getByRole('button', { name: 'Close' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('dialog').length === 1);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources/);
     // Revoking asks first. Cancel leaves the agent working.
     const asked = page.locator('dialog.is-alert');
     await row.getByRole('button', { name: /^Revoke/ }).click();

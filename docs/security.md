@@ -6,11 +6,11 @@ Olna separates people’s accounts, but the server can read the contents of each
 
 ## What an assistant can read
 
-An assistant gets read-only access to the data available through Olna’s tools. That includes individual measurements and events such as meals and cycle entries, even if they don’t appear in the briefing. Olna limits the size of individual responses. It doesn’t restrict a connection to one question, date range or category.
+An assistant gets read-only access to the areas you allow: the briefing, your profile, sleep, workouts, readings, meals and the menstrual cycle, and the sources. When you approve one, every area is ticked except meals, the cycle and pregnancy; untick what it shouldn't read. You can change it later under *Connections*, and the change counts from its next request. An area includes individual measurements and events, even if they don’t appear in the briefing. Olna limits the size of individual responses. It doesn’t restrict a connection to one question or date range, and the briefing summarises several areas at once.
 
 The iPhone pairing code authorises a device to send data. It doesn’t approve an assistant. You approve each assistant separately. That permission can outlast the chat because the assistant can renew its access. A separate agent key can also remain active. Neither is suitable for sharing one result with a relative or a care professional.
 
-Under *Connections*, check both *Agents* and *Advanced › Agent keys*. Revoke any access you no longer want. The last use shown there isn’t a record of which facts left the server. The [privacy statement](privacy.md) explains what revoking access does and what copies can remain.
+Under *Connections*, check both *Agents* and *Advanced › Agent keys*. Revoke any access you no longer want, or narrow what it may read. *Connections › Activity* shows what each agent and key read and when: the tool or address, the dates and kinds of readings asked for, and whether it was refused. It doesn’t store the answers, so it tells you which areas left the server, not the values. The [privacy statement](privacy.md) explains what revoking access does and what copies can remain.
 
 ## Report a problem
 

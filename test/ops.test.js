@@ -215,7 +215,7 @@ test('started as root, the server hands its data to an ordinary user and becomes
     const outside = join(tmp(), 'not-yours');
     writeFileSync(outside, 'x');
     symlinkSync(outside, join(dir, 'link'));
-    const run = await start({ DATA_DIR: dir, HALE_DROP_TO: 'nobody', LOG_FORMAT: 'json' });
+    const run = await start({ DATA_DIR: dir, HALE_DROP_TO: 'nobody', LOG_FORMAT: 'json' }, { until: /Olna is ready/ });
     assert.equal(statSync(outside).uid, 0);
     run.stop();
     const nobody = 65534;

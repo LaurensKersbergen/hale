@@ -6,7 +6,8 @@
 
 Signs in as the owner to create an agent key and a phone token, then covers the ways an
 agent connects (signing in through OAuth, the key in the link, the key as an Authorization
-header), the tools, and what is refused. The OAuth sign-in is the client library's own:
+header), the tools, what is refused, a key that may read part of the data, and the record
+of what was read, and the health context as a resource and in prompts. The OAuth sign-in is the client library's own:
 discovery, registration, PKCE and the token request. Only the person is played by this
 script, which approves the request with the owner's session where a browser would show the
 approval screen. On a server without data it also sends a step count with the phone token
@@ -65,7 +66,11 @@ def oauth(base, api, memory, name="MCP check (OAuth)"):
         query = "?" + urlsplit(url).query
         shown = api("POST", "/api/oauth/consent", {"query": query})
         expect(shown["client"]["name"] == name and shown["scope"] == "read", "the approval screen names the client and read-only access", shown)
-        decided = api("POST", "/api/oauth/decision", {"query": query, "ticket": shown["ticket"], "approve": True})
+        ticked = [a["area"] for a in shown["areas"] if a["checked"]]
+        expect("events" not in ticked and "sleep" in ticked, "meals, the cycle and pregnancy are not ticked by themselves", ticked)
+        # The person ticks every box, so every tool below is there.
+        areas = [a["area"] for a in shown["areas"]]
+        decided = api("POST", "/api/oauth/decision", {"query": query, "ticket": shown["ticket"], "approve": True, "areas": areas})
         answer.update({k: v[0] for k, v in parse_qs(urlsplit(decided["redirect"]).query).items()})
 
     async def callback():
@@ -89,9 +94,12 @@ async def use(url, headers=None, sent=False, auth=None):
             expect(init.server_info.name == "hale", f"handshake, protocol {init.protocol_version}")
             await session.send_ping()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
-            expect(tools == ["get_events", "get_longevity_briefing", "get_metrics", "get_sleep", "get_sources", "get_workouts", "list_metrics"], "seven tools are offered", tools)
+            expect(tools == ["get_events", "get_longevity_briefing", "get_metrics", "get_profile", "get_sleep", "get_sources", "get_workouts", "list_metrics"], "eight tools are offered", tools)
             briefing = await session.call_tool("get_longevity_briefing", {})
             expect(not briefing.is_error and briefing.content[0].text.startswith("Longevity briefing"), "get_longevity_briefing answers")
+            profile = await session.call_tool("get_profile", {})
+            expect(not profile.is_error and profile.content[0].text.startswith("# Health profile"), "get_profile answers")
+            await context(session)
             metrics = await session.call_tool("get_metrics", {"metrics": ["steps", "sleep_min"], "days": 7})
             expect(not metrics.is_error and metrics.content[0].text, "get_metrics answers")
             if sent:
@@ -116,6 +124,46 @@ async def use(url, headers=None, sent=False, auth=None):
             expect(not sources.is_error, "get_sources answers")
             wrong = await session.call_tool("get_metrics", {"metrics": ["nonsense"]})
             expect(wrong.is_error, "a wrong argument comes back as a tool error the model can read")
+
+
+async def context(session):
+    """The health context as a resource, and the prompts that start from it."""
+    caps = session.server_capabilities
+    expect(caps.resources is not None and caps.prompts is not None, "resources and prompts are advertised")
+    uris = [str(r.uri) for r in (await session.list_resources()).resources]
+    expect(uris == ["olna://context", "olna://profile", "olna://briefing/today"], "three resources are offered", uris)
+    templates = [t.uri_template for t in (await session.list_resource_templates()).resource_templates]
+    expect(templates == ["olna://briefing/{date}"], "the briefing of a day is a template", templates)
+    read = (await session.read_resource("olna://context")).contents[0]
+    expect(read.text.startswith("# Olna health context") and len(read.text) <= 3000, "olna://context reads the health context")
+    prompts = sorted(p.name for p in (await session.list_prompts()).prompts)
+    expect(prompts == ["health_check_in", "plan_today", "review_week"], "three prompts are offered", prompts)
+    got = await session.get_prompt("plan_today", {"plans": "Meetings until five."})
+    first, second = got.messages
+    expect(first.content.type == "resource" and str(first.content.resource.uri) == "olna://context" and second.content.type == "text", "a prompt starts from the context as an embedded resource")
+
+
+async def limited(url, headers):
+    """A key that may read sleep only: two tools, and a clear refusal for the rest."""
+    http = create_mcp_http_client(headers=headers)
+    async with streamable_http_client(url, http_client=http) as streams:
+        async with ClientSession(streams[0], streams[1]) as session:
+            init = await session.initialize()
+            expect("get_events" not in (init.instructions or ""), "the instructions name only the tools it may call")
+            tools = sorted(t.name for t in (await session.list_tools()).tools)
+            expect(tools == ["get_metrics", "get_sleep"], "a key for sleep only is offered the sleep tools", tools)
+            events = await session.call_tool("get_events", {"days": 30})
+            expect(events.is_error and events.content[0].text.startswith("Not allowed"), "a tool it may not use says so", events.content[0].text)
+            steps = await session.call_tool("get_metrics", {"metrics": ["steps"], "days": 7})
+            expect(steps.is_error and "steps" in steps.content[0].text, "a kind of reading outside sleep is refused by name", steps.content[0].text)
+            sleep = await session.call_tool("get_sleep", {"days": 7})
+            expect(not sleep.is_error, "get_sleep answers")
+            expect((await session.list_resources()).resources == [] and (await session.list_prompts()).prompts == [], "a key for sleep only is offered no resources and no prompts")
+            try:
+                await session.read_resource("olna://context")
+                expect(False, "the context is refused to a key for sleep only", "was read")
+            except Exception as error:
+                expect("Not allowed" in str(error), "the context is refused to a key for sleep only", error)
 
 
 async def refused(what, url, headers=None, auth=None):
@@ -184,11 +232,21 @@ async def main():
     print("Newest client defaults")
     async with Client(f"{base}/mcp/{key}") as client:
         expect(client.protocol_version == "2026-07-28", "automatic version negotiation settles on 2026-07-28, without a handshake", client.protocol_version)
-        expect(len((await client.list_tools()).tools) == 7, "seven tools are offered")
+        expect(len((await client.list_tools()).tools) == 8, "eight tools are offered")
         result = await client.call_tool("get_longevity_briefing", {})
         expect(not result.is_error, "get_longevity_briefing answers")
         wrong = await client.call_tool("get_workouts", {"start_date": "2026-01-01"})
         expect(wrong.is_error and "from" in wrong.content[0].text, "an argument the tool does not know comes back with the ones it takes", wrong.content[0].text)
+        await context(client)
+    print("A key that may read part of the data")
+    sleeper = api("POST", "/api/tokens", {"name": "MCP check (sleep only)", "scope": "read", "areas": ["sleep"]})
+    await limited(f"{base}/mcp", {"Authorization": f"Bearer {sleeper['token']}"})
+    async with Client(f"{base}/mcp/{sleeper['token']}") as client:
+        expect(sorted(t.name for t in (await client.list_tools()).tools) == ["get_metrics", "get_sleep"], "the newest client is offered the same two tools")
+        expect((await client.call_tool("get_events", {})).is_error, "and is refused the same way")
+    read = api("GET", f"/api/activity?who={sleeper['id']}")["entries"]
+    expect([e["outcome"] for e in read if e["what"] != "olna://context"][:2] == ["refused", "ok"] and any(e["what"] == "olna://context" and e["outcome"] == "refused" for e in read) and all(e["who"]["name"] == "MCP check (sleep only)" for e in read), "what it read and what it was refused is in the activity log", read[:3])
+    api("DELETE", f"/api/tokens/{sleeper['id']}")
     print("Access control")
     await refused("no key is refused", f"{base}/mcp")
     await refused("an unknown key is refused", f"{base}/mcp", {"Authorization": "Bearer hale_r_" + "x" * 40})

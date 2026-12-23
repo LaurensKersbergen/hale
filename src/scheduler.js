@@ -4,18 +4,22 @@
 import { PROVIDER, syncGoogleHealth } from './providers/google-health.js';
 import { NAPS_LEVEL, napBackfillSteps } from './aggregate.js';
 import { UPGRADED_AT, externalIndexDue, removeUpgradeCopy } from './db.js';
+import { pruneActivity } from './activity.js';
 import { startJob } from './jobs.js';
 import { retentionDays, retentionSteps } from './retention.js';
+import { takeTurn } from './turns.js';
 
 const HOUR = 3600_000;
 
 // Housekeeping on the archive, as jobs that work in slices between requests: once, the day
 // values that are new in this version; every time, what is older than the owner keeps, and
-// the copy from before an upgrade once it has had its time.
+// the copy from before an upgrade once it has had its time. The record of what agents read
+// keeps 400 days; that is one quick removal, not a job.
 // The jobs run one after the other (jobs.js), never in turns.
-export function upkeep(db, start = startJob) {
+export function upkeep(db, start = startJob, now = Date.now()) {
   // The copy from before an upgrade is taken away once it is two weeks old.
   removeUpgradeCopy(db.path, { upgradedAt: db.getSetting(UPGRADED_AT, null) });
+  pruneActivity(db, now);
   const started = [];
   if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('work out naps and core sleep in stored nights', napBackfillSteps(db)));
   if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));
@@ -103,7 +107,14 @@ export function startScheduler({ db, people = null, secrets, allowed = () => tru
       const failed = (err) => log(`Housekeeping failed: ${err?.message || err}`);
       // A person's database stays open until their jobs are done.
       each(async (db, user) => {
-        const jobs = upkeep(db, (name, steps) => startJob(name, steps, { owner: user?.id ?? null, db }));
+        // Old lines of the activity log go here and now, so this waits for its turn to write.
+        const done = await takeTurn(db);
+        let jobs;
+        try {
+          jobs = upkeep(db, (name, steps) => startJob(name, steps, { owner: user?.id ?? null, db }));
+        } finally {
+          done();
+        }
         await Promise.all(jobs.map((job) => job.finished));
         if (sends && externalIndexDue(db)) await sends.index(db);
       }, failed).catch(failed);
