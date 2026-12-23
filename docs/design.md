@@ -114,13 +114,17 @@ Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text
     else the soft band of what was usual, else the dotted average. Never two. The band is the average
     of the 60 days before each day, one standard deviation either side. Weight, lean mass and body
     fat have neither: their line is the 7-day average and every reading is a dot around it.
+  - Cardio load is the one kind whose line is not its days: it is the 7-day average, in the band of
+    0.8 to 1.5 times the six weeks before.
   - A day that is still going on does not count in an average.
   - A screen reader gets every value in a table, and hears usual, above or below for each one,
     never good or bad.
   - With two sources, "Compare sources" gives each its own line, colour and dash.
 - **Pillar tiles** on Today: a name, a number with its target and one line. No verdict: Focus says
-  in words what to do. Two headings say what the numbers cover: "Last night" for sleep and
-  recovery, "Last 7 days" for cardio and strength. The line is that number day by day and ends on it. They open their own chart: `#/data/hrv` is the Data page on that kind.
+  in words what to do. Three headings say what the numbers cover: "Last night" for sleep and
+  recovery, "Today" for strain and the sleep needed tonight, "Last 7 days" for cardio and strength.
+  The line is that number day by day and ends on it. Under "Today" it is seven bars, one a day, with
+  today filled. They open their own chart: `#/data/hrv` is the Data page on that kind.
   Recovery shows HRV, or resting heart rate when that is further from usual.
 
 How a kind of reading is told (name, unit, decimals, headline number) is in `public/metrics.js` and

@@ -95,12 +95,20 @@ node hale sleep           # your nights; also: workouts, workouts stats, metrics
 
 | Pillar | What is measured | Default target |
 | --- | --- | --- |
-| Sleep | last night, the average of the last 7 days, deep sleep, REM, regularity of bedtime | 7 hours or more per night |
-| Cardio | exercise minutes, steps, and VO₂ max and its trend | 150 minutes per week, 8,000 steps per day, VO₂ max not declining |
+| Sleep | last night, the average of the last 7 days, deep sleep, REM, regularity of bedtime, and how much sleep tonight asks for | 7 hours or more per night |
+| Cardio | exercise minutes, steps, VO₂ max and its trend, the strain of today, and your cardio load of 7 days against 6 weeks | 150 minutes per week, 8,000 steps per day, VO₂ max not declining |
 | Strength | days with a strength workout | 2 per week |
 | Recovery | HRV and resting heart rate during last night's sleep, against your own last 60 days | within your usual range |
 
 Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
+
+**Strain, cardio load and the sleep you need tonight** say what to do with the day. All three move with you:
+
+- **Strain** is how hard today was for your heart so far, in percent, workout or not. 100% is about an hour of hard running or cycling. It gets harder to climb as the day goes on and has no top. The target for today is a range around your average of the last two weeks: a little higher after a night that was better than usual, lower after a bad one or when your cardio load is high.
+- **Cardio load** adds up the same effort in points. The average of the last 7 days is held against that of the last 6 weeks. Between 0.8 and 1.5 times those six weeks is your usual range. Above it Olna advises easier days, unless the load is no more than your exercise target asks for.
+- **Sleep needed tonight** is your sleep target, plus part of what you missed in the last 7 days, plus up to half an hour after a day that was heavier than usual. With it comes the time for lights out.
+
+Strain and cardio load need your birth year or your maximum heart rate (*Settings*, or `node hale profile birth_year=1986`) and a watch that measures heart rate through the day.
 
 **The pillars do not depend on one brand of device.** Brands define their own numbers, so Olna leans on what they measure the same way:
 
@@ -119,7 +127,9 @@ Where the targets come from:
 - Cardio, VO₂ max: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
 - Strength: muscle-strengthening activity on at least 2 days a week (WHO guideline, 2020).
 - Active minutes from heart rate: moderate intensity is 64 to 76% of maximum heart rate and vigorous 77% and up (American College of Sports Medicine, *Guidelines for Exercise Testing and Prescription*). Without a maximum of your own, 208 minus 0.7 times your age is used (Tanaka et al., *Journal of the American College of Cardiology*, 2001).
-- Recovery: your usual range is the average of the 60 nights before, one standard deviation either side, once there are 14. HRV below it or a resting heart rate above it asks for attention; twice as far from the average means rest. Breathing rate, wrist temperature and blood oxygen are mentioned only when they are that far off. Without readings from the night the limits are 10 and 20 percent below your baseline for HRV and 3 and 6 beats above it for resting heart rate. All of these flag a deviation from your own normal; they are not clinical limits. Measuring in sleep, judging each morning and comparing with 60 days is how [Bevel](https://www.bevel.health) describes its recovery; Bevel does not publish how it turns that into a score, so Olna gives the measurements and no score.
+- Recovery: your usual range is the average of the 60 nights before, one standard deviation either side, once there are 14. HRV below it or a resting heart rate above it asks for attention; twice as far from the average means rest. Breathing rate, wrist temperature and blood oxygen are mentioned only when they are that far off. Without readings from the night the limits are 10 and 20 percent below your baseline for HRV and 3 and 6 beats above it for resting heart rate. All of these flag a deviation from your own normal; they are not clinical limits. Olna gives the measurements and no score.
+- Strain and cardio load: every minute counts by how far heart rate is between resting and maximum, and weighs more the higher it is, after the training impulse of Banister (1991). His formula has a version for men and one for women; Olna doesn't ask and takes the middle. Minutes count from 30% of that range, where light exercise begins (American College of Sports Medicine). Comparing one week with several is common on training watches, and so are the limits of 0.8, 1.5 and 2. Whether that ratio predicts injuries is disputed (Impellizzeri et al., *International Journal of Sports Physiology and Performance*, 2020), so Olna doesn't speak of injury risk. The scale of strain and its target for the day are Olna's own.
+- Sleep needed tonight: Olna's own sum. What you missed in the last 7 days is made up over four nights, the latest nights count most, and longer nights pay some of it back. It asks for at most an hour and a half extra for missed sleep and half an hour for a heavy day.
 
 You can change the targets under *Settings*, or with `node hale targets`.
 
@@ -135,14 +145,17 @@ A briefing looks like this (sample data):
 Longevity briefing for Fri 2026-12-04 (last sync less than an hour ago)
 
 FOCUS TODAY
-1. Sleep: 7-day average is 6h19 of 7h. Lights out by 22:40 tonight to get 7h before your usual 05:55 wake-up.
+1. Sleep: 7-day average is 6h19 of 7h. Lights out by 21:50 tonight to get 7h45: your 7h, 45 min for missed sleep.
 2. Strength: plan 1 strength session. 1 of 2 strength days in the last 7 days; the last one was 3 days ago.
 
 PILLARS
-[ATTENTION] Sleep: last night 6h34 (deep 1h19, REM 1h33); 7-day average 6h19 a night (target 7h); bedtime around 23:33 ±29 min
-[ATTENTION] Cardio: 158 exercise minutes in the last 7 days (target 150 in 7 days); 7-day average 7,282 steps a day (target 8,000), today so far 5,724; VO₂ max 46.2 ml/kg/min on 2026-12-02 (30-day average +2.2% vs two to five months ago)
+[ATTENTION] Sleep: last night 6h34 (deep 1h19, REM 1h33); 7-day average 6h19 a night (target 7h); bedtime around 23:33 ±29 min; sleep needed tonight 7h45
+[ATTENTION] Cardio: 158 exercise minutes in the last 7 days (target 150 in 7 days); 7-day average 7,282 steps a day (target 8,000), today so far 5,724; VO₂ max 46.2 ml/kg/min on 2026-12-02 (30-day average +2.2% vs two to five months ago); strain today so far 41% (target 50–70%); cardio load 83 points a day over 7 days, within your usual 78–146
 [ATTENTION] Strength: 1 strength day in the last 7 days (target 2 in 7 days); last session 3 days ago
 [ATTENTION] Recovery: HRV last night 57 ms, below your usual 61–68 (7-day average 57); resting heart rate last night 54 bpm, above your usual 50–53 (7-day average 53)
+14 today so far 6,801
+15 today so far 6,801
+16 today so far 6,801
 ```
 
 **Every assistant and app gives the same number.** Each kind of reading has one name, one unit, one precision and one headline number, and that number says what it covers:
@@ -152,6 +165,8 @@ PILLARS
 | What is measured asleep (sleep, HRV, resting heart rate, breathing rate, wrist temperature) | last night, with your target or usual range |
 | What goes up and down, or adds up every day (heart rate, steps, energy) | the average of the last 7 days; for what adds up, the 7 full days before today |
 | What you do now and then (exercise minutes, cycling, swimming) | the total of the last 7 days |
+| Strain | today so far, with the target for today as a range |
+| Cardio load | the average of the last 7 full days, with your usual range |
 | What is measured now and then (weight, VO₂ max, body fat) | the latest value, with its day |
 
 `list_metrics` and `/api/metric-types` give it for every kind, `get_metrics` and `get_sleep` repeat it under a table that reaches today, and the web page opens its charts with it. Targets for a week are held against the last 7 days, also in what is left to do. An app of your own can show `headline.text` as it is.
@@ -665,6 +680,7 @@ src/archive.js       sources, stored payloads, the delivery log, export and back
 src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
+src/load.js          strain, cardio load and the sleep needed tonight
 src/briefing.js      the four pillars, targets and today's focus
 src/headlines.js     the one number that stands for each kind of reading
 public/metrics.js    what every kind is called, its unit and precision, for the server and the page

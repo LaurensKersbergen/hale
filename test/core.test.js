@@ -207,7 +207,7 @@ test('the briefing judges each pillar against the targets and picks the focus', 
   // Cardio is one pillar with three measures; it is as far behind as the one that lags most,
   // and that one, not a measure that is fine, supplies the advice.
   const cardio = b.pillars.find((p) => p.id === 'cardio');
-  assert.deepEqual(cardio.parts, { aerobic: 'on_track', steps: 'attention', fitness: 'on_track' });
+  assert.deepEqual(cardio.parts, { aerobic: 'on_track', steps: 'attention', fitness: 'on_track', load: 'no_data' });
   assert.equal(status.cardio, 'attention');
   assert.match(cardio.action, /^Cardio: [\d,]+ steps to go today .*7-day average is [\d,]+ of 8,000\.$/);
   assert.match(cardio.summary, /^\d+ exercise minutes in the last 7 days \(target 150 in 7 days\); 7-day average [\d,]+ steps a day \(target 8,000\), today so far [\d,]+; VO₂ max [\d.]+ ml\/kg\/min on 2026-\d\d-\d\d \(30-day average \+[\d.]+% vs two to five months ago\)$/);
@@ -316,7 +316,7 @@ test('steps recorded only today are reported without a 7-day verdict', () => {
   ingest(db, { steps: '1500', steps_start: '2026-11-27T08:00:00+01:00', steps_end: '2026-11-27T08:20:00+01:00' }, { now });
   const cardio = buildBriefing(db, { now }).pillars.find((p) => p.id === 'cardio');
   assert.equal(cardio.status, 'info');
-  assert.deepEqual(cardio.parts, { aerobic: 'no_data', steps: 'info', fitness: 'no_data' });
+  assert.deepEqual(cardio.parts, { aerobic: 'no_data', steps: 'info', fitness: 'no_data', load: 'no_data' });
   assert.equal(cardio.facts.steps_to_go_today, 6500);
 });
 

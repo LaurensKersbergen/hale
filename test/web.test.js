@@ -155,11 +155,41 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.goto('about:blank');
   });
 
+  await t.test('Today asks for a birth year when strain waits for it, and shows strain and the sleep needed tonight', async () => {
+    const today = async (change) => {
+      await page.route('**/api/briefing', async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const facts = (id) => json.pillars.find((p) => p.id === id).facts;
+        change(facts('cardio'), facts('sleep'), json);
+        await route.fulfill({ response, json });
+      });
+      await page.goto('about:blank');
+      await go('');
+      await page.locator('.pillar-block').first().waitFor();
+      const block = page.locator('.pillar-block', { has: page.locator('h2', { hasText: /^Today$/ }) });
+      const seen = await block.locator('.pillar').evaluateAll((list) => list.map((li) => [li.querySelector('.pillar-name').innerText.trim(), li.querySelector('.pillar-value').innerText.replace(/\s+/g, ' '), li.querySelector('a').getAttribute('href')]));
+      await page.unroute('**/api/briefing');
+      return seen;
+    };
+    const none = (cardio, sleep) => {
+      for (const key of Object.keys(cardio)) if (key.startsWith('strain')) delete cardio[key];
+      delete sleep.need_tonight_min;
+    };
+    const tonight = ['Sleep tonight', '8h10 lights out 21:30', '#/data/sleep'];
+    const slept = (sleep) => Object.assign(sleep, { need_tonight_min: 490, lights_out: '21:30' });
+    assert.deepEqual(await today((c, s) => (none(c, s), slept(s), (c.strain_needs = 'birth_year'))), [['Strain', '– Add your birth year', '#/settings/general'], tonight]);
+    const strain = (c, day) => Object.assign(c, { strain_pct: 112, strain_day: day, strain_target_low: 40, strain_target_high: 60 });
+    assert.deepEqual(await today((c, s, b) => (none(c, s), slept(s), strain(c, b.date))), [['Strain', '112% of 40–60%', '#/data/strain'], tonight]);
+    // Yesterday's strain is not today's, and without either there is no heading.
+    assert.deepEqual(await today((c, s) => (none(c, s), strain(c, '2026-01-01'))), []);
+  });
+
   await t.test('a tile and the chart behind it give the same number, in every range', async () => {
     await page.goto('about:blank');
     await go('');
     await page.locator('.pillar').first().waitFor();
-    const tiles = await page.locator('.pillar:has(a)').evaluateAll((list) => list.map((li) => [li.querySelector('a').getAttribute('href'), li.querySelector('.pillar-value strong').innerText]));
+    const tiles = await page.locator('.pillar-block', { hasNot: page.locator('h2', { hasText: /^Today$/ }) }).locator('.pillar:has(a)').evaluateAll((list) => list.map((li) => [li.querySelector('a').getAttribute('href'), li.querySelector('.pillar-value strong').innerText]));
     assert.ok(tiles.length >= 3);
     for (const [href, number] of tiles) {
       await go(href.slice(2));

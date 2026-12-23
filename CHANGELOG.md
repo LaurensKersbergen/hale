@@ -2,6 +2,14 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- **Strain: how hard today was for your heart, and what it can take.** *Today* shows it in percent with a target for the day. The target follows what you did in the last two weeks, how you recovered last night and your cardio load. Every minute of heart rate counts, workout or not.
+- **Cardio load: the last 7 days against the last 6 weeks.** Olna advises easier days when it is well above what you are used to, also when you are short of exercise minutes. You find its chart under *Data*.
+- **Sleep needed tonight.** Your target, plus part of the sleep you missed this week, plus a little after a heavy day, with the time for lights out. It is on *Today* and in the briefing. The advice for lights out now also allows for the time you are usually awake at night.
+- Strain and cardio load need your birth year or maximum heart rate, under *Settings*. Days you already have are worked out once, in the background, after the first start of this version.
+- Assistants and other apps read them as `strain` and `cardio_load`, and in the briefing. A headline can have a `target_range`.
+
 ## 3.6
 
 - **Recovery is judged each morning, from last night.** HRV and resting heart rate are now measured while you sleep, and held against your own usual range: what was normal for you in the 60 days before. Until now a 7-day average was held against a baseline, so one bad night showed up days late. *Recovery* and *Sleep* lead with last night, with the last 7 days next to it.

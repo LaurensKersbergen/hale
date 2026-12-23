@@ -15,7 +15,7 @@ export function frozenValues(db) {
 }
 
 // The day values a reading of this metric feeds, by name.
-export const dayValuesOf = (metric) => (metric === 'sleep' ? SLEEP_DAILY : metric === 'heart_rate' ? INTENSITY_DAILY : METRICS[metric] ? [metric] : []);
+export const dayValuesOf = (metric) => (metric === 'sleep' ? SLEEP_DAILY : metric === 'heart_rate' ? [...INTENSITY_DAILY, 'heart_minutes'] : METRICS[metric] ? [metric] : []);
 
 // Sum of an additive metric where several devices may have recorded the same
 // activity (iPhone and Apple Watch both count steps). At every instant only one

@@ -1,8 +1,10 @@
 import { PILLAR_KINDS, metric as kindOf, metricName } from '../public/metrics.js';
-import { DAILY_METRICS, METRICS, NIGHT_VALUES, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
+import { DAILY_METRICS, LOAD_TYPES, METRICS, NIGHT_VALUES, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { addDays, dayDiff, dayStartLocal, hhmm, weekdayIndex } from './time.js';
 import { clampDays, display, metricsTable, nightsOnly, ownDays, requestedDay, today } from './query.js';
 import { headlines } from './headlines.js';
+import { getProfile } from './intensity.js';
+import { LOAD_DAILY } from './load.js';
 import { KNOWN_TYPES, listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
 import { CORE_DAILY, NAP_DAILY, NIGHT_DAILY, dedupedPieces, samplePref } from './aggregate.js';
@@ -33,7 +35,7 @@ const EVENT_DETAILS_CHARS = 1000;
 export const ANSWER_CHARS = 48_000;
 // Every day value Hale computes. The nap, core sleep and the night without naps are in none of the default tables:
 // asking for them by name, or /api/sleep, shows them.
-const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY, CORE_DAILY, NIGHT_DAILY];
+const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY, CORE_DAILY, NIGHT_DAILY, ...LOAD_DAILY];
 const SOURCES_HELP = 'source must be best, all or the name of a provider';
 
 const iso = (t) => (t == null ? null : new Date(t * 1000).toISOString().slice(0, 16) + 'Z');
@@ -86,9 +88,9 @@ export function metricTypes(db) {
   const list = listTypes(db);
   // A pillar can stand on day values alone: exercise minutes counted from heart rate, or a resting
   // heart rate only the provider worked out. It is a kind with a number like the others.
-  const pillars = KNOWN_TYPES.filter((t) => PILLAR_KINDS.includes(t.code) && !list.some((l) => l.code === t.code));
+  const pillars = [...KNOWN_TYPES, ...LOAD_TYPES].filter((t) => PILLAR_KINDS.includes(t.code) && !list.some((l) => l.code === t.code));
   const lead = headlines(db, [...list.map((t) => ({ ...t, last_day: t.last })), ...pillars], (code, from, to) => dayValues(db, code, from, to));
-  const bare = pillars.filter((t) => lead.has(t.code)).map((t) => ({ ...t, readings: 0, first: null, last: null }));
+  const bare = pillars.filter((t) => lead.has(t.code)).map((t) => ({ ...t, readings: 0, ...(LOAD_DAILY.includes(t.code) ? loadSpan(db) : { first: null, last: null }) }));
   return [...list, ...bare].map((t) => ({
     code: t.code,
     name: metricName(t.code),
@@ -102,6 +104,9 @@ export function metricTypes(db) {
     headline: lead.get(t.code) ?? null,
   }));
 }
+
+// The days there is heart rate for, and so strain and cardio load.
+const loadSpan = (db) => db.get('SELECT MIN(day) AS first, MAX(day) AS last FROM heart_minutes');
 
 // The values per day of one kind from its best source, as get_metrics gives them.
 function dayValues(db, code, from, to) {
@@ -131,6 +136,7 @@ export function range(db, a, fallbackDays) {
 
 // --- readings -------------------------------------------------------------------------------
 
+const typesOf = (db) => new Map([...db.all('SELECT code, unit, agg FROM metric_types'), ...LOAD_TYPES].map((t) => [t.code, t]));
 const unitOfPillar = (code) => (code === 'sleep_onset' || code === 'sleep_wake' ? 'HH:MM' : code.startsWith('sleep_') || code.startsWith('intensity_') ? 'min' : null);
 
 // The bucket a reading falls in, as a sortable label.
@@ -270,7 +276,7 @@ export function readings(db, a = {}) {
   const { bucket, source, computedBy, metrics } = checkArgs(db, a);
   const { from, to } = range(db, a, bucket in STEP ? (bucket === 'hour' ? 3 : 1) : 14);
   const prefs = listPriorities(db);
-  const types = new Map(db.all('SELECT code, unit, agg FROM metric_types').map((t) => [t.code, t]));
+  const types = typesOf(db);
   const out = new Map();
   const columns = [];
   const units = {};
@@ -304,6 +310,7 @@ export function readings(db, a = {}) {
       for (const [key, c] of acc) put(key, metric, display(metric, settle(c, type.agg)));
       continue;
     }
+    if (LOAD_DAILY.includes(metric)) throw new RangeError(`${metric} is a day value Olna computes from heart rate: ask for it with source best and a bucket of a day or longer.`);
     if (metric.startsWith('sleep_')) throw new RangeError(`${metric} is a day value Olna computes: ask for it with source best and a bucket of a day or longer. get_sleep shows nights.`);
     if (metric === 'sleep' && !(bucket in STEP)) throw new RangeError('sleep holds the stages of each period. Use get_sleep for nights, or a bucket of raw to hour.');
 
@@ -405,7 +412,7 @@ const unitText = (units) => {
 function toldAs(db, t) {
   if (t.to !== today(db) || t.bucket in STEP || (t.source ?? 'best') !== 'best' || t.computed_by === 'provider') return [];
   const codes = t.columns.slice(1).filter((c) => !/^sleep_./.test(c) || c === 'sleep_min');
-  const types = new Map(db.all('SELECT code, unit, agg FROM metric_types').map((x) => [x.code, x]));
+  const types = typesOf(db);
   const kinds = codes.map((code) => types.get(code) ?? { code, unit: unitOfPillar(code) ?? '', agg: code.startsWith('intensity_') ? 'sum' : 'avg' }).map((x) => ({ ...x, last_day: null }));
   const lead = headlines(db, kinds, (code, from, to) => dayValues(db, code, from, to));
   const adding = kinds.filter((x) => x.agg === 'sum' && t.rows.at(-1)?.[x.code] != null).map((x) => x.code);
@@ -415,6 +422,12 @@ function toldAs(db, t) {
 
 // The days a kind has values for at all, for an answer that has none of it.
 function whenElse(db, metric, computedBy) {
+  if (LOAD_DAILY.includes(metric)) {
+    const profile = getProfile(db);
+    if (!profile.max_hr && !profile.birth_year) return `${metric} (needs a birth year or a maximum heart rate, which the user can enter in Olna under Settings)`;
+    const span = loadSpan(db);
+    return span.first == null ? `${metric} (needs heart rate, never received)` : `${metric} (has data from ${span.first} to ${span.last})`;
+  }
   const [table, from] = computedBy === 'provider' ? ['provider_daily', ''] : DAY_VALUES.includes(metric) ? ['daily', ''] : ['samples', ' INDEXED BY samples_day'];
   const { first, last } = db.get(`SELECT (SELECT MIN(day) FROM ${table}${from} WHERE metric = ?) AS first, (SELECT MAX(day) FROM ${table}${from} WHERE metric = ?) AS last`, metric, metric);
   return first == null ? `${metric} (never received)` : `${metric} (has data from ${first} to ${last})`;

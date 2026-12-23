@@ -271,7 +271,7 @@ export function openapi(baseUrl) {
           operationId: 'listMetricTypes',
           summary: 'The kinds of readings that have data, each with its name and headline: the one number that stands for it now and the period it covers. Show headline instead of working out an average, so every app and agent gives the same number. hrv (SDNN) and hrv_rmssd are not comparable.',
           parameters: [],
-          responses: ok('List of kinds: code, name (what to call it on a screen), unit, agg (how a day adds up), category, first_day, last_day, readings, providers, and headline { value, unit, period (night, average_7d, total_7d or latest), day, target, usual { low, high } (what was normal in the 60 days before), text }. headline.text is ready to show and names the period.'),
+          responses: ok('List of kinds: code, name (what to call it on a screen), unit, agg (how a day adds up), category, first_day, last_day, readings, providers, and headline { value, unit, period (night, average_7d, total_7d or latest), day, target, target_range { low, high } (for strain: what today can take), usual { low, high } (what was normal in the 60 days before; for cardio_load 0.8 to 1.5 times the last six weeks), text }. strain and cardio_load are worked out from heart rate and need a birth year or a maximum heart rate. headline.text is ready to show and names the period.'),
         },
       },
       '/api/readings': {

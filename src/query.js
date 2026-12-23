@@ -1,6 +1,7 @@
 import { METRICS, DAILY_METRICS, NIGHT_VALUES } from './metrics.js';
 import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
 import { preference } from './priorities.js';
+import { LOAD_DAILY, loadValues } from './load.js';
 import { NIGHTS } from '../public/metrics.js';
 
 export const MAX_DAYS = 1100;
@@ -50,6 +51,7 @@ export function nightsOnly(db, metric, rows, from, to) {
 
 // The day values Hale computed for one metric: [{ day, value, night }], oldest first.
 export function ownDays(db, metric, from, to) {
+  if (LOAD_DAILY.includes(metric)) return loadValues(db, metric, from, to);
   const rows = db.all('SELECT day, value, night FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
   return metric in NIGHT_VALUES ? nightsOnly(db, metric, rows, from, to) : rows;
 }

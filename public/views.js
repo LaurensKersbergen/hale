@@ -1,6 +1,6 @@
 import { nightsChart, timeOf, trendChart } from './chart.js';
 import { DAY, byWeek, mean, placeIn, rolling, usual, weekOf } from './trend.js';
-import { NIGHTS, goalOf, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
+import { NIGHTS, goalOf, loadRange, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
 import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, hm, shiftDay, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
 import { h, icon, busy, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
 
@@ -25,7 +25,7 @@ const RANGES = [
 // The colour a kind of reading is drawn in: the one its pillar has on Today. Heart rate
 // variability is recovery there; what belongs to no pillar keeps the accent.
 const KINDS = { sleep: 'sleep', activity: 'activity', fitness: 'activity', running: 'activity', cycling: 'activity', heart: 'heart' };
-const kindOf = (type) => (type.code.startsWith('hrv') ? 'recovery' : KINDS[type.category] || 'other');
+const kindOf = (type) => (type.code.startsWith('hrv') ? 'recovery' : type.code === 'strain' ? 'heart' : KINDS[type.category] || 'other');
 // What the person picked stays picked while the page redraws.
 const view = { code: null, days: 30, source: 'best' };
 
@@ -57,7 +57,7 @@ function periodText({ period, t }, adds) {
   if (period === 'total_7d') return until ? `7 days${until}` : 'Last 7 days';
   return adds && t === timeOf(today()) ? 'Today so far' : momentText(t, DAY);
 }
-const headlineOf = (type, scale = 1) => type.headline && { v: type.headline.value * scale, period: type.headline.period, t: type.headline.day && timeOf(type.headline.day), usual: type.headline.usual && { lo: type.headline.usual.low * scale, hi: type.headline.usual.high * scale } };
+const headlineOf = (type, scale = 1) => type.headline && { v: type.headline.value * scale, period: type.headline.period, t: type.headline.day && timeOf(type.headline.day), aim: type.headline.target_range, usual: type.headline.usual && { lo: type.headline.usual.low * scale, hi: type.headline.usual.high * scale } };
 
 // Whether the number at rest is the newest value in the chart, and not that of a week.
 const restsOnNewest = (lead, range) => !range.week && ['night', 'latest'].includes(lead?.period);
@@ -127,14 +127,23 @@ async function readingChart(type, range, animate) {
   const ask = (days) => readingsOf(type, kind.scale, days, hourly ? 'hour' : 'day');
   // Older days are only there to know what was usual, so without them the chart still works.
   const extra = hourly || every ? 0 : NIGHTS.span + 7;
-  const { cols, points: days, capped } = await ask(range.days + extra).catch((err) => (extra ? ask(range.days) : Promise.reject(err)));
+  const { cols, points: given, capped } = await ask(range.days + extra).catch((err) => (extra ? ask(range.days) : Promise.reject(err)));
   const start = end - (range.days - 1) * DAY;
   // A day that is still going on has not added up yet, so it does not count in an average.
+  // The edges of a range, for the days or weeks that are drawn.
+  const edges = (list) => {
+    const [lo, hi] = ['lo', 'hi'].map((side) => list.map((r) => ({ t: r.t, v: r[side] }))).map((l) => (range.week ? byWeek(l) : l).filter((p) => p.t >= weekOf(start) && (range.week || p.t >= start)));
+    return lo.map((p, i) => ({ t: p.t, lo: p.v, hi: hi[i].v }));
+  };
   const settled = (points) => {
     const known = points.filter((p) => p.v != null);
     const done = adds ? known.filter((p) => p.t !== end) : known;
     return done.length ? done : known;
   };
+  // Cardio load is seven days against six weeks, so its line is those seven days, day after day, in
+  // the range that goes with the six weeks. Days say little on their own: one run is a peak.
+  const ranges = kind.load && !every ? given[0].filter((p) => p.t !== end).map((p) => loadRange(settled(given[0]), p.t)) : null;
+  const days = ranges ? [ranges.map(({ t, average }) => ({ t, v: average }))] : given;
   const all = days.map((points) => (range.week ? byWeek(weekly ? points : settled(points), weekly ? 'total' : type.agg) : points));
   const since = range.week ? weekOf(start) : start;
   const inRange = (p) => p.t >= since;
@@ -142,7 +151,7 @@ async function readingChart(type, range, animate) {
   if (!series.some((s) => s.points.some((p) => p.v != null))) return null;
 
   const single = series.length === 1;
-  const bars = adds && single;
+  const bars = adds && single && !ranges;
   const points = series[0].points;
   const write = writerFor(kind, all.flatMap((list) => list.map((p) => p.v)));
   const round = (v) => Number(v.toFixed(write.digits));
@@ -156,13 +165,13 @@ async function readingChart(type, range, animate) {
   // A trend with its readings around it is the comparison already.
   const trend = kind.trend && single && !range.week;
   // With too few nights for a usual range the server gives none, and the chart draws none.
-  const band = single && !hourly && !bars && !trend && !(nightly && !lead.usual) ? usual(all[0], { span: NIGHTS.span * DAY, least: range.week ? 4 : nightly ? NIGHTS.least : 7 }).filter(inRange) : [];
+  const band = ranges ? edges(ranges) : single && !hourly && !bars && !trend && !(nightly && !lead.usual) ? usual(all[0], { span: NIGHTS.span * DAY, least: range.week ? 4 : nightly ? NIGHTS.least : 7 }).filter(inRange) : [];
   // One thing to hold the readings against: the target, what was usual, or else the average. In
   // seven days that average is the headline number itself, so it is not named a second time.
   const goal = !every && goalOf(type.code, state.briefing.targets);
   const level = goal && (!goal.week || range.week) ? goal.v : null;
   const isLead = range.days === 7 && lead?.period === 'average_7d';
-  const plain = !goal && !weekly && !trend && single && values.length > 2 && !band.some((b) => b.lo != null);
+  const plain = !goal && !lead?.aim && !weekly && !trend && single && values.length > 2 && !band.some((b) => b.lo != null);
   const average = plain ? (isLead ? lead.v : mean(values)) : null;
   const averageName = range.week ? 'Year average' : `${range.days}-day average`;
   const rangeText = (b) => withUnit(`${write(b.lo)}–${write(b.hi)}`, shown);
@@ -176,6 +185,7 @@ async function readingChart(type, range, animate) {
     const bandNow = rest ? lead.usual || (nightly ? null : band[i]) : band[i];
     const against = goal ? (level != null || rest) && [level != null && !range.week ? 'average' : null, 'Target', goal.week && !range.week ? `${goal.text} in 7 days` : goal.text]
       : bandNow?.lo != null ? ['band', 'Usual', `${write(bandNow.lo)}–${write(bandNow.hi)}`]
+      : rest && lead.aim ? [null, 'Target', withUnit(`${lead.aim.low}–${lead.aim.high}`, kind.unit)]
       : average != null && !(rest && isLead) && ['average', averageName, write(average)];
     if (single && rest) return headline(stat, { value: write(lead.v), unit: perDayText(adds && lead.period === 'average_7d'), when: periodText(lead, adds), against });
     const when = still(points[i].t);

@@ -31,6 +31,8 @@ const METRICS = {
   sleep_wake: ['Woke up', '', 0],
   intensity_min: ['Active minutes from heart rate', 'min', 0, TOTAL],
   intensity_vigorous_min: ['Vigorous minutes from heart rate', 'min', 0, TOTAL],
+  strain: ['Strain', '%', 0, { adds: true, lead: 'latest' }],
+  cardio_load: ['Cardio load', 'points', 0, { load: true }],
   steps: ['Steps', 'steps', 0],
   exercise_min: ['Exercise minutes', 'min', 0, TOTAL],
   resting_hr: ['Resting heart rate', 'bpm', 0],
@@ -140,6 +142,24 @@ export const withUnit = (text, unit) => (!unit ? text : unit === '%' ? `${text}%
 // before there are this many nights.
 export const NIGHTS = { span: 60, least: 14 };
 
+// Strain is held against this many days before today, once there are enough of them; the target for
+// today reaches this far to either side.
+export const STRAIN = { span: 14, least: 7, reach: 10 };
+
+// Cardio load: the days that are weighed, the days they are held against, how many of each it
+// takes, and the share of the longer one that is usual. Below low the body gets less than it is used
+// to, above high clearly more, at double twice as much. They are the limits training watches use for
+// this ratio. What it says about injuries is disputed, so nothing here speaks of risk.
+export const LOAD = { short: 7, long: 42, leastShort: 4, leastLong: 14, low: 0.8, high: 1.5, double: 2 };
+
+// Both averages on a day, and the range around the longer one. points: { t, v } per day.
+export function loadRange(points, t) {
+  const upTo = (days) => points.filter((p) => p.v != null && p.t <= t && p.t > t - days * DAY).map((p) => p.v);
+  const [week, weeks] = [upTo(LOAD.short), upTo(LOAD.long)];
+  const usual = weeks.length >= LOAD.leastLong ? mean(weeks) : null;
+  return { t, average: week.length >= LOAD.leastShort ? mean(week) : null, usual, lo: usual == null ? null : LOAD.low * usual, hi: usual == null ? null : LOAD.high * usual };
+}
+
 // ------------------------------------------- the number that stands for a kind
 
 // What goes up and down, and what adds up every day, is told by its average over the last seven
@@ -178,6 +198,9 @@ const PILLAR_FACTS = {
   vo2max: (f) => (f.vo2max == null ? null : { v: f.vo2max, period: 'latest', t: Date.parse(f.vo2max_measured) }),
   hrv: (f) => (f.hrv_kind === 'rmssd' ? null : hrvLead(f)),
   hrv_rmssd: (f) => (f.hrv_kind === 'rmssd' ? hrvLead(f) : null),
+  // The target of a day is a range, and holds for that day only.
+  strain: (f) => (f.strain_pct == null ? null : { v: f.strain_pct, period: 'latest', t: Date.parse(f.strain_day), ...(f.strain_target_low == null ? {} : { aim: { lo: f.strain_target_low, hi: f.strain_target_high } }) }),
+  cardio_load: (f) => (f.cardio_load_7d == null ? null : { ...average(f.cardio_load_7d), ...(f.cardio_load_usual_low == null ? {} : { usual: { lo: f.cardio_load_usual_low, hi: f.cardio_load_usual_high } }) }),
   resting_hr: (f) => nightLead(f.resting_hr_last_night, f.resting_hr_last_night_date, f.resting_hr_usual_low, f.resting_hr_usual_high) || average(f.resting_hr_7d),
 };
 export const PILLAR_KINDS = Object.keys(PILLAR_FACTS);

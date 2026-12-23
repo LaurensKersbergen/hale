@@ -831,7 +831,7 @@ test('only the frozen day value turns readings away: another metric of that day 
   oldAndNew(db);
   setRetention(db, 90, { confirm: true });
   applyRetention(db, { now: NOW });
-  assert.deepEqual(frozenRows(db), ['2026-06-01 intensity_min', '2026-06-01 intensity_vigorous_min', '2026-06-01 steps']);
+  assert.deepEqual(frozenRows(db), ['2026-06-01 heart_minutes', '2026-06-01 intensity_min', '2026-06-01 intensity_vigorous_min', '2026-06-01 steps']);
 
   const late = send(db, {
     samples: [
@@ -856,7 +856,7 @@ test('only the frozen day value turns readings away: another metric of that day 
 
   // The delivery log keeps the count, and the health report adds up the last week of it.
   assert.equal(db.get('SELECT skipped FROM sync_runs ORDER BY id DESC LIMIT 1').skipped, 2);
-  assert.deepEqual(frozenStatus(db, NOW), { frozen_values: 3, skipped_records: 2, skipped_over_days: 7 });
+  assert.deepEqual(frozenStatus(db, NOW), { frozen_values: 4, skipped_records: 2, skipped_over_days: 7 });
   assert.equal(frozenStatus(db, NOW + 8 * 86400).skipped_records, 0);
 });
 

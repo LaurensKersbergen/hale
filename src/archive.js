@@ -135,7 +135,7 @@ export function removeRaw(db) {
 // access_log is the record of what agents and keys read (activity.js): it is about the person too.
 // memories and profile_history are what agents and the person saved, and the profile text an
 // agent replaced. The search index is left out: it is made from the memories.
-const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs', 'profile', 'profile_history', 'memories', 'access_log'];
+const EXPORT_TABLES = ['metric_types', 'sources', 'samples', 'workouts', 'events', 'daily', 'heart_minutes', 'frozen_daily', 'provider_daily', 'provider_scores', 'priorities', 'sync_runs', 'profile', 'profile_history', 'memories', 'access_log'];
 
 // Everything Hale holds about the user, one JSON object per line, in a format that needs no
 // Hale to read: {"table": "...", "row": {...}}. Keys and credentials are left out.

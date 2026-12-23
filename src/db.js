@@ -56,6 +56,14 @@ CREATE TABLE IF NOT EXISTS daily (
   PRIMARY KEY (day, metric)
 ) WITHOUT ROWID;
 
+-- How many minutes a day had at each heart rate, from one source (load.js). It is what strain and
+-- cardio load are worked out from, so both follow a new maximum heart rate at once. It outlives
+-- the readings: retention freezes it like a day value, under the name heart_minutes.
+CREATE TABLE IF NOT EXISTS heart_minutes (
+  day     TEXT PRIMARY KEY,
+  minutes TEXT NOT NULL               -- JSON: { "62": 14, "63": 9, ... }
+) WITHOUT ROWID;
+
 -- Day values that retention left behind when it removed their detail. Such a value is final:
 -- it is never computed again, overwritten or deleted, and no reading is stored for it.
 CREATE TABLE IF NOT EXISTS frozen_daily (
@@ -299,11 +307,11 @@ export const SCHEMA_VERSION = 5;
 // Tables that hold health data, as opposed to keys, settings and connections.
 // The written profile is one of them: conditions and medication are health data. So are the
 // memories agents saved, and the profile text they replaced.
-export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources', 'profile', 'profile_history', 'memories'];
+export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'heart_minutes', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources', 'profile', 'profile_history', 'memories'];
 
 // The readings a day value is made from, as SQL over the name of the day value: the sleep
 // values come from sleep, the active minutes from heart rate, the others from their own metric.
-export const DETAIL_OF = (column) => `CASE WHEN ${column} LIKE 'sleep!_%' ESCAPE '!' THEN 'sleep' WHEN ${column} LIKE 'intensity!_%' ESCAPE '!' THEN 'heart_rate' ELSE ${column} END`;
+export const DETAIL_OF = (column) => `CASE WHEN ${column} LIKE 'sleep!_%' ESCAPE '!' THEN 'sleep' WHEN ${column} LIKE 'intensity!_%' ESCAPE '!' OR ${column} = 'heart_minutes' THEN 'heart_rate' ELSE ${column} END`;
 
 // Columns added to tables that already existed in version 1, and the indexes on them.
 // from: the schema version the file had when it was opened.
