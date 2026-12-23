@@ -21,7 +21,8 @@ import { DAILY_METRICS } from './metrics.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { answerMcp } from './mcp.js';
+import { answerMcp, toolsFor } from './mcp.js';
+import { buildContext } from './context.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -89,6 +90,7 @@ const STATIC = {
   '/connect.js': ['connect.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/profile.js': ['profile.js', 'text/javascript; charset=utf-8'],
+  '/always-on.js': ['always-on.js', 'text/javascript; charset=utf-8'],
   '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
   '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -449,7 +451,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       // The record is made when the answer is out, with its status and size.
       const reader = readerOf(caller);
       // The address is written down without anything that looks like a key in it.
-      if (reader && !area?.mcp) audit = { db: caller.db, reader, how: area?.link ? 'link' : 'rest', what: area?.link ? '/mcp' : path.replace(/(?:hale|vt)_[a-z]+_[\w-]*/g, 'hale_***').slice(0, 80), area: null, summary: summarize(Object.fromEntries(url.searchParams)) };
+      if (reader && !area?.mcp) audit = { db: caller.db, reader, how: area?.link ? 'link' : 'rest', what: area?.link ? (area.what ?? '/mcp') : path.replace(/(?:hale|vt)_[a-z]+_[\w-]*/g, 'hale_***').slice(0, 80), area: null, summary: summarize(Object.fromEntries(url.searchParams)) };
       if (kind === 'read' && !area) area = routeArea();
       if (audit && area?.areas) audit.area = area.codes?.length && area.codes.every((c) => areaOfCode(c) === 'sleep') ? 'sleep' : areaFor(area.areas, permissionsOf(caller));
       const found = access(caller, kind, reads, area);
@@ -506,7 +508,14 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       };
       // The same link also answers anything that simply opens it (a browser, curl, an agent that
       // fetches pages) with the briefing as text. MCP clients ask for an event stream here.
+      // With ?context it is the health context instead (context.js): the briefing and the
+      // profile in one short document, for a hook or an app that can only open a link.
       if (method === 'GET' && !/text\/event-stream/i.test(req.headers.accept || '')) {
+        if (url.searchParams.has('context')) {
+          const { db } = reader({ link: true, areas: ROUTE_AREAS['/api/context'], what: '/api/context' });
+          const perm = permissionsOf(who);
+          return send(res, 200, `${buildContext(db, perm, { toolNames: toolsFor(perm).map((t) => t.name) }).text}\n`, { 'Content-Type': 'text/markdown; charset=utf-8' });
+        }
         const { db } = reader({ link: true, areas: ROUTE_AREAS['/mcp'] });
         const text = buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }).text;
         return send(res, 200, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -570,6 +579,15 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
     if (method === 'GET' && path === '/api/briefing') {
       const { db } = need(identify(req), 'read');
       return send(res, 200, buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }));
+    }
+    // The health context: what an agent gets at the start of every session (context.js),
+    // with only what the caller may read. Markdown, or JSON with ?format=json.
+    if (method === 'GET' && path === '/api/context') {
+      const { db } = need(identify(req), 'read');
+      const perm = permissionsOf(who);
+      const context = buildContext(db, perm, { toolNames: toolsFor(perm).map((t) => t.name) });
+      if (url.searchParams.get('format') === 'json') return send(res, 200, context);
+      return send(res, 200, `${context.text}\n`, { 'Content-Type': 'text/markdown; charset=utf-8' });
     }
     if (method === 'GET' && path === '/api/metrics') {
       const q = url.searchParams;

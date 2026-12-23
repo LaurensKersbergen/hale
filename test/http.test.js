@@ -66,7 +66,8 @@ test('nothing is readable or writable without credentials', async () => {
     assert.equal((await s.call('/api/briefing', { headers: { cookie: 'hale_session=9999999999.forged' } })).status, 401);
     // Public endpoints expose no data.
     assert.equal((await s.call('/healthz')).status, 200);
-    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 12);
+    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 13);
+    assert.equal((await s.call('/api/context')).status, 401);
   } finally {
     s.close();
   }
@@ -300,11 +301,17 @@ test('an agent that only has the OpenAPI description can call everything it desc
       for (const query of queries) {
         const res = await s.call(path + query, { headers: bearer(read) });
         assert.equal(res.status, 200, path + query);
+        // The health context is Markdown unless asked for JSON, as the schema says.
+        if (path === '/api/context' && !query.includes('format=json')) {
+          assert.match(res.headers.get('content-type'), /^text\/markdown/);
+          assert.match(res.text, /^# Olna health context\n/);
+          continue;
+        }
         assert.equal(typeof res.json, 'object');
         assert.match(res.headers.get('content-type'), /^application\/json/);
       }
     }
-    assert.deepEqual(ids, ['getLongevityBriefing', 'getHealthProfile', 'getMetrics', 'getWorkouts', 'listMetricTypes', 'getReadings', 'getSleep', 'getWorkoutStats', 'getWorkoutDetail', 'getEvents', 'getSources']);
+    assert.deepEqual(ids, ['getLongevityBriefing', 'getHealthContext', 'getHealthProfile', 'getMetrics', 'getWorkouts', 'listMetricTypes', 'getReadings', 'getSleep', 'getWorkoutStats', 'getWorkoutDetail', 'getEvents', 'getSources']);
   } finally {
     s.close();
   }

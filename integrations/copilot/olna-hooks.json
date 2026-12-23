@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "sh \"$HOME/.olna/olna-context\" --for copilot",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

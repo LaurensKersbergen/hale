@@ -13,6 +13,12 @@ What you can do with each version of Olna, newest first. The history of the repo
 - `node hale agent <name> --areas=sleep,workouts` makes a key that reads only those.
 - An assistant only sees the tools it may use, and is told plainly when it asks for something you didn't allow.
 - *Connections › Activity* shows what each assistant and key read and when, without the answers. So do `node hale activity` and `GET /api/activity`. The log is kept 400 days and is in your export.
+- Your assistants get your **health context** at the start of every session, before you ask: today's focus and pillars, the profile you wrote and how fresh the data is, in one short document of at most 3,000 characters, with only what each may read. `node hale context` shows it.
+- Plugins, hooks and extensions in `integrations/` put it there: a Claude Code plugin (`/plugin marketplace add LaurensKersbergen/hale`), and hooks or plugins for Codex, Cursor, Gemini CLI, OpenCode and Copilot. For Claude, ChatGPT and other chat apps, one line in your instructions.
+- `node hale context-key <name>` makes a key for one app's hook or plugin and prints `OLNA_URL` and `OLNA_KEY` to set.
+- `GET /api/context` gives the context as Markdown, or as JSON with `?format=json`, to a key that may read the briefing or the profile. The agent link gives it with `?context` added; without it, it still gives the briefing.
+- Over MCP the context is the resource `olna://context`, next to `olna://profile`, `olna://briefing/today` and `olna://briefing/{date}`, and three prompts start from it: `health_check_in`, `plan_today` and `review_week`. An assistant is offered those it may read, and each read is in the activity log.
+- *Connect an agent* has a folded *Always on* list with the way in for each app.
 - *Today* and *Data* open at once in a large archive. With three million readings the page kept the server busy for nearly five seconds every time it looked for something new, and nobody else got an answer meanwhile; now that takes a few milliseconds. The first start of this version counts your readings once, about a second for every million.
 - The page opens faster on a slow connection: a first visit takes about a third less time, and coming back loads 17 KB where it was 301. Files and answers go over the line compressed, for apps and assistants too, and a file your browser already has is not sent again.
 - An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.

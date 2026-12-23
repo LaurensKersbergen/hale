@@ -9,6 +9,7 @@ import { importFile } from './public/import.js';
 import { qrMatrix } from './public/qr.js';
 import { qrBlock } from './src/terminal-qr.js';
 import { newKey } from './src/secrets.js';
+import contextCli from './cli/context.js';
 import profileCli from './cli/profile.js';
 import providersCli from './cli/providers.js';
 import readCli from './cli/read.js';
@@ -477,7 +478,7 @@ const commands = {
 
 // Each part of Hale outside the core brings its own commands.
 let moreUsage = '';
-for (const part of [readCli, profileCli, providersCli, replayCli, usersCli]) {
+for (const part of [readCli, profileCli, contextCli, providersCli, replayCli, usersCli]) {
   const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base });
   Object.assign(commands, added.commands);
   moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';

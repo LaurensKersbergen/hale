@@ -48,11 +48,28 @@ export const TOOL_AREAS = {
   get_sources: ['sources'],
 };
 
+// Which areas each MCP resource and prompt reads (mcp.js). Like a tool, one is offered when any
+// of its areas is allowed, and then holds only what the caller may read.
+export const RESOURCE_AREAS = {
+  'olna://context': ['briefing', 'profile'],
+  'olna://profile': ['profile'],
+  'olna://briefing/today': ['briefing'],
+  // The template olna://briefing/{date}.
+  'olna://briefing/': ['briefing'],
+};
+export const PROMPT_AREAS = {
+  health_check_in: ['briefing', 'profile'],
+  plan_today: ['briefing'],
+  review_week: ['briefing'],
+};
+
 // Which areas each address an agent can read answers from. The paths are those after /api/v1
 // is made /api. An address that reads and is not here is refused to every key and agent.
 export const ROUTE_AREAS = {
   '/api/briefing': ['briefing'],
   '/api/profile': ['profile'],
+  // The health context (context.js): the briefing and the profile, each only when allowed.
+  '/api/context': ['briefing', 'profile'],
   '/api/sleep': ['sleep'],
   '/api/workouts': ['workouts'],
   '/api/workouts/stats': ['workouts'],

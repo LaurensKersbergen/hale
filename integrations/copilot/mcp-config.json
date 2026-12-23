@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "olna": {
+      "type": "http",
+      "url": "${OLNA_URL}/mcp",
+      "headers": { "Authorization": "Bearer ${OLNA_KEY}" },
+      "tools": ["*"]
+    }
+  }
+}
