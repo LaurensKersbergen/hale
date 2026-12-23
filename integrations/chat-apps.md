@@ -19,7 +19,11 @@ It is under 350 characters, so it fits next to what you already have. The last s
 | Claude (web, desktop, phone) | Settings › Your Claude › Instructions | *Set project instructions* | Customize › Connectors › Add custom connector. Added on the web or desktop, it works in the phone app too |
 | ChatGPT (web, desktop, phone) | Settings › Personalization › Custom instructions (1,500 characters on Free and Go, 5,000 on other plans) | Project settings › Instructions | Plugins › + › Add custom MCP server: OpenAI lists this for Business, Enterprise and Edu, on the web only |
 
-In Claude you can also attach the context yourself: Olna's resource `olna://context` and the prompts `health_check_in`, `plan_today` and `review_week` are served to every client that asks for them; how Claude's apps show them is not documented. ChatGPT documents tools and the server's instructions only.
+In Claude you can also attach the context yourself: Olna's resource `olna://context` and the prompts `health_check_in`, `plan_today`, `review_week`, `set_up_olna` and `update_my_profile` are served to every client that asks for them; how Claude's apps show them is not documented. ChatGPT documents tools and the server's instructions only.
+
+## Let it set Olna up
+
+Say "Set up Olna with me" in a chat with the connector on. The assistant checks that your phone sends data, asks about you, your goals and how you want advice, saves your profile and proposes targets. Setting your targets, birth year and maximum heart rate needs a permission you didn't give when you connected it: the app asks you to sign in to Olna again, and the page shows that one box. If the app doesn't, the assistant gives you a link to Olna to allow it. Later, "I started a new medicine" or "my knee is better" is enough to keep your profile current.
 
 ## Without a connector
 

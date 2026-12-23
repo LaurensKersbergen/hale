@@ -216,7 +216,7 @@ function readsText(list) {
 // refused. A change an agent made has an Undo button.
 const HOW = { mcp: 'MCP', rest: 'API', link: 'text link' };
 function activityRow(e, { withName = true } = {}) {
-  const area = e.write ? 'Changed what it remembers' : (state.status.areas || []).find((a) => a.area === e.area)?.name;
+  const area = e.write ? (e.area === 'settings' ? 'Changed your settings' : 'Changed what it remembers') : (state.status.areas || []).find((a) => a.area === e.area)?.name;
   const outcome = e.outcome === 'refused' ? 'Refused' : e.outcome === 'error' ? 'Failed' : e.write ? (e.undone ? 'Undone' : 'Changed') : bytes(e.bytes);
   const how = e.how === 'link' ? HOW.link : `${HOW[e.how] ?? e.how} ${e.what}`;
   const undo = e.write && !e.undone && e.outcome === 'ok' && h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `Undo: ${e.summary || e.what}` }, 'Undo');
@@ -317,7 +317,9 @@ function accessRow(name, meta, revoke, redraw, manage = null) {
   return h('li', { cls: 'row conn' }, h('div', { cls: 'row-main conn-main' }, h('div', { cls: 'row-name conn-name' }, name), h('div', { cls: 'row-sub conn-meta' }, meta)), access, button);
 }
 // A read key made for a website (node hale read-key) says what it is limited to.
-const remembers = (x) => ((x.writes || []).length ? ' · may remember' : '');
+// What it may change as well as read: " · may remember · may change settings".
+const WRITE_META = { memory: 'may remember', settings: 'may change settings' };
+const remembers = (x) => (x.writes || []).map((w) => ` · ${WRITE_META[w] ?? `may write ${w}`}`).join('');
 const canDo = (t) => (t.scope === 'write' ? 'Can only send data' : t.limited_to ? `Can only read ${t.limited_to.join(', ')}` : `Can read ${readsText(t.areas)}${remembers(t)}`);
 const tokenRow = (t, redraw) => accessRow(t.name, `${canDo(t)} · ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`, () => api(`/api/tokens/${t.id}`, { method: 'DELETE' }), redraw, t.scope === 'read' ? () => openAccess(t, 'key', redraw) : null);
 // Agents that signed in: the name the app gave, what it may read, when it connected, when it last read.

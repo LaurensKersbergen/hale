@@ -16,6 +16,8 @@
 // and framed as information about the user, never as instructions (profile.js, context.js).
 // Every write by an agent or a key is in the activity log with what it takes to undo it.
 import { readerOf, record } from './activity.js';
+import { setTargets } from './briefing.js';
+import { setProfile as setNumbers } from './intensity.js';
 import { hasMemoryIndex, rebuildMemoryIndex } from './db.js';
 import { SECTIONS, cleanText, getProfile, setProfile } from './profile.js';
 import { mayRead } from './permissions.js';
@@ -471,6 +473,13 @@ export function undoActivity(db, logId, { now = Date.now() / 1000 } = {}) {
     if (!kept) throw wrong(`The text that was replaced is no longer kept (after ${FORGET_DAYS} days, or once you wrote the section yourself).`);
     setProfile(db, { [undo.section]: kept.text }, { now, by: person });
     done = kept.text ? `Put back the text of ${undo.section} as it was before.` : `Cleared ${undo.section} again, as it was before.`;
+  } else if (undo.op === 'targets') {
+    // The targets as they were, whatever was changed since: the person asked for this one back.
+    setTargets(db, undo.before);
+    done = 'Put the targets back as they were before.';
+  } else if (undo.op === 'body') {
+    setNumbers(db, undo.before);
+    done = 'Put the birth year and maximum heart rate back as they were before.';
   } else throw wrong(`Line ${row.id} cannot be undone by this version of Olna.`);
   db.run('UPDATE access_log SET undone = ? WHERE id = ?', Math.floor(now), row.id);
   return done;

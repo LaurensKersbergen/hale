@@ -265,7 +265,7 @@ test('resources and prompts are advertised, listed and read in both kinds of pro
     const yesterday = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
     assert.match(ask('resources/read', { uri: `olna://briefing/${yesterday}` }).result.contents[0].text, new RegExp(yesterday));
     assert.match(ask('resources/read', { uri: 'olna://briefing/2999-01-01' }).error.message, /has not happened yet/);
-    assert.deepEqual(ask('prompts/list').result.prompts.map((p) => p.name), ['health_check_in', 'plan_today', 'review_week']);
+    assert.deepEqual(ask('prompts/list').result.prompts.map((p) => p.name), ['health_check_in', 'plan_today', 'review_week', 'set_up_olna', 'update_my_profile']);
   }
   // A resource that does not exist: -32002 before 2026-07-28, -32602 after.
   assert.deepEqual([legacy('resources/read', { uri: 'olna://nope' }).error.code, legacy('resources/read', { uri: 'olna://nope' }).error.data], [-32002, { uri: 'olna://nope' }]);
@@ -303,7 +303,7 @@ test('a prompt starts from the context as an embedded resource, then asks', () =
       assert.equal(failed.error.code, -32602);
       assert.match(failed.error.message, wrong);
     }
-    assert.match(ask('prompts/get', { name: 'nope' }).error.message, /^Unknown prompt: nope\. The prompts are health_check_in, plan_today, review_week\./);
+    assert.match(ask('prompts/get', { name: 'nope' }).error.message, /^Unknown prompt: nope\. The prompts are health_check_in, plan_today, review_week, set_up_olna, update_my_profile\./);
   }
   assert.ok(calls.filter((c) => c.what === 'plan_today' && c.outcome === 'ok').length === 2);
 });

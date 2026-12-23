@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,13 +12,13 @@ import { LEGAL_PAGES, createLegal } from './legal.js';
 import * as logger from './log.js';
 import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { listActivity, outcomeOf, readerOf, record, summarize } from './activity.js';
-import { CODE_ROUTES, ROUTE_AREAS, areaList, areaOfCode, areaFor, checkAreas, checkWrites, mayRead, mayReadCode, mayWrite, permissionsOf, refusal, writeList, writeRefusal } from './permissions.js';
+import { AREAS, CODE_ROUTES, ROUTE_AREAS, WRITE_AREAS, areaList, areaOfCode, areaFor, checkAreas, checkWrites, mayRead, mayReadCode, mayWrite, permissionsOf, refusal, scopeParts, scopesOf, writeList, writeRefusal, writeScope } from './permissions.js';
 import { undoActivity, writerOf } from './memory.js';
 import { DAILY_METRICS } from './metrics.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { answerMcp, toolsFor } from './mcp.js';
+import { StepUp, answerMcp, toolsFor } from './mcp.js';
 import { buildContext } from './context.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
@@ -32,6 +33,15 @@ import { handle as readRoutes } from './routes/read.js';
 import { handle as memoryRoutes } from './routes/memory.js';
 import { handle as replayRoutes } from './routes/replay.js';
 import { workoutsDetailed } from './workouts.js';
+
+// Asking the person for more (step-up). An agent that signed in and calls a tool it lacks the
+// permission for gets HTTP 403 with a challenge, once; its client signs in again and the
+// person approves only what is new. A client that does not, and an agent key, get a link the
+// person opens to approve it. Only the person approves: a link does nothing until they are
+// signed in and press Approve on Olna's own page.
+const CHALLENGE_AGAIN_MS = 10 * 60_000;
+const APPROVAL_TTL_MS = 30 * 60_000;
+const APPROVALS_MAX = 500;
 
 // Each part of Hale outside the core keeps its routes in a file of its own.
 const EXTENSIONS = [readRoutes, memoryRoutes, providerRoutes, replayRoutes];
@@ -358,6 +368,58 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     res.end(payload);
   };
 
+  // Whose agent or key it is: the person's id on a server with several people, null for the
+  // owner of a server for one. Not the database itself, which is closed and opened again when
+  // many people use the server (accounts.js).
+  const personOf = (user) => user?.id ?? null;
+  // id -> { person, kind: 'agent' | 'key', ref, name, scopes: ['write:memory', ...], expires }
+  const approvals = new Map();
+  // "person grant scope" -> when that agent was last challenged for that scope
+  const challenged = new Map();
+  const askApproval = (req, person, reader, scopes) => {
+    const now = Date.now();
+    for (const [id, a] of approvals) if (a.expires <= now) approvals.delete(id);
+    for (const [id, a] of approvals) if (a.person === person && a.kind === reader.kind && a.ref === reader.ref && a.scopes.join(' ') === scopes.join(' ')) return `${baseUrl(req)}/approve?r=${id}`;
+    if (approvals.size >= APPROVALS_MAX) approvals.delete(approvals.keys().next().value);
+    const id = randomBytes(18).toString('base64url');
+    approvals.set(id, { person, kind: reader.kind, ref: reader.ref, name: reader.name, scopes, expires: now + APPROVAL_TTL_MS });
+    return `${baseUrl(req)}/approve?r=${id}`;
+  };
+  // What an agent or a key is told when a tool needs a permission it lacks (mcp.js stepUp).
+  const stepUpFor = (req, who) => {
+    const reader = readerOf(who);
+    if (!reader || !who.token || who.token.limited_to) return null;
+    const person = personOf(who.user);
+    return (scope) => {
+      if (!scope) return null;
+      const t = who.token;
+      // The person said no to this when they connected the agent: the refusal already says where
+      // they can change their mind, and Olna does not ask them again.
+      if (t.grant != null && t.declined?.includes(scope)) return null;
+      if (t.grant != null) {
+        const key = `${person} ${t.grant} ${scope}`;
+        const now = Date.now();
+        if (!challenged.has(key) || now - challenged.get(key) > CHALLENGE_AGAIN_MS) {
+          challenged.delete(key);
+          challenged.set(key, now);
+          if (challenged.size > 5000) challenged.delete(challenged.keys().next().value);
+          const all = [...new Set([...scopesOf(permissionsOf(who)), scope])].join(' ');
+          throw new StepUp(all, `This needs the user's approval (${scope}). Sign in again with the scope "${all}": Olna asks the user only for what is new.`);
+        }
+      }
+      return `To allow it, the user opens this link, signed in to Olna, and approves: ${askApproval(req, person, reader, [scope])} . Then call it again.`;
+    };
+  };
+  // What an agent that signed in may ask for in one click: what it may not write yet and the
+  // person did not say no to. Listed as needing approval (mcp.js toolsFor).
+  const permOf = (who) => {
+    const perm = permissionsOf(who);
+    // A grant that reads nothing (a scope Olna cannot read) is not offered anything either.
+    if (who.token?.grant == null || (!perm.all && !perm.areas.size)) return perm;
+    const requestable = new Set(WRITE_AREAS.filter((w) => !perm.writes.has(w) && !(who.token.declined ?? []).includes(writeScope(w))));
+    return { ...perm, requestable };
+  };
+
   const page = (res) => send(res, 200, readFileSync(PUBLIC_DIR + STATIC['/'][0], 'utf8'), { 'Content-Type': STATIC['/'][1], 'Cache-Control': 'no-cache' });
   const oauth = createOAuth({
     people,
@@ -473,6 +535,9 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
     }
 
+    // The page where the person approves what an agent asked for with a link (step-up).
+    if (method === 'GET' && path === '/approve') return page(res);
+
     // --- agents: MCP -------------------------------------------------------
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
     if (mcp) {
@@ -513,7 +578,10 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (!who.token) sameOrigin(req);
       const caller = readerOf(who);
       const onCall = caller ? (entry) => record(db, caller, { ...entry, how: 'mcp' }) : undefined;
-      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION, perm: permissionsOf(who), onCall, writer: writerOf(who) });
+      const later = (steps) => startJob('count active minutes again', steps, { owner: who.user?.id ?? null });
+      const { status, body, stepUp } = answerMcp(db, await readJson(req), req.headers, { version: VERSION, perm: permOf(who), onCall, writer: writerOf(who), stepUp: stepUpFor(req, who), later });
+      // The client is asked to sign in again with more (MCP authorization, step-up).
+      if (stepUp) return send(res, 403, body, { 'WWW-Authenticate': oauth.insufficient(req, stepUp.scope, stepUp.message) });
       return send(res, status, body);
     }
 
@@ -966,6 +1034,32 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
         const key = whoId && !whoId.startsWith('a') ? auth.listTokens().find((t) => t.id === Number(whoId)) : null;
         const before = q.get('before') != null ? Number(q.get('before')) : null;
         return send(res, 200, { entries: listActivity(db, { who: whoId, since: key?.created ?? null, before: Number.isInteger(before) ? before : null, limit: q.get('limit') ?? 50 }) });
+      }
+      // What an agent asked to be allowed with a link (step-up): shown, then decided, by the
+      // person whose agent it is. { id } from ?r= in the link.
+      if (method === 'POST' && (path === '/api/approvals/show' || path === '/api/approvals/decide')) {
+        const site = req.headers['sec-fetch-site'];
+        if (site && site !== 'same-origin') throw new HttpError(403, 'Cross-origin request refused.');
+        const body = await readJson(req);
+        const asked = typeof body?.id === 'string' ? approvals.get(body.id) : null;
+        // Another person's link is not found, the same as one that ran out.
+        if (!asked || asked.expires <= Date.now() || asked.person !== personOf(user)) throw new HttpError(404, 'This approval link has expired or is not yours. Ask the agent again.');
+        const { areas: addAreas, writes: addWrites } = scopeParts(asked.scopes);
+        const still = asked.kind === 'agent' ? grants.list().find((g) => g.id === asked.ref) : auth.listTokens().find((t) => t.id === asked.ref && t.scope === 'read' && !t.limited_to);
+        if (!still) throw new HttpError(404, `${asked.name} is no longer connected.`);
+        const items = [...areaList().filter((i) => addAreas.includes(i.area)), ...writeList().filter((i) => addWrites.includes(i.area.slice(6)))];
+        if (path === '/api/approvals/show') return send(res, 200, { name: still.name, kind: asked.kind, items: items.map((i) => ({ ...i, checked: true })) });
+        approvals.delete(body.id);
+        if (body.approve !== true) {
+          if (asked.kind === 'agent') grants.decline(asked.ref, asked.scopes);
+          return send(res, 200, { ok: true, approved: false });
+        }
+        if (asked.kind === 'agent') grants.widen(asked.ref, { areas: addAreas, writes: addWrites });
+        else {
+          const reads = still.areas == null ? undefined : AREAS.filter((a) => still.areas.includes(a) || addAreas.includes(a));
+          auth.limitToken(asked.ref, { areas: reads, writes: WRITE_AREAS.filter((w) => (still.writes ?? []).includes(w) || addWrites.includes(w)) });
+        }
+        return send(res, 200, { ok: true, approved: true });
       }
       // Undoes a write an agent or a key made: the id of its line in the activity log.
       const undoId = /^\/api\/activity\/(\d{1,12})\/undo$/.exec(path)?.[1];

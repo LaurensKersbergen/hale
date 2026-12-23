@@ -24,13 +24,15 @@ const USAGE = `Usage: node hale <command>
   agent [name]                show the address an agent signs in at; with a name, create a
                               key for an agent that cannot sign in (the older way). With
                               --areas=sleep,workouts the key reads only those areas; with
-                              --write=memory it may also remember things for you
+                              --write=memory it may also remember things for you,
+                              --write=memory,settings also change your targets
   allow <id> <areas|all>      change what an agent or a key may read, for example:
                               node hale allow a3 briefing,sleep,workouts. The areas are
                               briefing, profile, sleep, workouts, readings, events (meals,
                               the cycle and pregnancy) and sources. --write=memory lets it
-                              remember things for you and keep your profile; --write=none
-                              takes that away
+                              remember things for you and keep your profile, settings
+                              change your targets, birth year and maximum heart rate
+                              (--write=memory,settings); --write=none takes it away
   activity [id] [--all]       what agents and keys read and changed, newest first; with an
                               id from "links", only that one
   read-key <name> <list>      create a read key for a website or an app that only reads the
@@ -66,7 +68,8 @@ const [command, ...rest] = args.filter((a) => !a.startsWith('--'));
 const asJson = flags.has('--json');
 // An option with a value is written --name=value.
 const option = (name) => [...flags].find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
-// --write=memory or --write=none: what an agent may write. Undefined when not given.
+// --write=memory, --write=memory,settings or --write=none: what an agent may write. Undefined
+// when not given.
 function writeOption() {
   const value = option('write');
   if (value == null) return undefined;
@@ -74,6 +77,9 @@ function writeOption() {
   return value.split(',').map((w) => w.replace(/^write:/, ''));
 }
 const base = (process.env.HALE_URL || `http://127.0.0.1:${process.env.PORT || 4319}`).replace(/\/+$/, '');
+
+// ", may remember, may change settings": what a key or an agent may write, for "links".
+const mayWrite = (writes) => (writes ?? []).map((w) => (w === 'memory' ? ', may remember' : w === 'settings' ? ', may change settings' : `, may write ${w}`)).join('');
 
 function fail(message) {
   if (asJson) console.log(JSON.stringify({ ok: false, error: message }));
@@ -298,12 +304,12 @@ const commands = {
     if (tokens.length + agents.length === 0) return console.log('Nothing is connected yet.');
     for (const t of tokens) {
       const kind = t.scope === 'write' ? 'source' : t.limited_to ? 'reader' : 'agent';
-      const only = `${t.limited_to ? `, reads ${t.limited_to.join(', ')} only` : t.areas ? `, reads ${readsText(t.areas, known)}` : ''}${t.writes?.length ? ', may remember' : ''}`;
+      const only = `${t.limited_to ? `, reads ${t.limited_to.join(', ')} only` : t.areas ? `, reads ${readsText(t.areas, known)}` : ''}${mayWrite(t.writes)}`;
       console.log(`  ${String(t.id).padStart(3)}   ${kind.padEnd(6)}   ${t.name.padEnd(24)} ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}${only}`);
     }
     // Agents that signed in have numbers of their own, written with an "a" in front.
     for (const a of agents) {
-      const only = `${a.areas ? `, reads ${readsText(a.areas, known)}` : ''}${a.writes?.length ? ', may remember' : ''}`;
+      const only = `${a.areas ? `, reads ${readsText(a.areas, known)}` : ''}${mayWrite(a.writes)}`;
       console.log(`  ${`a${a.id}`.padStart(3)}   ${'agent'.padEnd(6)}   ${a.name.padEnd(24)} signed in, ${a.last_used ? `active ${ago(a.last_used)}` : 'not used yet'}${only}`);
     }
   },
@@ -315,10 +321,11 @@ const commands = {
     const writes = writeOption();
     const status = await api('/api/status');
     const names = status.areas.map((a) => a.area).join(', ');
-    if (!id || (!list && !writes)) fail(`Usage: node hale allow <id> <areas> [--write=memory|none], for example: node hale allow a3 briefing,sleep,workouts\nThe areas are ${names}; "all" is everything. --write=memory lets it remember things for you; --write=none takes that away. The id comes from "node hale links".`);
+    if (!id || (!list && !writes)) fail(`Usage: node hale allow <id> <areas> [--write=memory,settings|none], for example: node hale allow a3 briefing,sleep,workouts\nThe areas are ${names}; "all" is everything. --write=memory lets it remember things for you, --write=memory,settings also change your targets, birth year and maximum heart rate; --write=none takes that away. The id comes from "node hale links".`);
     const areas = list == null ? undefined : list === 'all' ? 'all' : list.split(',');
     const change = { ...(areas !== undefined ? { areas } : {}), ...(writes ? { writes } : {}) };
-    const remembers = (w) => (w?.length ? ' It may remember things for you.' : ' It may not write anything.');
+    const WRITES = { memory: 'remember things for you', settings: 'change your settings' };
+    const remembers = (w) => (w?.length ? ` It may ${w.map((x) => WRITES[x] ?? x).join(' and ')}.` : ' It may not write anything.');
     const agent = (status.agents || []).find((a) => `a${a.id}` === id);
     if (agent) {
       const result = await api(`/api/oauth/grants/${agent.id}`, { method: 'PUT', body: change });
