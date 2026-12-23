@@ -31,4 +31,95 @@
   /* The font is a file of this server (public/fonts), so the page asks nobody else for it. */
   --brand-font: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --brand-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /*
+   * Material: the soft glass of laurenskersbergen.com. A tile is a grey block without a border:
+   * a hairline ring gives it its shape, a small lift sits under it, and a soft rim of light
+   * inside makes the edge read as glass. A control is the same glass, raised on the tile.
+   */
+  --tile: light-dark(var(--palette-100), color-mix(in oklch, var(--palette-900) 45%, var(--palette-800)));
+  --tile-radius: 1.25rem;
+  --tile-pad: 1.5rem;
+  --field-radius: 0.875rem;
+  --row-radius: 0.625rem;
+  --raised: light-dark(white, color-mix(in oklch, var(--palette-800) 80%, var(--palette-700)));
+  --raised-hover: light-dark(color-mix(in oklch, var(--palette-100), var(--palette-200) 40%), color-mix(in oklch, var(--palette-800) 40%, var(--palette-700)));
+  --glass-rim: inset 0 0 1px 1px light-dark(rgb(255 255 255 / 0.6), rgb(255 255 255 / 0.05));
+  --glass-ring: 0 0 0 1px light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.07));
+  --glass-edge: var(--glass-rim), var(--glass-ring), 0 2px 2px light-dark(rgb(0 0 0 / 0.04), rgb(0 0 0 / 0.3));
+  --glass-control: var(--glass-rim), 0 0 0 1px light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.08)), 0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.4));
+  /* A filled button carries its light in its fill, a touch lighter at the top. */
+  --glass-light: linear-gradient(light-dark(rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.4)), rgb(255 255 255 / 0));
+  --glass-filled:
+    inset 0 0 1px 1px light-dark(rgb(255 255 255 / 0.2), rgb(255 255 255 / 0.6)),
+    0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1)),
+    0 1px 2px light-dark(rgb(0 0 0 / 0.06), rgb(0 0 0 / 0.4));
+  --glass-over: var(--glass-rim), var(--glass-ring), 0 1.5rem 3rem -1rem light-dark(rgb(0 0 0 / 0.2), rgb(0 0 0 / 0.6)), 0 0.25rem 0.75rem -0.25rem light-dark(rgb(0 0 0 / 0.08), rgb(0 0 0 / 0.4));
+
+  /*
+   * The vivid colours of laurenskersbergen.com, to the digit: one for each kind of measurement,
+   * the same on Today and in the chart. Orange, green and red are lighter than 3:1 on a light
+   * tile, so a line is never the only place a value is: it stands beside it in words. Asked for
+   * more contrast, the darker ones below take over.
+   */
+  --hue-sleep: light-dark(#5e5ce6, #7d7aff);
+  --hue-activity: light-dark(#ff7a00, #ff9f0a);
+  --hue-strength: light-dark(#0a84ff, #409cff);
+  --hue-recovery: light-dark(#22c55e, #30d158);
+  --hue-heart: light-dark(#ff2d55, #ff5c7c);
+  /* The pale end of each: where a ring, a bar or a night begins. Never on its own. */
+  --hue-sleep-pale: light-dark(#a78bfa, #b4a3ff);
+  --hue-activity-pale: light-dark(#ffc02e, #ffd060);
+  --hue-strength-pale: light-dark(#40c8ff, #70d7ff);
+  --hue-recovery-pale: light-dark(#b4ec3c, #c8f25a);
+  --hue-heart-pale: light-dark(#ff8a5c, #ffa07a);
+
+  /*
+   * Motion. --ease-out is the long, soft stop of everything that arrives; --ease-travel moves
+   * things already on screen. A hover is a colour change, a press answers in 90ms and lets go
+   * in 160, and only a rare screen (sign-in, setup, the first look at Today) takes its time.
+   */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-travel: cubic-bezier(0.45, 0, 0.1, 1);
+  --move-hover: 160ms ease;
+  --move-press: 160ms var(--ease-out);
+  --move-press-in: 90ms;
+  --move-nudge: 260ms var(--ease-out);
+  --move-page: 400ms var(--ease-out);
+  --move-sheet: 480ms var(--ease-out);
+  --move-leave: 180ms var(--ease-out);
+  --move-enter: 700ms var(--ease-out);
+  --move-draw: 1100ms var(--ease-out);
+  --enter-step: 60ms;
+}
+
+@media (width < 48rem) {
+  :root {
+    --tile-pad: 1.125rem;
+  }
+}
+
+@media (width < 22rem) {
+  :root {
+    --tile-pad: 0.875rem;
+  }
+}
+
+/* More contrast asked for: plain edges instead of glass, and darker lines. */
+@media (prefers-contrast: more) {
+  :root {
+    --hue-activity: light-dark(#b84f00, #ff9f0a);
+    --hue-strength: light-dark(#0062c4, #409cff);
+    --hue-recovery: light-dark(#0f7a3c, #30d158);
+    --hue-heart: light-dark(#c4123a, #ff5c7c);
+    --hue-sleep-pale: var(--hue-sleep);
+    --hue-activity-pale: var(--hue-activity);
+    --hue-strength-pale: var(--hue-strength);
+    --hue-recovery-pale: var(--hue-recovery);
+    --hue-heart-pale: var(--hue-heart);
+    --glass-edge: inset 0 0 0 1px var(--ui-line);
+    --glass-control: 0 0 0 1px var(--ui-line-2);
+    --glass-filled: 0 0 0 1px var(--ui-line-2);
+    --glass-over: 0 0 0 1px var(--ui-line-2);
+  }
 }

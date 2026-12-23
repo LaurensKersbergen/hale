@@ -12,7 +12,7 @@ What a person does not need right now is not shown. It is reachable, one step aw
 | File | Holds |
 | --- | --- |
 | `public/tokens.css` | The tokens of the shared kit, copied as they are. Never edit it here. |
-| `public/brand.css` | Olna's own values: grey hue, accent, sidebar, corner radius, font. **Change the brand here and nowhere else.** |
+| `public/brand.css` | Olna's own values: grey hue, accent, corner radius, font, the material of tiles and controls, the colour of each pillar, motion. **Change the brand here and nowhere else.** |
 | `public/style.css` | Every component, built from the tokens. |
 | `public/ui.js` | Elements (`h`), icons, buttons that show progress, copy, dialogs, toasts, command menu, shortcuts. |
 | `public/core.js` | State, the one `api`, formatters, names, the page frame, rows. |
@@ -25,21 +25,25 @@ What a person does not need right now is not shown. It is reachable, one step aw
 The tokens come from the shared kit. To take a newer version, copy the kit's `tokens.css`
 over ours. Rules in `style.css` use tokens only: no raw colour, no pixel radius.
 
+The material and the motion follow the owner's site, laurenskersbergen.com. Olna keeps its own
+mark, accent, greys and contrast rules.
+
 For logos, illustrations and editorial examples, see the [Basie brand kit](basie-brand-kit/).
 Its `--basie-*` tokens are separate from the shared `--ui-*` tokens used by the app.
 
 | Group | Tokens | Use |
 | --- | --- | --- |
-| Surfaces | `--ui-bg`, `--ui-surface`, `--ui-popover`, `--ui-fill`, `--ui-sidebar` | page, lists and fields, dialogs and toasts, wells, sidebar |
+| Surfaces | `--ui-bg`, `--tile`, `--raised`, `--ui-surface`, `--ui-popover` | page and sidebar, tiles, controls on a tile, fields, dialogs and toasts |
+| Glass | `--glass-edge`, `--glass-control`, `--glass-filled`, `--glass-over` | the edge of a tile, of a control, of a filled button, of what floats |
 | States | `--ui-hover`, `--ui-selected`, `--ui-scrim` | hover, the open row, behind a dialog |
 | Text | `--ui-ink`, `--ui-ink-2` | two tiers. `--ui-ink-3` is too light for text and is not used for it |
-| Lines | `--ui-line`, `--ui-line-2` | hairlines between rows and around lists |
-| Buttons | `--ui-strong`, `--ui-on-strong`, `--ui-raised`, `--ui-shadow-control` | the filled button is near black (near white in dark); the plain button is raised |
+| Lines | `--ui-line`, `--ui-line-2` | hairlines between rows, inside a tile only |
+| Buttons | `--ui-strong`, `--ui-on-strong`, `--raised`, `--glass-light` | the filled button is near black (near white in dark); the plain button is raised |
 | Accent | `--ui-accent`, `--ui-on-accent` | links, focus, the switch, a ticked box. Never a large fill |
 | Status | `--ui-danger`, `--ui-warn`, `--ui-success` with `-tint` | only for their meaning |
-| Kinds | `--ui-vivid-*` | chart lines after the first two |
-| Shape | `--ui-radius-control`, `-card`, `-small`, `-inner`, `-tiny` | all from `--brand-radius` |
-| Motion | `--ui-duration-fast` 120ms, `-base` 180ms, `-slow` 260ms, `--ui-ease` | never a number of milliseconds in a rule |
+| Kinds | `--hue-*`, `--hue-*-pale`, `--ui-vivid-*` | the vivid colour of each kind, the same on Today and in the chart, and the pale end a bar starts from; chart lines after the first two |
+| Shape | `--tile-radius`, `--field-radius`, `--row-radius`, `--ui-radius-*` | tiles and dialogs, large fields, rows and small fields, controls |
+| Motion | `--move-hover`, `-press`, `-nudge`, `-page`, `-sheet`, `-leave`, `-enter`, `-draw`, `--ease-out`, `--ease-travel` | see Motion |
 
 `style.css` adds a few values of its own at the top: control heights (40px, 32px), text sizes
 (14px, 13px), one spacing scale (`--space-1` to `--space-7`), `--field-edge` (the border of a
@@ -49,11 +53,13 @@ second-tier text and every line.
 Light and dark are equals and follow the system. There is no switch of our own.
 
 **Type**: the brand font, a variable file, preloaded, `font-display: swap`. Sizes are in rem.
-Weights 400, 500, 600. Numbers that change or line up use tabular figures. Keys and codes
+Weights 400 and 500; 600 is for a measured value. Larger type is set a little tighter. Numbers that change or line up use tabular figures. Keys and codes
 use the system monospace.
 
 **Contrast** is measured on the rendered pages, not guessed: text at least 4.5:1, field
-borders, marks and chart lines at least 3:1, in light, dark and both with more contrast.
+borders and marks at least 3:1, in light, dark and both with more contrast. The vivid lines of
+the charts are the exception: they are the site's own colours, so every value they show is also
+there in words, and under `prefers-contrast: more` they turn to darker ones at 3:1 or more.
 Measure again after changing a colour.
 
 ## Navigation
@@ -80,18 +86,38 @@ Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text
 - **One field** `arrowField(input, label, action)`: for a step that asks one thing. The label is
   the placeholder and the name for a screen reader; the arrow inside the field sends it. The
   line under it holds the error and one way out, so nothing moves when something is wrong.
-- **Lists** `.list` of `row(main, ...controls)`: one bordered group, hairlines between rows,
-  the control at the end. A row that opens something is one button (`.row-press`).
-- **Marks** `.status`, `.badge`: a shape and a word. Full dot is good, ring is attention,
+- **Tile**: a soft grey block with a glass edge and no border (lists, pillars, the chart).
+  Whitespace sets tiles apart, 8px between tiles that belong together.
+- **Lists** `.list` of `row(main, ...controls)`: one tile, hairlines between rows from the text
+  to the control, the control at the end. A row that opens something is one button (`.row-press`).
+- **Marks** `.badge`: a shape and a word. Full dot is good, ring is attention,
   square is bad. Colour is never the only cue.
 - **Advanced** `more(label, ...body)`: a closed `details` that names what it holds.
-- **Parts** `.segmented`: links for parts of a page, buttons for a range.
-- **Copy** `copyButton`, `copyField`: says "Copied" in place for a moment.
+- **Parts** `.segmented`: links for parts of a page, buttons for a range. The mark slides from
+  the old choice to the new one (`slideMarks`).
+- **Copy** `copyButton`, `copyField`: says "Copied" in place for a moment. The two words share
+  one place (`.swap`), so the button keeps its width.
 - **Skeleton** `lazy(load, build)`: grey rows while a part loads, then the content, or the
   error with "Try again". Never a blank area, never the word "Loading" alone.
 - **Empty state** `.empty`: one line about what goes here, and one button for the next step.
-- **Chart**: one line per source, each with its own dash. The newest value is the headline;
-  under the pointer it becomes the value there. The same values are in a table on request.
+- **Charts**: one number, one chart, and nothing under it. A second chart, a row of statistics, a
+  caption about the data or a ring that repeats the number does not go in, however useful it looks.
+  Charts are drawn in `chart.js`; the sums behind them are in `trend.js` and have tests.
+  - The form follows the reading. What adds up over a day (steps, minutes) is a bar from zero.
+    What goes up and down (heart rate, weight) is a line on an axis that fits it. A night is a
+    bar on a clock.
+  - The number is the newest value. Under a pointer, a finger or the arrow keys it becomes the
+    value there.
+  - One thing to hold it against, named once beside the number: the soft band of what was usual, or
+    the dotted average where there is no band. Never both. The band is the average of the 30 days
+    before each day (12 weeks in a year), one standard deviation either side.
+  - A day that is still going on does not count in an average.
+  - A screen reader gets every value in a table, and hears usual, above or below for each one,
+    never good or bad.
+  - With two sources, "Compare sources" gives each its own line, colour and dash.
+- **Pillar tiles** on Today: a name, a number with its target and one line. No verdict: Focus says
+  in words what to do. They open their own chart: `#/data/hrv` is the Data page on that kind.
+  Recovery shows HRV, or resting heart rate when that is what moved.
 
 Names of kinds of readings come from `metricName`, names of sources from `providerName`,
 both in `core.js`. The server keeps its own codes; only the page's display is mapped.
@@ -150,10 +176,20 @@ off in the list. Everything a key does can also be done with a visible control.
 
 ## Motion
 
-Short and for a reason: a dialog or sheet arriving, a toast, a page or step the person asked for,
-the tick when a phone is paired,
-the numbers of Today settling the first time, a chart drawing in once. Nothing moves on a
-redraw because data changed, on typing, or on things done all day. All of it is off under
+What arrives eases out on a long, soft stop (`--ease-out`). What is already on screen and goes
+somewhere else travels (`--ease-travel`). The rarer the moment, the more time it gets.
+
+| Moment | Motion |
+| --- | --- |
+| Hover | colour only, 160ms. An arrow leans 2px the way it points |
+| Press | shrinks to 97% within 90ms, lets go in 160ms. A row on a tile darkens at once |
+| A page someone pressed for | its parts rise 8px, 400ms, 40ms apart. Going to another part of the same page moves only that part |
+| A page opened with a key, the command menu | nothing: it is there at once |
+| Dialog, sheet, toast | arrive in 180 to 480ms, leave in 180ms |
+| A step of a flow, the first look at Today | out of a soft blur, 700ms, 60ms apart. Lines are drawn once |
+| The tick when a phone is paired | a spring, once |
+
+Nothing moves on a redraw because data changed, or on typing. All of it is off under
 `prefers-reduced-motion`. Nothing blocks input while it plays.
 
 ## What never appears

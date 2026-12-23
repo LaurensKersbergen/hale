@@ -1,6 +1,7 @@
-import { lineChart, timeOf } from './chart.js';
-import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
-import { h, icon, busy, copyField, openDialog, ask, confirmAction, tell, toast } from './ui.js';
+import { nightsChart, timeOf, trendChart } from './chart.js';
+import { DAY, byWeek, mean, placeIn, usual, weekOf } from './trend.js';
+import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, hm, shiftDay, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
+import { h, icon, busy, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
 
 // The parts of the page that show what the server holds beyond the daily briefing: readings,
 // sources and deliveries, which source counts, the profile, keeping and leaving, Fitbit, the
@@ -15,42 +16,216 @@ const parts = (label, base, current, list) => h('nav', { cls: 'segmented', 'aria
 // -------------------------------------------------------------------- data
 
 const RANGES = [
-  { days: 7, label: '7 days', bucket: 'hour' },
-  { days: 30, label: '30 days', bucket: 'day' },
-  { days: 90, label: '90 days', bucket: 'day' },
-  { days: 365, label: 'A year', bucket: 'week' },
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+  { days: 365, label: 'A year', week: true },
 ];
+// The colour a kind of reading is drawn in: the one its pillar has on Today. Heart rate
+// variability is recovery there; what belongs to no pillar keeps the accent.
+const KINDS = { sleep: 'sleep', activity: 'activity', fitness: 'activity', running: 'activity', cycling: 'activity', heart: 'heart' };
+const kindOf = (type) => (type.code.startsWith('hrv') ? 'recovery' : KINDS[type.category] || 'other');
 // What the person picked stays picked while the page redraws.
 const view = { code: null, days: 30, source: 'best' };
-const fmt = (v) => (v == null ? '' : num(v, Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2));
-// "2026-12-05 14:00" as "Dec 5, 14:00", and "2026-12-05" as "Dec 5".
-const whenText = (label, bucket) => {
-  const [day, time] = String(label).split(' ');
-  const text = new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(bucket === 'week' ? { year: 'numeric' } : {}) });
-  return `${bucket === 'week' ? 'week of ' : ''}${text}${time ? `, ${time}` : ''}`;
-};
+
+// Units as people write them, and how precisely each is worth reading.
+const UNIT_TEXT = { count: '', degC: '°C', 'kg/m2': '', index: '' };
+const unitText = (code, unit) => (code === 'steps' ? 'steps' : UNIT_TEXT[unit] ?? unit);
+const WHOLE = new Set(['count', 'bpm', 'ms', 'min', 'kcal', 'W', 'rpm', 'mg', 'ml', 'mmHg', 'm', 'dB']);
+const digitsOf = (unit, v) => (WHOLE.has(unit) && (Math.abs(v) >= 10 || Number.isInteger(v)) ? 0 : Math.abs(v) < 1 && v !== 0 ? 2 : 1);
+const writer = (unit) => (v) => (v == null ? '–' : num(v, digitsOf(unit, v)));
+// A value is held against its range as both are written, so "78.0" is never below "78.0–78.4".
+const placeAs = (round, v, range) => (range?.lo == null || v == null ? null : placeIn(round(v), { lo: round(range.lo), hi: round(range.hi) }));
+
+const today = () => state.briefing.date;
+// A moment as the words above a chart: "Today", "Dec 5", "Dec 5, 14:00", "Week of Dec 5".
+function momentText(t, step) {
+  const label = new Date(t).toISOString();
+  const day = new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  if (step === 7 * DAY) return `Week of ${day}`;
+  if (step < DAY) return `${label.slice(0, 10) === today() ? 'Today' : day}, ${label.slice(11, 16)}`;
+  return label.slice(0, 10) === today() ? 'Today' : `${new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' })}, ${day}`;
+}
+
+const PLACE_SAID = { in: 'In your usual range', above: 'Above your usual range', below: 'Below your usual range' };
+
+// The line above a chart: the value and its moment. At the other side the one thing to hold it
+// against, with a piece of how that looks in the chart: `against` is [mark, word, value].
+const headline = (el, { value, unit, when, against }) =>
+  el.replaceChildren(
+    h('div', {}, h('div', { cls: 'chart-value' }, h('strong', {}, value), unit && h('span', {}, unit)), h('div', { cls: 'chart-when' }, when)),
+    against ? h('div', { cls: 'chart-when chart-against' }, against[0] && h('span', { cls: `sign is-${against[0]}`, 'aria-hidden': 'true' }), against[1], ' ', h('b', {}, against[2])) : '',
+  );
+
 // The chart draws itself in once per visit to the page, not on every change of range.
 let chartSeen = false;
 
-function dataBody(types) {
+// Puts a drawing in a box and draws it again when the box gets another width.
+function fitted(cls, draw) {
+  const host = h('div', { cls });
+  let width = 0;
+  const paint = (first) => {
+    width = host.clientWidth;
+    host.replaceChildren(draw(Math.max(260, Math.floor(width) || 640), first));
+  };
+  const watcher = new ResizeObserver(() => Math.abs(host.clientWidth - width) >= 4 && paint(false));
+  addCleanup(() => watcher.disconnect());
+  // Drawn once it is on the page, when its width is known.
+  return { host, start: () => (paint(true), watcher.observe(host)) };
+}
+
+// Every value for whoever cannot see the chart. On screen the chart itself gives them, day by day.
+const valuesTable = (name, heads, rows) =>
+  h('div', { cls: 'visually-hidden' }, h('table', { cls: 'values' }, h('caption', {}, name),
+    h('thead', {}, h('tr', {}, heads.map((text) => h('th', { scope: 'col' }, text)))),
+    h('tbody', {}, rows.map(([first, ...rest]) => h('tr', {}, h('th', { scope: 'row' }, first), rest.map((text) => h('td', {}, text)))))));
+const dayCell = (t, step) => (step < DAY ? momentText(t, step) : new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(step === 7 * DAY ? { year: 'numeric' } : {}) }));
+
+// One kind of reading: what to draw, from the days the server gives.
+async function readingChart(type, range, animate) {
+  const end = timeOf(today());
+  const perDay = type.readings / Math.max(1, (timeOf(type.last_day) - timeOf(type.first_day)) / DAY + 1);
+  const adds = type.agg === 'sum';
+  // Hours only for what is measured all day long, like heart rate. The rest has a value a day.
+  const hourly = range.days === 7 && !adds && perDay >= 12;
+  const step = hourly ? 3600000 : range.week ? 7 * DAY : DAY;
+  const every = view.source === 'all';
+  const ask = (days) => api(`/api/readings?metrics=${encodeURIComponent(type.code)}&days=${days}&bucket=${hourly ? 'hour' : 'day'}&source=${view.source}`);
+  // Older days are only there to know what was usual, so without them the chart still works.
+  const extra = hourly || every ? 0 : range.week ? 84 : 67;
+  const data = await ask(range.days + extra).catch((err) => (extra ? ask(range.days) : Promise.reject(err)));
+  const [timeCol, ...cols] = data.columns;
+  const days = cols.map((c) => data.rows.map((r) => ({ t: timeOf(r[timeCol]), v: typeof r[c] === 'number' ? r[c] : null })));
+  const start = end - (range.days - 1) * DAY;
+  const all = days.map((points) => (range.week ? byWeek(points, type.agg) : points));
+  const since = range.week ? weekOf(start) : start;
+  const inRange = (p) => p.t >= since;
+  const series = all.map((points, i) => ({ name: cols[i].includes('@') ? providerName(cols[i].split('@')[1]) : metricName(type.code), points: points.filter(inRange) }));
+  if (!series.some((s) => s.points.some((p) => p.v != null))) return null;
+
+  const unit = data.units?.[type.code] || type.unit || '';
+  const write = writer(unit);
+  const placed = (i) => placeAs((v) => Number(v.toFixed(digitsOf(unit, v))), points[i].v, band[i]);
+  const single = series.length === 1;
+  const shown = unitText(type.code, unit) + (adds && range.week ? `${unitText(type.code, unit) ? ' ' : ''}a day` : '');
+  const bars = adds && single;
+  const name = metricName(type.code);
+  // A day that is still going on has not added up yet, so it does not count in an average.
+  const settled = (points) => points.filter((p) => p.v != null && !(adds && p.t === end));
+  const points = series[0].points;
+  const counted = settled(points).length ? settled(points) : points.filter((p) => p.v != null);
+  const counting = series.flatMap((s) => settled(s.points).map((p) => p.v));
+  const values = counting.length ? counting : series.flatMap((s) => s.points.map((p) => p.v)).filter((v) => v != null);
+  const band = single && !hourly && !bars ? usual(all[0], range.week ? { span: 84 * DAY, least: 4 } : {}).filter(inRange) : [];
+  // One thing to hold the readings against: what was usual, or the average where that is not known.
+  const average = single && counted.length > 2 && !band.some((b) => b.lo != null) ? mean(counted.map((p) => p.v)) : null;
+  const rangeText = (b) => `${write(b.lo)}–${write(b.hi)}${shown ? ` ${shown}` : ''}`;
+  const last = points.findLastIndex((_, i) => series.some((s) => s.points[i]?.v != null));
+  const still = (t) => (adds && !range.week && t === end ? 'Today so far' : momentText(t, step));
+
+  const stat = h('div', { cls: 'chart-stat', 'aria-live': 'off' });
+  const say = (chosen) => {
+    const i = chosen ?? last;
+    const t = points[i].t;
+    const when = still(t);
+    const against = band[i]?.lo != null ? ['band', 'Usual', `${write(band[i].lo)}–${write(band[i].hi)}`] : average != null && ['average', 'Average', write(average)];
+    if (single) return headline(stat, { value: write(points[i].v), unit: shown, when, against });
+    stat.replaceChildren(h('div', {},
+      h('div', { cls: 'chart-values' }, series.map((s, n) => h('span', { cls: 'chart-value' }, h('span', { cls: `swatch s${n % 6}`, 'aria-hidden': 'true' }), h('strong', {}, write(s.points[i].v)), h('span', {}, s.name)))),
+      h('div', { cls: 'chart-when' }, `${when}${shown ? ` · ${shown}` : ''}`)));
+  };
+  const words = (i) => {
+    const place = single && placed(i);
+    return `${still(points[i].t)}: ${series.map((s) => `${single ? '' : `${s.name} `}${write(s.points[i].v)} ${shown}`).join(', ')}${place ? `. ${PLACE_SAID[place]}, ${rangeText(band[i])}` : ''}`;
+  };
+  const by = hourly ? 'hour' : range.week ? 'week' : 'day';
+  const [low, high] = [Math.min(...values), Math.max(...values)];
+  const label = `${name}, last ${range.label.toLowerCase().replace(/^a /, '')}, one value per ${by}. Lowest ${write(low)}, highest ${write(high)} ${shown}. Go through the values with the arrow keys; the same values are in the table that follows.`;
+  say(null);
+  const first = Math.max(since, Math.min(range.week ? weekOf(timeOf(type.first_day)) : timeOf(type.first_day), points[0].t));
+  const chart = fitted('chart-host', (width, fresh) => trendChart({
+    series, form: bars ? 'bars' : 'line', from: first, to: hourly ? points.at(-1).t : range.week ? weekOf(end) : end, step, band, average, width, label, say: words, animate: fresh && animate, onPoint: say,
+  }));
+  return {
+    stat,
+    chart,
+    capped: data.capped && data.total_rows,
+    table: valuesTable(`${name} by ${by}${shown ? `, in ${shown}` : ''}`, [{ hour: 'Hour', week: 'Week of', day: 'Day' }[by], ...series.map((s) => s.name)],
+      points.map((p, i) => [dayCell(p.t, step), ...series.map((s) => write(s.points[i].v))])),
+  };
+}
+
+// Sleep is a night, not a number: when it began and when it ended.
+async function sleepChart(type, range, animate) {
+  const end = timeOf(today());
+  const { nights } = await api(`/api/sleep?days=${range.days + 67}`);
+  const minutes = (stamp, t) => (timeOf(stamp) - t) / 60000;
+  const all = nights.filter((n) => n.sleep_min != null && n.onset_at && n.wake_at).map((n) => ({ ...n, t: timeOf(n.day) })).map((n) => ({ ...n, onset: minutes(n.onset_at, n.t), wake: minutes(n.wake_at, n.t) }));
+  const since = range.week ? weekOf(end - (range.days - 1) * DAY) : end - (range.days - 1) * DAY;
+  const asleep = all.map((n) => ({ t: n.t, v: n.sleep_min }));
+  const inRange = all.filter((n) => n.t >= since);
+  if (!inRange.length) return null;
+  const col = (key) => byWeek(all.map((n) => ({ t: n.t, v: n[key] })), 'avg');
+  const weekly = range.week && { asleep: col('sleep_min'), onset: col('onset'), wake: col('wake') };
+  const shown = range.week ? weekly.asleep.map((p, i) => ({ t: p.t, sleep_min: p.v, onset: weekly.onset[i].v, wake: weekly.wake[i].v })).filter((n) => n.t >= since) : inRange;
+  const ranges = usual(range.week ? weekly.asleep : asleep, range.week ? { span: 84 * DAY, least: 4 } : {}).filter((b) => b.t >= since);
+  const step = range.week ? 7 * DAY : DAY;
+  const clock = (m) => new Date(Math.round(m) * 60000 + 40 * DAY).toISOString().slice(11, 16);
+  const night = (t) => (range.week ? momentText(t, step) : t === end ? 'Last night' : momentText(t, step));
+  const stat = h('div', { cls: 'chart-stat', 'aria-live': 'off' });
+  const say = (chosen) => {
+    const n = shown[chosen ?? shown.length - 1];
+    const b = ranges[chosen ?? shown.length - 1];
+    headline(stat, { value: hm(n.sleep_min), unit: range.week ? 'a night' : 'asleep', when: `${night(n.t)} · ${clock(n.onset)}–${clock(n.wake)}`, against: b?.lo != null && [null, 'Usual', `${hm(b.lo)}–${hm(b.hi)}`] });
+  };
+  say(null);
+  const hours = shown.map((n) => n.sleep_min);
+  const words = (i) => {
+    const place = placeAs(Math.round, shown[i].sleep_min, ranges[i]);
+    return `${night(shown[i].t)}: ${hm(shown[i].sleep_min)} asleep, from ${clock(shown[i].onset)} to ${clock(shown[i].wake)}${place ? `. ${PLACE_SAID[place]}, ${hm(ranges[i].lo)}–${hm(ranges[i].hi)}` : ''}`;
+  };
+  const label = `Sleep, last ${range.label.toLowerCase().replace(/^a /, '')}, one bar per ${range.week ? 'week' : 'night'}, from falling asleep to waking up. Lowest ${hm(Math.min(...hours))}, highest ${hm(Math.max(...hours))}. Go through the nights with the arrow keys; the same values are in the table that follows.`;
+  const from = Math.max(since, range.week ? weekOf(all[0].t) : all[0].t);
+  const chart = fitted('chart-host', (width, fresh) => nightsChart({ nights: shown, from, to: range.week ? weekOf(end) : end, step, width, label, say: words, animate: fresh && animate, onPoint: say }));
+  return {
+    stat,
+    chart,
+    table: valuesTable(`Sleep by ${range.week ? 'week' : 'night'}`, [range.week ? 'Week of' : 'Day', 'Asleep', 'Fell asleep', 'Woke up'], shown.map((n) => [dayCell(n.t, step), hm(n.sleep_min), clock(n.onset), clock(n.wake)])),
+  };
+}
+
+function dataBody(types, asked) {
   if (!types.length) {
     return h('div', { cls: 'empty' }, h('span', { cls: 'empty-mark' }, icon('data', 20)), h('h2', {}, 'No readings yet'), h('a', { cls: 'btn', href: '#/connections' }, 'Connect a source'));
   }
+  if (asked && types.some((t) => t.code === asked)) view.code = asked;
   if (!types.some((t) => t.code === view.code)) view.code = (types.find((t) => t.code === 'heart_rate') || types[0]).code;
 
-  const area = h('div', { cls: 'chart-area', 'aria-live': 'polite' });
+  const area = h('div', { cls: 'chart-area' });
   const kind = h('select', { name: 'kind', cls: 'select-title', 'aria-label': 'Kind of reading' });
   const groups = new Map();
   for (const t of types) groups.set(t.category || 'other', [...(groups.get(t.category || 'other') || []), t]);
   for (const [cat, list] of groups) kind.append(h('optgroup', { label: groupName(cat) }, list.map((t) => h('option', { value: t.code }, metricName(t.code)))));
   kind.value = view.code;
   const typeNow = () => types.find((t) => t.code === view.code);
-  // Only a kind that two sources measured has anything to compare.
-  const syncSource = () => typeNow().providers.length > 1 || (view.source = 'best');
+  // Only a kind that two sources measured has anything to compare. A night has one source.
+  const compares = (type) => type.providers.length > 1 && type.code !== 'sleep';
+  const syncSource = () => compares(typeNow()) || (view.source = 'best');
   syncSource();
   const buttons = RANGES.map((r) => h('button', { cls: 'seg', type: 'button', 'aria-pressed': String(r.days === view.days), onclick: () => ((view.days = r.days), mark(), draw()) }, r.label));
-  const mark = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(RANGES[i].days === view.days)));
-  kind.addEventListener('change', () => ((view.code = kind.value), syncSource(), draw()));
+  const mark = () => {
+    // Where the mark is now, so it can slide from there.
+    slideMarks(true);
+    buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(RANGES[i].days === view.days)));
+    slideMarks();
+  };
+  kind.addEventListener('change', () => {
+    view.code = kind.value;
+    // The address names the kind, so a redraw and a bookmark show the same one.
+    history.replaceState(null, '', `#/data/${view.code}`);
+    syncSource();
+    draw();
+  });
 
   let ticket = 0;
   async function draw() {
@@ -60,9 +235,9 @@ function dataBody(types) {
     // What is on screen stays, dimmed, until the new values are here: no jump to an empty box.
     if (area.firstChild) area.classList.add('is-loading');
     else area.replaceChildren(h('div', { cls: 'skeleton skeleton-chart', role: 'status', 'aria-label': 'Loading' }));
-    let data;
+    let made;
     try {
-      data = await api(`/api/readings?metrics=${encodeURIComponent(view.code)}&days=${range.days}&bucket=${range.bucket}&source=${view.source}`);
+      made = await (type.code === 'sleep' ? sleepChart : readingChart)(type, range, !chartSeen);
     } catch (err) {
       if (mine === ticket) {
         area.classList.remove('is-loading');
@@ -72,61 +247,23 @@ function dataBody(types) {
     }
     if (mine !== ticket) return;
     area.classList.remove('is-loading');
-    const [timeCol, ...cols] = data.columns;
-    const unit = data.units?.[view.code] || type.unit || '';
-    const series = cols.map((c) => ({ name: c.includes('@') ? providerName(c.split('@')[1]) : 'Best source', col: c, points: data.rows.map((r) => ({ t: timeOf(r[timeCol]), v: typeof r[c] === 'number' ? r[c] : null })) }));
-    const values = series.flatMap((s) => s.points.map((p) => p.v)).filter((v) => v != null);
-    if (!values.length) {
+    area.dataset.kind = kindOf(type);
+    if (!made) {
       const longer = RANGES[RANGES.indexOf(range) + 1];
-      area.replaceChildren(h('div', { cls: 'empty empty-small' }, `No ${metricInText(view.code)} readings in the last ${range.label.toLowerCase()}.`, longer && h('button', { cls: 'btn btn-small', type: 'button', onclick: () => ((view.days = longer.days), mark(), draw()) }, `Show ${longer.label.toLowerCase()}`)));
+      area.replaceChildren(h('div', { cls: 'empty empty-small', role: 'status' }, `No ${metricInText(view.code)} readings in the last ${range.label.toLowerCase().replace(/^a /, '')}.`, longer && h('button', { cls: 'btn btn-small', type: 'button', onclick: () => ((view.days = longer.days), mark(), draw()) }, `Show ${longer.label.toLowerCase()}`)));
       return;
     }
-    const low = Math.min(...values);
-    const high = Math.max(...values);
-    const label = `${metricName(view.code)}, last ${range.label.toLowerCase()}, one value per ${range.bucket}. Lowest ${fmt(low)}, highest ${fmt(high)} ${unit}. The same values are in the table below.`;
-    // The newest value is the headline; under the pointer it becomes the value at that point.
-    const lastRow = [...data.rows].reverse().find((r) => series.some((s) => typeof r[s.col] === 'number'));
-    const stat = h('div', { cls: 'chart-stat' });
-    const say = (r) => {
-      const shown = series.filter((s) => typeof r[s.col] === 'number');
-      stat.replaceChildren(
-        h('div', { cls: 'chart-values' }, shown.map((s) => h('span', { cls: 'chart-value' }, series.length > 1 && h('span', { cls: `swatch s${series.indexOf(s) % 6}`, 'aria-hidden': 'true' }), h('strong', {}, fmt(r[s.col])), h('span', {}, series.length > 1 ? s.name : unit)))),
-        h('div', { cls: 'chart-when' }, r === lastRow ? `Newest, ${whenText(r[timeCol], range.bucket)}` : whenText(r[timeCol], range.bucket), series.length > 1 && unit ? ` · ${unit}` : ''),
-      );
-    };
-    say(lastRow);
-    const host = h('div', { cls: 'chart-host' });
-    const animate = !chartSeen;
     chartSeen = true;
-    const paint = (first) => host.replaceChildren(lineChart(h, { series, width: Math.max(280, Math.floor(host.clientWidth) || 640), bucket: range.bucket, label, animate: first && animate, onPoint: (i) => say(i == null ? lastRow : data.rows[i]) }));
-    let lastWidth = 0;
-    const watcher = new ResizeObserver(() => {
-      if (Math.abs(host.clientWidth - lastWidth) < 4) return;
-      lastWidth = host.clientWidth;
-      paint(false);
-    });
-    addCleanup(() => watcher.disconnect());
-
-    const table = h('table', { cls: 'values' },
-      h('caption', { cls: 'visually-hidden' }, `${metricName(view.code)} by ${range.bucket}${unit ? `, in ${unit}` : ''}`),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, range.bucket === 'hour' ? 'Hour' : range.bucket === 'week' ? 'Week of' : 'Day'), series.map((s) => h('th', { scope: 'col' }, series.length > 1 ? s.name : metricName(view.code))))),
-      h('tbody', {}, data.rows.map((r) => h('tr', {}, h('th', { scope: 'row' }, whenText(r[timeCol], range.bucket).replace(/^week of /, '')), series.map((s) => h('td', {}, typeof r[s.col] === 'number' ? fmt(r[s.col]) : '–'))))),
-    );
     area.replaceChildren(
       ...[
-        stat,
-        host,
-        h('div', { cls: 'chart-foot' },
-          h('p', { cls: 'chart-sum' }, `Lowest ${fmt(low)}, highest ${fmt(high)}${unit ? ` ${unit}` : ''} · ${plural(type.readings, 'reading')} from ${type.providers.map(providerName).join(', ') || 'no source'}`),
-          type.providers.length > 1 && h('button', { cls: 'btn btn-small btn-quiet', type: 'button', id: 'compare-sources', 'aria-pressed': String(view.source === 'all'), onclick: () => ((view.source = view.source === 'all' ? 'best' : 'all'), draw()) }, 'Compare sources'),
-        ),
-        data.capped && h('p', { cls: 'notice is-warn' }, `Only part of this range is shown (${num(data.total_rows)} rows). Choose a shorter range.`),
-        more('Values as a table', h('div', { cls: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': `${metricName(view.code)} values as a table` }, table)),
+        made.stat,
+        made.chart.host,
+        compares(type) && h('button', { cls: 'btn btn-small btn-quiet chart-compare', type: 'button', id: 'compare-sources', 'aria-pressed': String(view.source === 'all'), onclick: () => ((view.source = view.source === 'all' ? 'best' : 'all'), draw()) }, 'Compare sources'),
+        made.capped && h('p', { cls: 'notice is-warn' }, `Only part of this range is shown (${num(made.capped)} rows). Choose a shorter range.`),
+        made.table,
       ].filter(Boolean),
     );
-    paint(true);
-    lastWidth = host.clientWidth;
-    watcher.observe(host);
+    made.chart.start();
   }
   draw();
 
@@ -136,9 +273,10 @@ function dataBody(types) {
   );
 }
 
-export function renderData() {
+// `#/data/hrv` opens the page on that kind: the tiles on Today lead there.
+export function renderData(code) {
   chartSeen = false;
-  return page('data', pageHead('Data'), lazy(async () => (await api('/api/metric-types')).metrics, dataBody, 5));
+  return page('data', pageHead('Data'), lazy(async () => (await api('/api/metric-types')).metrics, (types) => dataBody(types, code), 5));
 }
 
 // ----------------------------------------------------------------- sources
