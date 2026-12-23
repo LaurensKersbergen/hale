@@ -110,8 +110,8 @@ test('two trackers that record the same night do not add up: one source is used 
     ['Ring', '27T04:45', '27T06:45', 'REM'],
   ];
   const phone = [['Sam’s iPhone', '26T23:00', '27T07:00', 'In bed']];
-  const watchOnly = { sleep_min: 400, sleep_deep_min: 60, sleep_rem_min: 90, sleep_core_min: 250, sleep_awake_min: 20, sleep_onset: -30, sleep_wake: 390 };
-  const ringOnly = { sleep_min: 440, sleep_deep_min: 70, sleep_rem_min: 120, sleep_core_min: 250, sleep_awake_min: 15, sleep_onset: -50, sleep_wake: 405 };
+  const watchOnly = { sleep_min: 400, sleep_night_min: 400, sleep_deep_min: 60, sleep_rem_min: 90, sleep_core_min: 250, sleep_awake_min: 20, sleep_onset: -30, sleep_wake: 390 };
+  const ringOnly = { sleep_min: 440, sleep_night_min: 440, sleep_deep_min: 70, sleep_rem_min: 120, sleep_core_min: 250, sleep_awake_min: 15, sleep_onset: -50, sleep_wake: 405 };
 
   assert.deepEqual(night(watch), watchOnly);
   assert.deepEqual(night(ring), ringOnly);
@@ -209,12 +209,13 @@ test('the briefing judges each pillar against the targets and picks the focus', 
   const cardio = b.pillars.find((p) => p.id === 'cardio');
   assert.deepEqual(cardio.parts, { aerobic: 'on_track', steps: 'attention', fitness: 'on_track' });
   assert.equal(status.cardio, 'attention');
-  assert.match(cardio.action, /^Cardio: \d+ steps to go today/);
-  assert.match(cardio.summary, /^\d+ exercise min in the last 7 days \(target 150\/week\), this week so far \d+; 7-day average \d+ steps\/day \(target 8000\), today so far \d+; VO2max [\d.]+ ml\/kg\/min \(\+[\d.]+% vs two to five months ago\)$/);
+  assert.match(cardio.action, /^Cardio: [\d,]+ steps to go today .*7-day average is [\d,]+ of 8,000\.$/);
+  assert.match(cardio.summary, /^\d+ exercise minutes in the last 7 days \(target 150 in 7 days\); 7-day average [\d,]+ steps a day \(target 8,000\), today so far [\d,]+; VO₂ max [\d.]+ ml\/kg\/min on 2026-\d\d-\d\d \(30-day average \+[\d.]+% vs two to five months ago\)$/);
   assert.doesNotMatch(b.text, /weight|body fat/i);
-  assert.ok(['attention', 'off_track'].includes(status.recovery));
+  assert.equal(status.recovery, 'attention');
   assert.ok(b.focus.length >= 1 && b.focus.length <= 2);
-  assert.match(b.focus[0], /^Sleep: 7-night average/);
+  assert.match(b.pillars[3].action, /^Recovery: last night's HRV was \d\d ms, below your usual \d\d–\d\d[.;].* Train as planned/);
+  assert.match(b.focus[0], /^Sleep: 7-day average is \dh\d\d of 7h\. /);
   assert.match(b.text, /FOCUS TODAY\n1\. /);
   assert.match(b.text, /\[ATTENTION\] Strength: 1 strength day in the last 7 days/);
 
@@ -250,7 +251,7 @@ test('days the phone has not reported on are not read as days without sleep, ste
   assert.match(later.text, /^Longevity briefing for Tue 2026-12-01 \(last sync 4 days ago\)\nWARNING: no data since Fri 2026-11-27\. The numbers below describe that day, not today\./);
   assert.doesNotMatch(later.text, /last night|today so far|this week|to go/);
   assert.match(later.text, /Sleep: night of 2026-11-27 /);
-  assert.match(later.text, /exercise min in the 7 days up to 2026-11-27 /);
+  assert.match(later.text, /exercise minutes in the 7 days up to 2026-11-27 /);
   assert.match(later.text, /strength day in the 7 days up to 2026-11-27 .*last session on record 7 days ago/);
 
   // The same evening, hours after the morning sync: the numbers are kept, with the time they stop.
@@ -268,7 +269,7 @@ test('days the phone has not reported on are not read as days without sleep, ste
   assert.equal(morning.pillars[1].facts.steps_avg_7d, fresh.pillars[1].facts.steps_avg_7d);
   assert.equal(morning.pillars[1].facts.steps_today, null);
   assert.equal(morning.focus.length, 2);
-  assert.match(morning.focus[1], /Strength: plan 1 strength session before the week ends \(2 days left incl\. today\); last one was 4 days ago\./);
+  assert.match(morning.pillars[2].action, /^Strength: plan 1 strength session\. 1 of 2 strength days in the 7 days up to 2026-11-27; the last one was 4 days ago\.$/);
   // Looking back at an earlier day is not affected by how long ago the phone synced.
   const past = buildBriefing(db, { date: '2026-11-20', now: synced / 1000 + 4 * 86400 });
   assert.equal(past.as_of, '2026-11-20');

@@ -2,6 +2,7 @@
 // confident answer to another question, in a size that fits in a conversation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { metric as kind } from '../public/metrics.js';
 import { createServer } from 'node:http';
 import { createApp, VERSION } from '../src/app.js';
 import { createAuth } from '../src/auth.js';
@@ -177,7 +178,7 @@ test('the day, week and month values the database adds up are the ones the readi
         for (const s of sent.filter((x) => x.metric === metric && x.provider === (source === 'fitbit' || !watchDays.has(x.day) ? 'fitbit' : 'garmin')).sort((a, b) => a.start.localeCompare(b.start))) (want[key(s.day)] ??= []).push(s.value);
         const got = readings(db, { metrics: [metric], bucket, source, days: 80 }).rows;
         assert.equal(got.length, Object.keys(want).length);
-        for (const r of got) assert.ok(Math.abs(r[metric] - add[agg](want[r[bucket]])) < 0.006, `${metric} ${bucket} ${source} ${r[bucket]}: ${r[metric]}`);
+        for (const r of got) assert.ok(Math.abs(r[metric] - add[agg](want[r[bucket]])) <= 0.5 * 10 ** -kind(metric, { agg }).exact + 1e-9, `${metric} ${bucket} ${source} ${r[bucket]}: ${r[metric]}`);
       }
     }
   }

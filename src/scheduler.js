@@ -23,7 +23,7 @@ export function upkeep(db, start = startJob, now = Date.now()) {
   pruneActivity(db, now);
   purgeForgotten(db, now / 1000);
   const started = [];
-  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('work out naps and core sleep in stored nights', napBackfillSteps(db)));
+  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('nights in stored readings', napBackfillSteps(db)));
   if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));
   return started;
 }

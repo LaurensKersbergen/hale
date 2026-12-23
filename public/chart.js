@@ -42,7 +42,8 @@ const fade = (id, extra = {}) =>
 //   at          the x of every value, in order
 //   say(i)      the words for value i, for a screen reader
 //   onPoint(i)  value i is chosen, or null when nothing is
-function frame({ width, height, pad, y, ticks, tickText, dateMarks, average, label, at, say, onPoint, marks, defs, animate, line = true }) {
+//   onNewest    the number shown at rest is the newest value, not that of a week
+function frame({ width, height, pad, y, ticks, tickText, dateMarks, level, label, at, say, onPoint, marks, defs, animate, line = true, onNewest = false }) {
   const right = width - pad.r;
   const grid = ticks.map((v) => [
     h('line', { cls: 'grid', x1: 0, x2: right, y1: f(y(v)), y2: f(y(v)) }),
@@ -53,7 +54,7 @@ function frame({ width, height, pad, y, ticks, tickText, dateMarks, average, lab
     const anchor = d.x - half < 0 ? 'start' : d.x + half > width ? 'end' : 'middle';
     return h('text', { x: f(anchor === 'start' ? 0 : anchor === 'end' ? width : d.x), y: height - 5, 'text-anchor': anchor }, d.text);
   });
-  const middle = average != null && h('line', { cls: 'average', x1: 1, x2: right, y1: f(y(average)), y2: f(y(average)) });
+  const middle = level != null && h('line', { cls: 'average', x1: 1, x2: right, y1: f(y(level)), y2: f(y(level)) });
   const cursor = line && h('line', { cls: 'cursor', y1: pad.t - 6, y2: height - pad.b, visibility: 'hidden' });
   const svg = h('svg', { cls: `chart ${animate ? 'is-first' : ''}`, viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': label },
     h('defs', {}, defs), grid, axis, marks.under, cursor, middle, marks.over);
@@ -88,8 +89,10 @@ function frame({ width, height, pad, y, ticks, tickText, dateMarks, average, lab
   host.addEventListener('pointerdown', move);
   for (const end of ['pointerleave', 'pointercancel', 'blur']) host.addEventListener(end, () => choose(null));
   host.addEventListener('keydown', (e) => {
+    // Unless the newest value is what is shown at rest, the first arrow goes to that one.
     const from = chosen ?? at.length - 1;
-    const to = { ArrowLeft: from - 1, ArrowDown: from - 1, ArrowRight: from + 1, ArrowUp: from + 1, PageDown: from - 7, PageUp: from + 7, Home: 0, End: at.length - 1 }[e.key];
+    const one = chosen == null && !onNewest ? 0 : 1;
+    const to = { ArrowLeft: from - one, ArrowDown: from - one, ArrowRight: from + one, ArrowUp: from + one, PageDown: from - 7, PageUp: from + 7, Home: 0, End: at.length - 1 }[e.key];
     if (e.key === 'Escape' && chosen != null) {
       e.stopPropagation();
       return choose(null);
@@ -126,15 +129,17 @@ const barPath = (x, w, top, bottom) => {
 };
 
 // One kind of reading over time.
-//   series       [{ points: [{ t, v }] }], every series with a point for the same moments
+//   series       [{ points: [{ t, v }], trend }], every series with a point for the same moments; with
+//                a trend the line follows that and the points are dots around it
 //   form         'line' for what goes up and down, 'bars' for what adds up over a day
 //   from, to     the first and last moment of the range, also when nothing was measured then
 //   step         the time one value stands for
 //   band         what was usual at each moment: [{ t, lo, hi }]
-export function trendChart({ series, form, from, to, step, band = [], average, width, height = 232, label, say, animate, onPoint }) {
+//   level        one value to hold them against, a target or an average, as a dotted line
+export function trendChart({ series, form, from, to, step, band = [], level, width, height = 232, label, say, animate, onPoint, onNewest }) {
   const times = series[0].points.map((p) => p.t);
-  const values = series.flatMap((s) => s.points.map((p) => p.v)).filter((v) => v != null);
-  const edges = band.flatMap((b) => (b.lo == null ? [] : [b.lo, b.hi]));
+  const values = series.flatMap((s) => [...s.points, ...(s.trend || [])].map((p) => p.v)).filter((v) => v != null);
+  const edges = [...band.flatMap((b) => (b.lo == null ? [] : [b.lo, b.hi])), ...(level == null ? [] : [level])];
   const bars = form === 'bars';
   const low = Math.min(...values, ...edges);
   // Bars stand on zero. A line does not have to, but what cannot be negative is not drawn below it.
@@ -166,7 +171,7 @@ export function trendChart({ series, form, from, to, step, band = [], average, w
       const cls = SERIES_CLASSES[n % SERIES_CLASSES.length];
       const runs = strokes(s.points);
       const roomy = (right - pad.l) / Math.max(1, (to - from) / step) >= 8;
-      const dots = runs.flatMap((run) => (roomy || run.length === 1 ? run : [])).map((p) => h('circle', { cls: `dot ${cls}`, cx: f(x(p.t)), cy: f(y(p.v)), r: 2.5 }));
+      const dots = runs.flatMap((run) => (roomy || s.trend || run.length === 1 ? run : [])).map((p) => h('circle', { cls: `dot ${cls}`, cx: f(x(p.t)), cy: f(y(p.v)), r: s.trend && !roomy ? 1.5 : 2.5 }));
       // The newest value glows. Under the pointer the same dot goes to the value there.
       const newest = s.points.findLastIndex((p) => p.v != null);
       const now = h('g', { cls: `now ${cls}` }, h('circle', { cls: 'halo', r: 10 }), h('circle', { cls: 'dot-ring', r: 5.5 }));
@@ -177,12 +182,12 @@ export function trendChart({ series, form, from, to, step, band = [], average, w
       };
       put(newest);
       choosers.push((i) => put(i ?? newest));
-      const d = runs.filter((run) => run.length > 1).map((run) => `M${run.map((p) => `${f(x(p.t))} ${f(y(p.v))}`).join('L')}`).join('');
+      const d = (s.trend ? strokes(s.trend) : runs).filter((run) => run.length > 1).map((run) => `M${run.map((p) => `${f(x(p.t))} ${f(y(p.v))}`).join('L')}`).join('');
       over.push(h('path', { cls: `line ${cls}`, d: d || 'M0 0' }), dots, now);
     });
   }
   return frame({
-    width, height, pad, y, ticks, tickText: text, average, label, at, say, onPoint, animate, line: !bars,
+    width, height, pad, y, ticks, tickText: text, level, label, at, say, onPoint, onNewest, animate, line: !bars,
     dateMarks: dates(from, to, right, x),
     defs: [
       bars && fade(id, { gradientUnits: 'userSpaceOnUse', y1: f(y(0)), y2: f(pad.t) }),
@@ -200,7 +205,7 @@ const clock = (min) => `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)
 
 // Every night as a bar from falling asleep, at the top, to waking up, on a clock that runs down.
 //   nights  [{ t, onset, wake }] in minutes from midnight of the day of waking
-export function nightsChart({ nights, from, to, step, width, height = 252, label, say, animate, onPoint }) {
+export function nightsChart({ nights, from, to, step, width, height = 252, label, say, animate, onPoint, onNewest }) {
   const first = Math.min(...nights.map((n) => n.onset));
   const last = Math.max(...nights.map((n) => n.wake));
   const every = last - first > 900 ? 240 : 120;
@@ -218,7 +223,7 @@ export function nightsChart({ nights, from, to, step, width, height = 252, label
   const id = `chart-${++ids}`;
   const bars = nights.map((n) => h('rect', { cls: 'bar', x: f(x(n.t) - w / 2), y: f(y(n.onset)), width: f(w), height: f(Math.max(2, y(n.wake) - y(n.onset))), rx: f(Math.min(w / 2, 7)), fill: `url(#${id})` }));
   return frame({
-    width, height, pad, y, ticks, tickText: clock, label, at: nights.map((n) => x(n.t)), say, onPoint, animate, line: false,
+    width, height, pad, y, ticks, tickText: clock, label, at: nights.map((n) => x(n.t)), say, onPoint, onNewest, animate, line: false,
     dateMarks: dates(from, to, width - pad.r, x),
     // Pale as the night begins, deepening towards waking.
     defs: fade(id, { y1: 0, y2: 1 }),

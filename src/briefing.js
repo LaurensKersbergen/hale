@@ -1,4 +1,6 @@
+import { NIGHTS, hoursText, metric, metricInText, num, withUnit, writerFor } from '../public/metrics.js';
 import { getProfile } from './intensity.js';
+import { newestNight } from './nights.js';
 import { requestedDay, series, today as todayOf } from './query.js';
 import { addDays, dayDiff, hhmm, hm, localDay, weekdayIndex, weekdayName } from './time.js';
 
@@ -118,12 +120,19 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   briefing.text = renderText(briefing);
   return briefing;
 
+  function nightLabel(night) {
+    return night === day && !behind ? 'last night' : `night of ${night}`;
+  }
+
   function sleep() {
     const p = { id: 'sleep', name: 'Sleep' };
     const nights = vals('sleep_min', -6);
     if (nights.length === 0) return { ...p, status: 'no_data', summary: 'No sleep data in the last 7 nights.' };
     const avg = mean(nights.map((n) => n.value));
     const last = nights[nights.length - 1];
+    // Last night is the night. The average is all sleep of the week, the naps too.
+    const lastNight = vals('sleep_night_min', -6).find((r) => r.day === last.day)?.value ?? last.value;
+    const naps = nums('sleep_nap_min', -6).reduce((a, b) => a + b, 0);
     const lastDeep = vals('sleep_deep_min', -6).find((r) => r.day === last.day)?.value;
     const lastRem = vals('sleep_rem_min', -6).find((r) => r.day === last.day)?.value;
     const onsets = nums('sleep_onset', -6);
@@ -137,23 +146,23 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
 
     let action = null;
     if (avg < goal && wakes.length) {
-      action = `Sleep: 7-night average is ${hm(avg)} against a ${targets.sleep_hours}h target. Lights out by ${hhmm(mean(wakes) - goal - 15)} tonight to get ${targets.sleep_hours}h before your usual ${hhmm(mean(wakes))} wake-up.`;
+      action = `Sleep: 7-day average is ${hm(avg)} of ${hoursText(targets.sleep_hours)}. Lights out by ${hhmm(mean(wakes) - goal - 15)} tonight to get ${hoursText(targets.sleep_hours)} before your usual ${hhmm(mean(wakes))} wake-up.`;
     } else if (irregular) {
       action = `Sleep: duration is fine but bedtime varies by ±${Math.round(spread)} min. Go to bed within 30 min of ${hhmm(mean(onsets))} tonight.`;
     }
 
     const stages = lastDeep != null && lastRem != null && lastDeep + lastRem > 0 ? ` (deep ${hm(lastDeep)}, REM ${hm(lastRem)})` : '';
-    const lastLabel = last.day === day && !behind ? 'last night' : `night of ${last.day}`;
     return {
       ...p,
       status,
       summary:
-        `${lastLabel} ${hm(last.value)}${stages}; 7-night average ${hm(avg)} over ${plural(nights.length, 'night')} (target ≥${targets.sleep_hours}h)` +
+        `${nightLabel(last.day)} ${hm(lastNight)}${stages}; 7-day average ${hm(avg)} a night${naps ? ' with naps' : ''}${nights.length < 7 ? ` over ${plural(nights.length, 'night')}` : ''} (target ${hoursText(targets.sleep_hours)})` +
         (spread != null ? `; bedtime around ${hhmm(mean(onsets))} ±${Math.round(spread)} min` : ''),
       facts: {
-        last_night_min: round(last.value),
+        last_night_min: round(lastNight),
         last_night_date: last.day,
         avg_7d_min: round(avg),
+        naps_7d_min: round(naps),
         nights_with_data: nights.length,
         bedtime_avg: onsets.length ? hhmm(mean(onsets)) : null,
         wake_avg: wakes.length ? hhmm(mean(wakes)) : null,
@@ -169,7 +178,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const known = parts.filter((x) => x.status !== 'no_data');
     // Heart rate that cannot be judged yet is worth a line: it is one setting away from counting.
     const hint = parts[0].hint ?? null;
-    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: hint ?? 'No exercise minutes, steps or VO2max received yet.' };
+    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: hint ?? 'No exercise minutes, steps or VO₂ max received yet.' };
     const bySeverity = [...known].sort((a, b) => SEVERITY[a.status] - SEVERITY[b.status]);
     return {
       id: 'cardio',
@@ -190,7 +199,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const todaySteps = behind ? null : (nums('steps', 0)[0] ?? null);
     if (week.length === 0 && todaySteps == null) return { ...p, status: 'no_data', summary: 'No step data for the last 7 days.' };
     if (week.length === 0) {
-      return { ...p, status: 'info', summary: `today so far ${Math.round(todaySteps)} steps (target ${targets.steps}), the 7-day average starts after one full day`, facts: { steps_avg_7d: null, steps_today: round(todaySteps), steps_to_go_today: Math.max(0, Math.round(targets.steps - todaySteps)) }, action: null };
+      return { ...p, status: 'info', summary: `today so far ${num(todaySteps)} steps (target ${num(targets.steps)} a day), the 7-day average starts after one full day`, facts: { steps_avg_7d: null, steps_today: round(todaySteps), steps_to_go_today: Math.max(0, Math.round(targets.steps - todaySteps)) }, action: null };
     }
     const avg = mean(week);
     const status = avg >= targets.steps ? 'on_track' : avg >= targets.steps * 0.75 ? 'attention' : 'off_track';
@@ -198,11 +207,11 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     return {
       ...p,
       status,
-      summary: `7-day average ${Math.round(avg)} steps/day (target ${targets.steps})` + (todaySteps != null ? `, today so far ${Math.round(todaySteps)}` : ''),
+      summary: `7-day average ${num(avg)} steps a day (target ${num(targets.steps)})` + (todaySteps != null ? `, today so far ${num(todaySteps)}` : ''),
       facts: { steps_avg_7d: round(avg), steps_today: round(todaySteps), steps_to_go_today: togo },
       action:
         togo > 0
-          ? `Cardio: ${togo} steps to go today (about ${Math.ceil(togo / 100)} min of walking); 7-day average is ${Math.round(avg)}/${targets.steps}.`
+          ? `Cardio: ${num(togo)} steps to go today (about ${Math.ceil(togo / 100)} min of walking). 7-day average is ${num(avg)} of ${num(targets.steps)}.`
           : null,
     };
   }
@@ -229,16 +238,19 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       };
     }
     const minutes = fromHeart ? 'intensity_min' : 'exercise_min';
-    const what = fromHeart ? 'active min (from heart rate)' : 'exercise min';
+    const what = fromHeart ? 'exercise minutes (counted from heart rate)' : 'exercise minutes';
     const goal = targets.aerobic_min_week;
     const rolling = nums(minutes, -6).reduce((a, b) => a + b, 0);
     const wtd = nums(minutes, monday, 0, asked).reduce((a, b) => a + b, 0);
     const status = rolling >= goal ? 'on_track' : rolling >= goal * 0.6 ? 'attention' : 'off_track';
     const remaining = Math.max(0, Math.round(goal - wtd));
+    // One count everywhere: the target is held against the last seven days, so what is left is too.
+    // The calendar week stays in the facts, for whoever asks about it.
+    const short = goal - Math.round(rolling);
     return {
       ...p,
       status,
-      summary: `${Math.round(rolling)} ${what} in ${last7} (target ${goal}/week)` + (stopped ? '' : `, this week so far ${Math.round(wtd)}`),
+      summary: `${num(rolling)} ${what} in ${last7} (target ${num(goal)} in 7 days)`,
       facts: {
         exercise_min_7d: round(rolling),
         exercise_min_this_week: round(wtd),
@@ -247,8 +259,8 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
         ...(fromHeart ? { exercise_min_from: 'heart_rate' } : {}),
       },
       action:
-        remaining > 0
-          ? `Cardio: ${remaining} exercise min to go this week (${plural(daysLeft, 'day')} left incl. today, about ${Math.ceil(remaining / daysLeft)} min/day).`
+        short > 0
+          ? `Cardio: ${num(short)} exercise minutes to go. ${num(rolling)} of ${num(goal)} in ${last7}.`
           : null,
     };
   }
@@ -271,13 +283,13 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       ...p,
       status,
       summary:
-        `${plural(rolling, 'strength day')} in ${last7} (target ${goal}/week)` +
+        `${plural(rolling, 'strength day')} in ${last7} (target ${goal} in 7 days)` +
         (since == null ? '; no strength session on record' : since === 0 ? '; trained today' : `; last session ${stopped ? 'on record ' : ''}${plural(since, 'day')} ago`),
       facts: { last_7d_days: rolling, week_to_date_days: wtd, days_since_last: since, remaining_this_week: remaining },
       action:
-        remaining > 0
-          ? `Strength: plan ${plural(remaining, 'strength session')} before the week ends (${plural(daysLeft, 'day')} left incl. today)` +
-            (since != null && since > 0 ? `; last one was ${plural(since, 'day')} ago.` : '.')
+        rolling < goal
+          ? `Strength: plan ${plural(goal - rolling, 'strength session')}. ${rolling} of ${plural(goal, 'strength day')} in ${last7}` +
+            (since != null && since > 0 ? `; the last one was ${plural(since, 'day')} ago.` : '.')
           : null,
     };
   }
@@ -285,27 +297,31 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   function fitness() {
     const p = { id: 'fitness' };
     const recent = vals('vo2max', -179);
-    if (recent.length === 0) return { ...p, status: 'no_data', summary: 'No VO2max estimate in the last 180 days.' };
+    if (recent.length === 0) return { ...p, status: 'no_data', summary: 'No VO₂ max estimate in the last 180 days.' };
     const latest = recent[recent.length - 1];
+    const measured = latest.day === day ? '' : ` on ${latest.day}`;
     const now30 = mean(nums('vo2max', -29));
     const before = mean(nums('vo2max', -149, -60));
     if (now30 == null || before == null) {
-      return { ...p, status: 'info', summary: `VO2max ${latest.value.toFixed(1)} ml/kg/min, no trend yet`, facts: { vo2max: round(latest.value, 1), vo2max_measured: latest.day, vo2max_change_pct: null } };
+      return { ...p, status: 'info', summary: `VO₂ max ${latest.value.toFixed(1)} ml/kg/min${measured}, no trend yet`, facts: { vo2max: round(latest.value, 1), vo2max_measured: latest.day, vo2max_change_pct: null } };
     }
     const pct = ((now30 - before) / before) * 100;
     const status = pct >= -3 ? 'on_track' : pct >= -7 ? 'attention' : 'off_track';
     return {
       ...p,
       status,
-      summary: `VO2max ${latest.value.toFixed(1)} ml/kg/min (${signed(pct, 1)}% vs two to five months ago)`,
+      summary: `VO₂ max ${latest.value.toFixed(1)} ml/kg/min${measured} (30-day average ${signed(pct, 1)}% vs two to five months ago)`,
       facts: { vo2max: round(latest.value, 1), vo2max_measured: latest.day, vo2max_avg_30d: round(now30, 1), vo2max_avg_2_to_5_months_ago: round(before, 1), vo2max_change_pct: round(pct, 1) },
       action:
         status === 'on_track'
           ? null
-          : `Cardio: VO2max is down ${Math.abs(pct).toFixed(1)}% versus two to five months ago. Protect one hard interval session and two easy aerobic sessions each week.`,
+          : `Cardio: VO₂ max is down ${Math.abs(pct).toFixed(1)}% versus two to five months ago. Protect one hard interval session and two easy aerobic sessions each week.`,
     };
   }
 
+  // The body in the morning: HRV and resting heart rate as measured during last night's sleep,
+  // against the person's own last 60 days. Without a night to go by (a watch that is off at night)
+  // the average of seven days is held against that baseline instead.
   function recovery() {
     const p = { id: 'recovery', name: 'Recovery' };
     // HRV comes in two kinds that cannot be compared, SDNN and RMSSD; which one a person has
@@ -314,51 +330,102 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const rmssd = nums('hrv_rmssd', -6).length > nums('hrv', -6).length;
     const kind = rmssd ? 'hrv_rmssd' : 'hrv';
     const other = rmssd ? 'hrv' : 'hrv_rmssd';
-    const hrv = mean(nums(kind, -6));
-    const rhr = mean(nums('resting_hr', -6));
-    if (hrv == null && rhr == null) return { ...p, status: 'no_data', summary: 'No HRV or resting heart rate in the last 7 days.' };
-    const hrvBaseVals = nums(kind, -66, -7);
-    const rhrBaseVals = nums('resting_hr', -66, -7);
-    const hrvBase = hrvBaseVals.length >= 14 ? mean(hrvBaseVals) : null;
-    const rhrBase = rhrBaseVals.length >= 14 ? mean(rhrBaseVals) : null;
-    const hrvPct = hrv != null && hrvBase ? ((hrv - hrvBase) / hrvBase) * 100 : null;
-    const rhrDelta = rhr != null && rhrBase ? rhr - rhrBase : null;
+    const hrv = measure(kind);
+    const rhr = measure('resting_hr');
+    if (!hrv && !rhr) return { ...p, status: 'no_data', summary: 'No HRV or resting heart rate in the last 7 days.' };
 
     const parts = [];
-    if (hrv != null) parts.push(`HRV${rmssd ? ' (RMSSD)' : ''} 7-day average ${Math.round(hrv)} ms` + (hrvPct != null ? ` (${signed(hrvPct)}% vs 60-day baseline ${Math.round(hrvBase)})` : ''));
+    if (hrv) parts.push(hrv.text((v, base) => `${signed(((v - base) / base) * 100)}%`));
     // The baseline of the other kind says nothing about these numbers.
-    const restarted = hrv != null && hrvBase == null && nums(other, -66, -7).length >= 14;
-    if (restarted) parts.push(`HRV now arrives as ${rmssd ? 'RMSSD' : 'SDNN'}, which cannot be compared with the earlier ${rmssd ? 'SDNN' : 'RMSSD'}, so its baseline starts again (${hrvBaseVals.length} of 14 days)`);
-    if (rhr != null) parts.push(`resting HR ${Math.round(rhr)} bpm` + (rhrDelta != null ? ` (${signed(rhrDelta)} vs baseline ${Math.round(rhrBase)})` : ''));
+    const restarted = hrv && hrv.base == null && nums(other, -66, -7).length >= NIGHTS.least;
+    if (restarted) parts.push(`HRV now arrives as ${rmssd ? 'RMSSD' : 'SDNN'}, which cannot be compared with the earlier ${rmssd ? 'SDNN' : 'RMSSD'}, so its baseline starts again (${hrv.days} of ${NIGHTS.least} days)`);
+    if (rhr) parts.push(rhr.text((v, base) => signed(v - base)));
 
-    let status = 'info';
-    if (hrvPct != null || rhrDelta != null) {
-      const off = (hrvPct != null && hrvPct <= -20) || (rhrDelta != null && rhrDelta >= 6);
-      const warn = (hrvPct != null && hrvPct <= -10) || (rhrDelta != null && rhrDelta >= 3);
-      status = off ? 'off_track' : warn ? 'attention' : 'on_track';
-    } else parts.push('baseline needs 14+ days of history');
+    // The rest of what a night shows is worth a word only when it is far from usual: often the
+    // first sign of being ill.
+    const signs = ['respiratory_rate', 'wrist_temperature', 'spo2'].map((code) => [code, newestNight(db, code, day)]).filter(([, n]) => n?.level === 2 && n.day === day);
+    const rangeText = (code, n) => `${writerFor(metric(code))(n.lo)}–${writerFor(metric(code))(n.hi)}`;
+    const valueText = (code, v) => withUnit(writerFor(metric(code))(v), metric(code).unit);
+    for (const [code, n] of signs) parts.push(`${metricInText(code)} ${nightLabel(n.day)} ${valueText(code, n.v)}, ${n.place} your usual ${rangeText(code, n)}`);
 
+    // Only a night that is over last night says something about today.
+    const judged = [hrv, rhr].filter((m) => m && m.base != null && (!m.night || m.night.day === day));
+    const levels = [...judged.map((m) => m.level), ...signs.map(() => 1)];
+    const top = Math.max(0, ...levels);
+    const status = levels.length ? ['on_track', 'attention', 'off_track'][top] : 'info';
+    if (!levels.length && !judged.length) {
+      if ([hrv, rhr].every((m) => !m || m.base == null)) parts.push(`baseline needs ${NIGHTS.least}+ ${[hrv, rhr].some((m) => m?.night) ? 'nights' : 'days'} of history`);
+      else parts.push('last night was not measured, so there is no verdict for today');
+    }
+
+    const off = [
+      ...judged.filter((m) => m.night && m.level > 0).map((m) => `${metricInText(m.code)} was ${valueText(m.code, m.night.v)}, ${m.night.place} your usual ${rangeText(m.code, m.night)}`),
+      ...signs.map(([code, n]) => `${metricInText(code)} was ${valueText(code, n.v)}, ${n.place} your usual ${rangeText(code, n)}`),
+    ];
+    const why = off.length ? `last night's ${off.join('; ')}.` : top === 2 ? 'HRV and/or resting heart rate are well off your baseline.' : 'slightly below your baseline.';
     return {
       ...p,
       status,
       summary: parts.join('; '),
       facts: {
-        hrv_7d_ms: round(hrv),
-        hrv_baseline_ms: round(hrvBase),
-        hrv_change_pct: round(hrvPct),
-        resting_hr_7d: round(rhr),
-        resting_hr_baseline: round(rhrBase),
-        resting_hr_delta: round(rhrDelta, 1),
+        ...nightFacts('hrv', '_ms', hrv),
+        hrv_7d_ms: round(hrv?.average),
+        hrv_baseline_ms: round(hrv?.base),
+        hrv_change_pct: hrv?.base ? round(((hrv.v - hrv.base) / hrv.base) * 100) : null,
+        ...nightFacts('resting_hr', '', rhr),
+        resting_hr_7d: round(rhr?.average),
+        resting_hr_baseline: round(rhr?.base),
+        resting_hr_delta: rhr?.base ? round(rhr.v - rhr.base, 1) : null,
         ...(rmssd ? { hrv_kind: 'rmssd' } : {}),
+        // The one of the two that says most today: HRV, unless resting heart rate is further off.
+        led_by: !hrv || (rhr && rhr.level > hrv.level) ? 'resting_hr' : kind,
       },
       action:
         status === 'off_track'
-          ? 'Recovery: HRV and/or resting heart rate are well off your baseline. Keep today easy (walking, mobility) and prioritise sleep tonight.'
+          ? `Recovery: ${why} Keep today easy (walking, mobility) and prioritise sleep tonight.`
           : status === 'attention'
-            ? 'Recovery: slightly below your baseline. Train as planned but skip extra intensity today.'
+            ? `Recovery: ${why} Train as planned but skip extra intensity today.`
             : null,
     };
+
+    // One of the two measures: the value that is judged, its average, its baseline, how far off it
+    // is (level 0 to 2), and the words for it.
+    function measure(code) {
+      const average = mean(nums(code, -6));
+      if (average == null) return null;
+      const name = metricInText(code);
+      const night = newestNight(db, code, day);
+      if (night) {
+        const range = night.lo == null ? `, no usual range yet (${night.nights} of ${NIGHTS.least} nights)` : `, ${night.place === 'in' ? 'within' : night.place} your usual ${writerFor(metric(code))(night.lo)}–${writerFor(metric(code))(night.hi)}`;
+        return {
+          code, night, average: night.average, v: night.v, base: night.middle, days: night.nights, level: night.day === day ? night.level : 0,
+          text: () => `${name} ${nightLabel(night.day)} ${withUnit(writerFor(metric(code))(night.v), metric(code).unit)}${range} (7-day average ${writerFor(metric(code))(night.average)})`,
+        };
+      }
+      const before = nums(code, -66, -7);
+      const base = before.length >= NIGHTS.least ? mean(before) : null;
+      const level = base == null ? 0 : code === 'resting_hr' ? step(average - base, 3, 6) : step(((base - average) / base) * 100, 10, 20);
+      return {
+        code, night: null, average, v: average, base, days: before.length, level,
+        text: (change) => `${name} 7-day average ${withUnit(writerFor(metric(code))(average), metric(code).unit)}${base == null ? '' : ` (${change(average, base)} vs 60-day baseline ${Math.round(base)})`}`,
+      };
+    }
   }
+}
+
+const step = (moved, some, much) => (moved >= much ? 2 : moved >= some ? 1 : 0);
+
+// A night in the facts: its value, the day it ended on, the usual range and where it is in that.
+function nightFacts(name, unit, m) {
+  if (!m?.night) return {};
+  const { v, day, lo, hi, place } = m.night;
+  return {
+    [`${name}_last_night${unit}`]: v,
+    [`${name}_last_night_date`]: day,
+    [`${name}_usual_low${unit}`]: lo,
+    [`${name}_usual_high${unit}`]: hi,
+    [`${name}_vs_usual`]: place === 'in' ? 'normal' : place,
+  };
 }
 
 function renderText(b) {

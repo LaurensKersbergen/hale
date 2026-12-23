@@ -679,3 +679,16 @@ test('from the terminal: a key with areas, what it may read changed, and what it
     await s.close();
   }
 });
+
+test('an agent that may read only a part hears the same rules for giving a number', () => {
+  const perm = (areas) => permissionsOf({ token: { scope: 'agent', id: 1, areas } });
+  const everything = instructionsFor(permissionsOf(null));
+  for (const areas of [['briefing'], ['readings'], ['sleep'], ['workouts'], ['briefing', 'sleep']]) {
+    const said = instructionsFor(perm(areas));
+    for (const rule of ['give its headline number and say what it covers', 'Write sleep as 6h15']) {
+      assert.ok(everything.includes(rule) && said.includes(rule), `${areas}: ${rule}`);
+    }
+    // Only who can see HRV is told how to read it.
+    assert.equal(said.includes('There is no recovery score'), areas.includes('briefing') || areas.includes('readings'), `${areas} recovery`);
+  }
+});

@@ -41,7 +41,8 @@ async function boot() {
   const db = openDb(':memory:');
   const auth = createAuth(db, KEY);
   const now = Date.now() / 1000;
-  ingest(db, demoPayload({ now: now * 1000 }), { now });
+  const demo = demoPayload({ now: now * 1000 });
+  ingest(db, { ...demo, samples: demo.samples.filter((s) => s.metric !== 'heart_rate') }, { now });
   // Heart rate from two providers, one of which stopped five days ago: that is what raises the banner.
   const hr = (source, base, type) => Array.from({ length: 24 * 40 }, (_, h) => ({ metric: 'heart_rate', start: Math.floor(now) - h * 3600, end: Math.floor(now) - h * 3600, value: base + (h % 17), source, device: { type } }));
   ingest(db, { samples: hr('Fitbit Charge', 62, 'band') }, { now: now - 5 * 86400, provider: 'fitbit' });
@@ -128,7 +129,8 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
   });
 
   await t.test('recovery shows what moved: resting heart rate when that is off and HRV is not', async () => {
-    const facts = { hrv_7d_ms: 60, hrv_change_pct: 0, resting_hr_7d: 61, resting_hr_delta: 7 };
+    const night = new Date().toISOString().slice(0, 10);
+    const facts = { hrv_last_night_ms: 60, hrv_last_night_date: night, resting_hr_last_night: 61, resting_hr_last_night_date: night, led_by: 'resting_hr' };
     const show = async (change) => {
       await page.route('**/api/briefing', async (route) => {
         const response = await route.fetch();
@@ -145,10 +147,30 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
       await page.unroute('**/api/briefing');
       return seen;
     };
-    assert.deepEqual(await show({}), ['61 bpm resting', '#/data/resting_hr']);
-    assert.deepEqual(await show({ hrv_change_pct: -25 }), ['60 ms HRV', '#/data/hrv']);
-    assert.deepEqual(await show({ hrv_change_pct: -25, hrv_kind: 'rmssd' }), ['60 ms HRV', '#/data/hrv_rmssd']);
+    assert.deepEqual(await show({}), ['61 bpm resting heart rate', '#/data/resting_hr']);
+    assert.deepEqual(await show({ led_by: 'hrv' }), ['60 ms HRV', '#/data/hrv']);
+    // A watch that is off at night: the average of the week, under the heading of the week.
+    assert.deepEqual(await show({ hrv_last_night_ms: null, hrv_7d_ms: 58, led_by: 'hrv' }), ['58 ms HRV', '#/data/hrv']);
+    assert.deepEqual(await show({ led_by: 'hrv_rmssd', hrv_kind: 'rmssd' }), ['60 ms HRV (RMSSD)', '#/data/hrv_rmssd']);
     await page.goto('about:blank');
+  });
+
+  await t.test('a tile and the chart behind it give the same number, in every range', async () => {
+    await page.goto('about:blank');
+    await go('');
+    await page.locator('.pillar').first().waitFor();
+    const tiles = await page.locator('.pillar:has(a)').evaluateAll((list) => list.map((li) => [li.querySelector('a').getAttribute('href'), li.querySelector('.pillar-value strong').innerText]));
+    assert.ok(tiles.length >= 3);
+    for (const [href, number] of tiles) {
+      await go(href.slice(2));
+      for (const range of ['7 days', '30 days', '90 days', 'A year']) {
+        await page.getByRole('button', { name: range, exact: true }).click();
+        await page.waitForFunction((r) => document.querySelector('svg.chart') && !document.querySelector('.chart-area.is-loading') && (document.querySelector('svg.chart').getAttribute('aria-label') || '').includes(`last ${r.toLowerCase().replace(/^a /, '')},`), range);
+        assert.equal(await page.locator('.chart-value strong').innerText(), number, `${href}, ${range}`);
+        assert.match(await page.locator('.chart-when').first().innerText(), /^(Last night|Night of .+|7-day average|Last 7 days)$/);
+      }
+    }
+    await page.getByRole('button', { name: '30 days' }).click();
   });
 
   await t.test('data: a kind without readings in the range says so', async () => {
