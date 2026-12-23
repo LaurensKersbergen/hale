@@ -8,6 +8,7 @@ import { ingest } from '../src/ingest.js';
 import { buildBriefing } from '../src/briefing.js';
 import { activeMinutes, backfillDerived, getProfile, maxHeartRate, setProfile } from '../src/intensity.js';
 import { metricsTable } from '../src/query.js';
+import { metricTypes } from '../src/read.js';
 import { replacePriorities } from '../src/priorities.js';
 
 const NOW = Date.UTC(2026, 11, 4, 20, 0, 0) / 1000;
@@ -56,15 +57,18 @@ test('a wearable without exercise minutes or SDNN still fills cardio and recover
   setProfile(db, { birth_year: 1986 });
   assert.deepEqual(db.all("SELECT value FROM daily WHERE metric = 'intensity_min'").map((r) => r.value), Array(7).fill(40));
   const cardio = pillar(db, 'cardio');
-  assert.match(cardio.summary, /^280 active min \(from heart rate\) in the last 7 days \(target 150\/week\)/);
+  assert.match(cardio.summary, /^280 exercise minutes \(counted from heart rate\) in the last 7 days \(target 150 in 7 days\)/);
   assert.equal(cardio.status, 'on_track');
   assert.equal(cardio.facts.exercise_min_from, 'heart_rate');
 
   // Recovery reads the provider's resting heart rate and the RMSSD kind of HRV, each against its own baseline.
   const recovery = pillar(db, 'recovery');
-  assert.match(recovery.summary, /^HRV \(RMSSD\) 7-day average 40 ms \(-20% vs 60-day baseline 50\); resting HR 61 bpm \(\+6 vs baseline 55\)$/);
+  assert.match(recovery.summary, /^HRV \(RMSSD\) last night 40 ms, below your usual 45–52 \(7-day average 40\); resting heart rate last night 61 bpm, above your usual 54–58 \(7-day average 61\)$/);
   assert.equal(recovery.status, 'off_track');
   assert.equal(recovery.facts.hrv_kind, 'rmssd');
+  // Kinds without a reading of their own are listed too, with the number the briefing has.
+  const told = Object.fromEntries(metricTypes(db).map((t) => [t.code, t.headline?.value]));
+  assert.deepEqual([told.exercise_min, told.resting_hr, told.hrv_rmssd, told.hrv], [280, 61, 40, undefined]);
 
   // A table of day values stays Hale's own: the provider's resting heart rate is not slipped into it.
   assert.equal(metricsTable(db, { metrics: ['resting_hr'], days: 7, end: dayOf(NOW) }).rows.length, 0);
@@ -84,21 +88,21 @@ test('with a device that counts exercise minutes nothing changes unless the user
   for (let d = 6; d >= 0; d--) {
     send({ samples: [...heartRate(d, 20, 150, 'Apple Watch'), { metric: 'exercise_min', start: iso(noon(d)), end: iso(noon(d) + 3600), value: 35, source: 'Apple Health' }] });
   }
-  assert.match(pillar(db, 'cardio').summary, /^245 exercise min in the last 7 days/);
+  assert.match(pillar(db, 'cardio').summary, /^245 exercise minutes in the last 7 days/);
   assert.equal(pillar(db, 'cardio').facts.exercise_min_from, undefined);
 
   setProfile(db, { exercise_minutes_from: 'heart_rate' });
-  assert.match(pillar(db, 'cardio').summary, /^140 active min \(from heart rate\) in the last 7 days/);
+  assert.match(pillar(db, 'cardio').summary, /^140 exercise minutes \(counted from heart rate\) in the last 7 days/);
   assert.equal(getProfile(db).birth_year, 1986);
   setProfile(db, { exercise_minutes_from: 'device' });
-  assert.match(pillar(db, 'cardio').summary, /^245 exercise min/);
+  assert.match(pillar(db, 'cardio').summary, /^245 exercise minutes/);
   assert.throws(() => setProfile(db, { exercise_minutes_from: 'guess' }), /one of auto, heart_rate, device/);
 
   // A device that has reported no minutes for a week is taken to be in a drawer: heart rate takes over by itself.
   setProfile(db, { exercise_minutes_from: 'auto' });
   db.run("DELETE FROM daily WHERE metric = 'exercise_min' AND day > ?", dayOf(noon(8)));
   db.run("INSERT INTO daily (day, metric, value) VALUES (?, 'exercise_min', 35)", dayOf(noon(8)));
-  assert.match(pillar(db, 'cardio').summary, /^140 active min \(from heart rate\)/);
+  assert.match(pillar(db, 'cardio').summary, /^140 exercise minutes \(counted from heart rate\)/);
   assert.throws(() => setProfile(db, { max_hr: 20 }), /between 100 and 230/);
 });
 

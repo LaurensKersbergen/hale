@@ -7,7 +7,15 @@
 // a new pair, and a refresh token that shows up a second time ends the whole grant.
 import { createHash, randomBytes } from 'node:crypto';
 import { safeEqual, sha256, tidy } from './auth.js';
-import { checkAreas, grantedAreas, scopeOf } from './permissions.js';
+import { AREAS, SCOPE_ALL, WRITE_AREAS, checkAreas, checkWrites, grantedAreas, grantedWrites, scopeOf, writeScope } from './permissions.js';
+
+// Scopes as a list, and back. declined holds what the person said no to.
+const scopeList = (text) => (typeof text === 'string' ? text.split(/\s+/).filter(Boolean) : []);
+// Every scope a grant can hold, one by one: "read" stands for each read:<area>.
+const eachScope = (scope) => {
+  const parts = scopeList(scope);
+  return [...(parts.includes(SCOPE_ALL) ? AREAS.map((a) => `read:${a}`) : parts.filter((p) => p.startsWith('read:'))), ...WRITE_AREAS.map(writeScope).filter((w) => parts.includes(w))];
+};
 
 export const ACCESS_TTL = 3600;
 export const REFRESH_TTL = 60 * 86400;
@@ -248,18 +256,48 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
     return { grant: grantId, access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope };
   }
 
-  const find = (token, kind) => db.get('SELECT t.hash, t.grant_id, t.expires, t.spent, g.client_id, g.client_name, g.resource, g.scope, g.last_used FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.hash = ? AND t.kind = ?', sha256(token), kind);
+  const find = (token, kind) => db.get('SELECT t.hash, t.grant_id, t.expires, t.spent, g.client_id, g.client_name, g.resource, g.scope, g.declined, g.last_used FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.hash = ? AND t.kind = ?', sha256(token), kind);
 
   return {
     // A person approved a client: the grant and its first pair of tokens.
-    //   areas  what the person allowed it to read (permissions.js); null is everything
-    issue({ clientId, clientName, resource, areas = null }, now = Date.now()) {
-      const scope = scopeOf(checkAreas(areas));
+    //   areas     what the person allowed it to read (permissions.js); null is everything
+    //   writes    what the person allowed it to write, such as ["memory"]; nothing by default
+    //   declined  scopes the person was offered and left unticked: the agent is not sent to
+    //             ask for them again (step-up in app.js)
+    //   grant     the grant of this client the person added to (step-up): areas and writes
+    //             are then what they added, on top of what the grant holds now (the person
+    //             may have changed it since the screen was shown). It gets a new pair of
+    //             tokens and stays one agent under Connections. Null when that grant is gone:
+    //             the person ended it meanwhile, and nothing is made.
+    issue({ clientId, clientName, resource, areas = null, writes = [], declined = [], grant = null }, now = Date.now()) {
       return db.tx(() => {
         prune(now);
-        const id = Number(db.run('INSERT INTO oauth_grants (client_id, client_name, resource, scope, created) VALUES (?, ?, ?, ?, ?)', clientId, clientName, resource, scope, seconds(now)).lastInsertRowid);
+        if (grant != null) {
+          const before = db.get('SELECT id, scope, declined FROM oauth_grants WHERE id = ? AND client_id = ? AND resource = ?', grant, clientId, resource);
+          if (!before) return null;
+          const held = grantedAreas(before.scope);
+          const reads = held == null ? null : AREAS.filter((a) => held.includes(a) || (areas ?? []).includes(a));
+          const scope = scopeOf(reads, WRITE_AREAS.filter((w) => grantedWrites(before.scope).includes(w) || checkWrites(writes).includes(w)));
+          const granted = new Set(eachScope(scope));
+          const no = [...new Set([...scopeList(before.declined), ...declined])].filter((x) => !granted.has(x));
+          db.run('UPDATE oauth_grants SET scope = ?, declined = ?, client_name = ? WHERE id = ?', scope, no.join(' ') || null, clientName, before.id);
+          return mint(before.id, now);
+        }
+        const scope = scopeOf(checkAreas(areas), checkWrites(writes));
+        const granted = new Set(eachScope(scope));
+        const no = [...new Set(declined)].filter((x) => !granted.has(x));
+        const id = Number(db.run('INSERT INTO oauth_grants (client_id, client_name, resource, scope, created, declined) VALUES (?, ?, ?, ?, ?, ?)', clientId, clientName, resource, scope, seconds(now), no.join(' ') || null).lastInsertRowid);
         return mint(id, now);
       });
+    },
+
+    // The newest grant this person gave this client for this address, or null: what a client
+    // that asks again holds already. { id, scope, declined: [scopes] }
+    forClient(clientId, resource, now = Date.now()) {
+      if (typeof clientId !== 'string' || typeof resource !== 'string') return null;
+      db.tx(() => prune(now));
+      const row = db.get('SELECT id, scope, declined FROM oauth_grants WHERE client_id = ? AND resource = ? ORDER BY id DESC LIMIT 1', clientId, resource);
+      return row ? { id: row.id, scope: row.scope, scopes: eachScope(row.scope), declined: scopeList(row.declined) } : null;
     },
 
     // { id, name, scope, grant, areas } for an access token that is valid and was made for
@@ -272,7 +310,8 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
       if (!row || row.expires <= seconds(now) || !safeEqual(row.resource, resource)) return null;
       if (!row.last_used || seconds(now) - row.last_used > 60) db.tryRun('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
       const areas = grantedAreas(row.scope);
-      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id, ...(areas ? { areas } : {}) };
+      const writes = grantedWrites(row.scope);
+      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id, granted: row.scope, declined: scopeList(row.declined), ...(areas ? { areas } : {}), ...(writes.length ? { writes } : {}) };
     },
 
     // Trades a refresh token for a new pair. The old one is spent; seeing it again means two
@@ -324,16 +363,49 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
     // never held up by a limit that others filled.
     knowsRefresh: (token) => typeof token === 'string' && REFRESH_RE.test(token) && Boolean(find(token, 'refresh')),
 
-    // areas: null for everything.
+    // areas: null for everything. writes: what it may write, [] for nothing.
     list(now = Date.now()) {
       db.tx(() => prune(now));
-      return db.all('SELECT id, client_name AS name, client_id, created, last_used, scope FROM oauth_grants ORDER BY id').map((row) => ({ ...row, areas: grantedAreas(row.scope) }));
+      return db.all('SELECT id, client_name AS name, client_id, created, last_used, scope FROM oauth_grants ORDER BY id').map((row) => ({ ...row, areas: grantedAreas(row.scope), writes: grantedWrites(row.scope) }));
     },
 
-    // The person changes what an agent may read. It counts from its next request, and the
-    // next token answer says so. True when there is such an agent.
-    limit(id, areas) {
-      return db.run('UPDATE oauth_grants SET scope = ? WHERE id = ?', scopeOf(checkAreas(areas)), id).changes > 0;
+    // The person changes what an agent may read (areas) or write (writes). What is not given
+    // stays as it is. It counts from its next request, and the next token answer says so.
+    // True when there is such an agent.
+    // What the person takes away here they decided: the agent is not sent to ask for it again.
+    // What they give is no longer declined.
+    limit(id, areas, writes) {
+      const row = db.get('SELECT scope, declined FROM oauth_grants WHERE id = ?', id);
+      if (!row) return false;
+      const reads = areas === undefined ? grantedAreas(row.scope) : checkAreas(areas);
+      const writing = writes === undefined ? grantedWrites(row.scope) : checkWrites(writes);
+      const scope = scopeOf(reads, writing);
+      const now = new Set(eachScope(scope));
+      const taken = eachScope(row.scope).filter((x) => !now.has(x));
+      const declined = [...new Set([...scopeList(row.declined), ...taken])].filter((x) => !now.has(x));
+      return db.run('UPDATE oauth_grants SET scope = ?, declined = ? WHERE id = ?', scope, declined.join(' ') || null, id).changes > 0;
+    },
+
+    // The person said no to what this agent asked for: it is not sent to ask again.
+    decline(id, scopes) {
+      const row = db.get('SELECT declined FROM oauth_grants WHERE id = ?', id);
+      if (!row) return false;
+      const declined = [...new Set([...scopeList(row.declined), ...scopes])];
+      return db.run('UPDATE oauth_grants SET declined = ? WHERE id = ?', declined.join(' ') || null, id).changes > 0;
+    },
+
+    // The person approved more for this agent from a link it handed them (app.js): what it
+    // holds now and what they added.
+    widen(id, { areas = [], writes = [] }) {
+      const row = db.get('SELECT scope, declined FROM oauth_grants WHERE id = ?', id);
+      if (!row) return false;
+      const held = grantedAreas(row.scope);
+      const reads = held == null ? null : AREAS.filter((a) => held.includes(a) || areas.includes(a));
+      const writing = WRITE_AREAS.filter((w) => grantedWrites(row.scope).includes(w) || writes.includes(w));
+      const scope = scopeOf(reads, writing);
+      const now = new Set(eachScope(scope));
+      const declined = scopeList(row.declined).filter((x) => !now.has(x));
+      return db.run('UPDATE oauth_grants SET scope = ?, declined = ? WHERE id = ?', scope, declined.join(' ') || null, id).changes > 0;
     },
 
     revokeAll() {

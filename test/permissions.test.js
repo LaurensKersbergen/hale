@@ -16,7 +16,7 @@ import { createAuth } from '../src/auth.js';
 import { openDb } from '../src/db.js';
 import { answerMcp, instructionsFor, TOOLS } from '../src/mcp.js';
 import { openapi } from '../src/openapi.js';
-import { AREAS, ROUTE_AREAS, SCOPES, TOOL_AREAS, checkAreas, grantedAreas, mayReadCode, permissionsOf, proposedAreas, requestedAreas, scopeOf } from '../src/permissions.js';
+import { AREAS, ROUTE_AREAS, SCOPES, TOOL_AREAS, TOOL_WRITES, checkAreas, grantedAreas, mayReadCode, permissionsOf, proposedAreas, requestedAreas, scopeOf } from '../src/permissions.js';
 import { upkeep } from '../src/scheduler.js';
 import { takeTurn } from '../src/turns.js';
 
@@ -30,7 +30,13 @@ const callTool = (name, args = {}, id = 2) => ({ jsonrpc: '2.0', id, method: 'to
 // A number nobody would write by accident, to look for in places it must not be.
 const STEPS = 734561;
 const PROTEIN = 87.25;
-const DEFAULT_SCOPE = 'read:briefing read:profile read:sleep read:workouts read:readings read:sources';
+// What the screen ticks by itself: every area but the events, and remembering.
+const DEFAULT_SCOPE = 'read:briefing read:profile read:sleep read:workouts read:readings read:sources write:memory';
+// The tools that read: what an agent that may read everything and write nothing gets.
+const READING = TOOLS.filter((t) => !Object.hasOwn(TOOL_WRITES, t.name)).length;
+// The tools an agent that signed in is shown as needing the person's approval, when nobody
+// ticked or unticked them for it: changing the settings is never ticked by itself.
+const ASKABLE = ['set_targets', 'set_body'];
 
 // One of everything: steps, a night, a workout, a meal and an entry in the cycle log.
 const everything = () => ({
@@ -108,7 +114,7 @@ const activity = async (s, who) => (await s.owner(`/api/activity?limit=500${who 
 
 test('areas, scopes and lists: one way to read them', () => {
   assert.deepEqual(AREAS, ['briefing', 'profile', 'sleep', 'workouts', 'readings', 'events', 'sources']);
-  assert.deepEqual(SCOPES, ['read', ...AREAS.map((a) => `read:${a}`)]);
+  assert.deepEqual(SCOPES, ['read', ...AREAS.map((a) => `read:${a}`), 'write:memory', 'write:settings']);
   assert.deepEqual(checkAreas(['Sleep', ' workouts', 'sleep']), ['sleep', 'workouts']);
   assert.deepEqual(checkAreas('sources,briefing'), ['briefing', 'sources']);
   assert.equal(checkAreas('all'), null);
@@ -150,10 +156,11 @@ test('who may read which kind of reading', () => {
 });
 
 test('every tool and every address that reads has an area', async () => {
-  for (const tool of TOOLS) assert.ok(Object.hasOwn(TOOL_AREAS, tool.name), `the tool ${tool.name} has no area in TOOL_AREAS (src/permissions.js)`);
+  for (const tool of TOOLS) assert.ok(Object.hasOwn(TOOL_AREAS, tool.name) || Object.hasOwn(TOOL_WRITES, tool.name), `the tool ${tool.name} has no area in TOOL_AREAS or TOOL_WRITES (src/permissions.js)`);
   for (const areas of [...Object.values(TOOL_AREAS), ...Object.values(ROUTE_AREAS)]) for (const area of areas) assert.ok(AREAS.includes(area), area);
   // Every address the OpenAPI schema offers an agent, apart from sending.
-  for (const path of Object.keys(openapi('http://x').paths).filter((p) => p.startsWith('/api/'))) assert.ok(Object.hasOwn(ROUTE_AREAS, path), `${path} has no area in ROUTE_AREAS`);
+  // Writing is checked by what a key may write (TOOL_WRITES), not by an area: only what reads.
+  for (const path of Object.entries(openapi('http://x').paths).filter(([p, ops]) => p.startsWith('/api/') && ops.get).map(([p]) => p)) assert.ok(Object.hasOwn(ROUTE_AREAS, path), `${path} has no area in ROUTE_AREAS`);
 
   // Every address in the code, called with a key that reads everything: what answers must
   // have an area, and none is refused for lack of one.
@@ -197,7 +204,8 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
 
     const got = await s.connect(s.owner, id, { areas: ['sleep', 'workouts'] });
     assert.equal(got.scope, 'read:sleep read:workouts');
-    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep', 'get_workouts']);
+    // The settings it may ask the person for are listed too, saying so (headless.test.js).
+    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
     const listed = (await s.owner('/api/status')).json.agents.find((a) => a.name === 'Sleep coach');
     assert.deepEqual([listed.scope, listed.areas], ['read:sleep read:workouts', ['sleep', 'workouts']]);
 
@@ -205,7 +213,7 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
     const again = await s.token({ grant_type: 'refresh_token', refresh_token: got.refresh_token, client_id: id, scope: 'read' });
     assert.equal(again.status, 200);
     assert.equal(again.json.scope, 'read:sleep read:workouts');
-    assert.deepEqual(names(await s.mcp(again.json.access_token)), ['get_metrics', 'get_sleep', 'get_workouts']);
+    assert.deepEqual(names(await s.mcp(again.json.access_token)), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
 
     // Without a list, what the screen ticks: everything but the events.
     const plain = await s.connect(s.owner, await s.register('Plain'));
@@ -214,7 +222,7 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
     // Ticked by the person, the events are there.
     const all = await s.connect(s.owner, await s.register('All'), { areas: AREAS });
     assert.equal(all.scope, AREAS.map((a) => `read:${a}`).join(' '));
-    assert.equal(names(await s.mcp(all.access_token)).length, TOOLS.length);
+    assert.equal(names(await s.mcp(all.access_token)).length, READING + ASKABLE.length);
   } finally {
     await s.close();
   }
@@ -270,7 +278,7 @@ test('an agent reads only what it may: tools, codes, the text link and the newes
     // The newest version of MCP, without a handshake: the same.
     const META = 'io.modelcontextprotocol/';
     const stateless = (method, params = {}) => s.mcp(at, { jsonrpc: '2.0', id: 9, method, params: { ...params, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } }, '/mcp', { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}) });
-    assert.deepEqual(names(await stateless('tools/list')), ['get_metrics', 'get_sleep', 'get_workouts']);
+    assert.deepEqual(names(await stateless('tools/list')), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
     const discover = (await stateless('server/discover')).json.result;
     assert.doesNotMatch(discover.instructions, /get_events|get_longevity_briefing/);
     const refused = (await stateless('tools/call', { name: 'get_events', arguments: {} })).json.result;
@@ -287,7 +295,7 @@ test('the person changes what an agent may read, and it counts at once, also for
     const id = await s.register('Coach');
     const got = await s.connect(s.owner, id, { areas: ['sleep'] });
     const grant = (await s.owner('/api/status')).json.agents[0].id;
-    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep']);
+    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep', ...ASKABLE]);
 
     const change = (body, headers = {}) => s.owner(`/api/oauth/grants/${grant}`, { method: 'PUT', body, headers });
     // Only the person, from this site, with a list that means something.
@@ -302,7 +310,7 @@ test('the person changes what an agent may read, and it counts at once, also for
     assert.equal(changed.status, 200);
     assert.deepEqual(changed.json.agent.areas, ['briefing', 'events']);
     // The same access token, at once.
-    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_longevity_briefing', 'get_events']);
+    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_longevity_briefing', 'get_events', ...ASKABLE]);
     assert.equal((await s.mcp(got.access_token, callTool('get_sleep'))).json.result.isError, true);
     assert.equal((await s.call('/mcp', { headers: bearer(got.access_token) })).status, 200);
     // The next token answer says what it holds now.
@@ -311,7 +319,7 @@ test('the person changes what an agent may read, and it counts at once, also for
 
     // "all" is everything, as for an agent that connected before areas existed.
     assert.equal((await change({ areas: 'all' })).json.agent.scope, 'read');
-    assert.equal(names(await s.mcp(next.json.access_token)).length, TOOLS.length);
+    assert.equal(names(await s.mcp(next.json.access_token)).length, READING + ASKABLE.length);
   } finally {
     await s.close();
   }
@@ -324,7 +332,9 @@ test('agents and keys that were connected before keep reading everything', async
     const id = await s.register('Old agent');
     const got = await s.connect(s.owner, id, { areas: 'all' });
     s.db.run("UPDATE oauth_grants SET scope = 'read'");
-    assert.equal(names(await s.mcp(got.access_token)).length, TOOLS.length);
+    // It reads everything, and writes nothing: writing has to be allowed by name. It may ask
+    // for the settings, which the person was never asked about.
+    assert.equal(names(await s.mcp(got.access_token)).length, READING + ASKABLE.length);
     assert.match(text(await s.mcp(got.access_token, callTool('get_events', { days: 2 }))), /meal/);
     assert.equal((await s.call('/mcp', { headers: bearer(got.access_token) })).status, 200);
     // A key from before: no areas.
@@ -333,7 +343,7 @@ test('agents and keys that were connected before keep reading everything', async
     for (const path of ['/api/briefing', '/api/events', '/api/v1/events', '/api/metrics?metrics=steps', '/api/metrics', '/api/readings?metrics=steps', '/api/metric-types', '/api/sleep', '/api/workouts', '/api/workouts/stats', '/api/sources', `/mcp/${old.token}`]) {
       assert.equal((await s.call(path, { headers: bearer(old.token) })).status, 200, path);
     }
-    assert.equal(names(await s.mcp(old.token)).length, TOOLS.length);
+    assert.equal(names(await s.mcp(old.token)).length, READING);
     // The person on their own page reads everything, and is not written down.
     const before = (await activity(s)).length;
     assert.equal((await s.owner('/api/events')).status, 200);
@@ -405,7 +415,7 @@ test('the profile area holds get_profile and the profile address', async () => {
   try {
     const mine = await s.key('Profile only', { areas: ['profile'] });
     const other = await s.key('Sleep only', { areas: ['sleep'] });
-    assert.deepEqual(names(await s.mcp(mine.token)), ['get_profile']);
+    assert.deepEqual(names(await s.mcp(mine.token)), ['get_profile', 'recall']);
     assert.equal((await s.mcp(mine.token, callTool('get_profile'))).json.result.isError, false);
     assert.ok(!names(await s.mcp(other.token)).includes('get_profile'));
     const refused = (await s.mcp(other.token, callTool('get_profile'))).json.result;
@@ -601,8 +611,11 @@ test('the instructions and the list of tools follow what the caller may read', (
   const list = (p) => answerMcp(db, LIST, {}, { perm: p }).body.result.tools.map((t) => t.name);
   assert.deepEqual(list(permissionsOf(null)), TOOLS.map((t) => t.name));
   assert.deepEqual(list(perm(['events'])), ['get_events']);
-  assert.deepEqual(list(perm(['profile'])), ['get_profile']);
-  assert.ok(instructionsFor(permissionsOf(null)).startsWith("Read-only access to the user's own health data. Start with get_longevity_briefing"));
+  assert.deepEqual(list(perm(['profile'])), ['get_profile', 'recall']);
+  // The person may also write; an agent that reads everything only reads.
+  assert.ok(instructionsFor(permissionsOf(null)).startsWith("Access to the user's own health data. Start with get_longevity_briefing"));
+  assert.ok(instructionsFor(perm(null)).startsWith("Read-only access to the user's own health data. Start with get_longevity_briefing"));
+  assert.doesNotMatch(instructionsFor(perm(null)), /\bremember\b|update_profile/);
   for (const areas of [['events'], ['sleep'], ['readings', 'sources'], ['briefing', 'workouts']]) {
     const said = instructionsFor(perm(areas));
     for (const tool of TOOLS) if (!list(perm(areas)).includes(tool.name)) assert.doesNotMatch(said, new RegExp(`\\b${tool.name}\\b`), `${areas}: ${tool.name}`);
@@ -633,7 +646,13 @@ test('from the terminal: a key with areas, what it may read changed, and what it
     await s.connect(s.owner, id);
     const grant = `a${(await s.owner('/api/status')).json.agents[0].id}`;
     assert.match((await hale(['links'])).out, new RegExp(`${grant} +agent +Signed in +signed in, not used yet, reads briefing, profile, sleep, workouts, readings and sources`));
-    assert.match((await hale(['allow', grant, 'sleep,events'])).out, /^Signed in may now read sleep and events \(meals, cycle, pregnancy\)\. It counts from its next request\./);
+    // A signed-in agent was ticked to remember by default; changing its reads leaves that alone.
+    assert.match((await hale(['allow', grant, 'sleep,events'])).out, /^Signed in may now read sleep and events \(meals, cycle, pregnancy\)\. It may remember things for you\. It counts from its next request\./);
+    assert.match((await hale(['allow', grant, '--write=none'])).out, /^Signed in may now read sleep and events \(meals, cycle, pregnancy\)\. It may not write anything\./);
+    assert.match((await hale(['allow', String(made.id), '--write=memory'])).out, /^Sleep bot may now read sleep and workouts\. It may remember things for you\./);
+    assert.match((await hale(['links'])).out, /Sleep bot +active just now, reads sleep and workouts, may remember/);
+    assert.match((await hale(['allow', String(made.id), '--write=memory,settings'])).out, /^Sleep bot may now read sleep and workouts\. It may remember things for you and change your settings\./);
+    assert.match((await hale(['links'])).out, /Sleep bot +active just now, reads sleep and workouts, may remember, may change settings/);
     assert.match((await hale(['allow', String(made.id), 'all'])).out, /^Sleep bot may now read everything\./);
     assert.equal((await s.call('/api/events', { headers: bearer(made.token) })).status, 200);
     const wrong = await hale(['allow', String(made.id), 'diary']);
@@ -658,5 +677,18 @@ test('from the terminal: a key with areas, what it may read changed, and what it
     assert.deepEqual(json.map((e) => [e.what, e.summary, e.outcome]), [['/api/sleep', '7 days', 'ok'], ['/api/events', '', 'ok'], ['/api/events', '', 'refused']]);
   } finally {
     await s.close();
+  }
+});
+
+test('an agent that may read only a part hears the same rules for giving a number', () => {
+  const perm = (areas) => permissionsOf({ token: { scope: 'agent', id: 1, areas } });
+  const everything = instructionsFor(permissionsOf(null));
+  for (const areas of [['briefing'], ['readings'], ['sleep'], ['workouts'], ['briefing', 'sleep']]) {
+    const said = instructionsFor(perm(areas));
+    for (const rule of ['give its headline number and say what it covers', 'Write sleep as 6h15']) {
+      assert.ok(everything.includes(rule) && said.includes(rule), `${areas}: ${rule}`);
+    }
+    // Only who can see HRV is told how to read it.
+    assert.equal(said.includes('There is no recovery score'), areas.includes('briefing') || areas.includes('readings'), `${areas} recovery`);
   }
 });

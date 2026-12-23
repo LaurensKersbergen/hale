@@ -21,6 +21,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = join(ROOT, 'integrations', 'olna-context');
 const OWNER_KEY = 'test-owner-key-0123456789';
 const STEPS = 734561;
+// As every text writes it.
+const STEPS_TEXT = '734,561';
 const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString().slice(0, 19) + '+00:00';
 const bearer = (t) => ({ authorization: `Bearer ${t}` });
 const META = 'io.modelcontextprotocol/';
@@ -74,7 +76,7 @@ test('the context never grows past its limit, and cuts the profile where it matt
   assert.ok(c.text.length <= CONTEXT_MAX, String(c.text.length));
   assert.ok(c.text.length > CONTEXT_MAX - 200, 'the room is used');
   assert.equal(c.shortened, true);
-  assert.match(c.text, /The profile is shortened here; get_profile \(or the resource olna:\/\/profile\) has all of it\./);
+  assert.match(c.text, /The profile is shortened here; get_profile \(or the resource olna:\/\/profile\) has all of it, and recall finds every memory\./);
   for (const heading of ['### About me', '### Goals', '### Conditions and medication', '### How I want advice', '### Targets']) assert.ok(c.text.includes(heading), heading);
   assert.ok(c.text.trimEnd().endsWith('.'), 'the last line is whole');
   // Each section keeps a fair share, and a cut ends with an ellipsis.
@@ -105,7 +107,7 @@ test('the context holds exactly the areas the caller may read, for every list of
     }
     const t = c.text;
     assert.equal(t.includes('## Today'), may('briefing'), `${areas} today`);
-    assert.equal(t.includes(String(STEPS)), may('briefing'), `${areas} steps`);
+    assert.equal(t.includes(STEPS_TEXT), may('briefing'), `${areas} steps`);
     assert.equal(t.includes('## Health profile'), may('profile'), `${areas} profile`);
     assert.equal(t.includes(GOAL), may('profile'), `${areas} goal`);
     assert.equal(t.includes('## Freshness'), may('briefing') || may('sources'), `${areas} freshness`);
@@ -158,7 +160,7 @@ test('GET /api/context: Markdown or JSON, for a key that may read it, and writte
     // Only the profile: no briefing in it. Only sleep: nothing to give, so refused with a reason.
     const profileOnly = await s.key('Profile only', { areas: ['profile'] });
     const p = await s.call('/api/context', { headers: bearer(profileOnly.token) });
-    assert.ok(p.text.includes(GOAL) && !p.text.includes('## Today') && !p.text.includes(String(STEPS)));
+    assert.ok(p.text.includes(GOAL) && !p.text.includes('## Today') && !p.text.includes(STEPS_TEXT));
     const sleep = await s.key('Sleep only', { areas: ['sleep'] });
     const refused = await s.call('/api/context', { headers: bearer(sleep.token) });
     assert.equal(refused.status, 403);
@@ -265,7 +267,7 @@ test('resources and prompts are advertised, listed and read in both kinds of pro
     const yesterday = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
     assert.match(ask('resources/read', { uri: `olna://briefing/${yesterday}` }).result.contents[0].text, new RegExp(yesterday));
     assert.match(ask('resources/read', { uri: 'olna://briefing/2999-01-01' }).error.message, /has not happened yet/);
-    assert.deepEqual(ask('prompts/list').result.prompts.map((p) => p.name), ['health_check_in', 'plan_today', 'review_week']);
+    assert.deepEqual(ask('prompts/list').result.prompts.map((p) => p.name), ['health_check_in', 'plan_today', 'review_week', 'set_up_olna', 'update_my_profile']);
   }
   // A resource that does not exist: -32002 before 2026-07-28, -32602 after.
   assert.deepEqual([legacy('resources/read', { uri: 'olna://nope' }).error.code, legacy('resources/read', { uri: 'olna://nope' }).error.data], [-32002, { uri: 'olna://nope' }]);
@@ -303,7 +305,7 @@ test('a prompt starts from the context as an embedded resource, then asks', () =
       assert.equal(failed.error.code, -32602);
       assert.match(failed.error.message, wrong);
     }
-    assert.match(ask('prompts/get', { name: 'nope' }).error.message, /^Unknown prompt: nope\. The prompts are health_check_in, plan_today, review_week\./);
+    assert.match(ask('prompts/get', { name: 'nope' }).error.message, /^Unknown prompt: nope\. The prompts are health_check_in, plan_today, review_week, set_up_olna, update_my_profile\./);
   }
   assert.ok(calls.filter((c) => c.what === 'plan_today' && c.outcome === 'ok').length === 2);
 });
@@ -329,7 +331,8 @@ test('resources and prompts follow what the caller may read, and say so when ref
         if (allowed) {
           const t = read.result.contents[0].text;
           assert.equal(t.includes(GOAL), uri !== 'olna://briefing/today' && !uri.startsWith('olna://briefing/') && may('profile'), `${areas} ${uri}`);
-          assert.equal(t.includes('Fitbit'), uri === 'olna://context' && may('sources'), `${areas} ${uri} sources`);
+          // A quiet source is named in the context, and in the profile's "From your data".
+          assert.equal(t.includes('Fitbit'), (uri === 'olna://context' || uri === 'olna://profile') && may('sources'), `${areas} ${uri} sources`);
         } else {
           assert.equal(read.error.code, -32602, `${areas} ${uri}`);
           assert.match(read.error.message, /^Not allowed: the user has not let this agent read .+ The user can change what it may read in Olna, under Connections\.$/);

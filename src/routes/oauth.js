@@ -23,7 +23,39 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
 import * as logger from '../log.js';
 import { ACCESS_TTL, CODE_TTL, REFRESH_RE, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
-import { AREAS, SCOPES, areaList, checkAreas, proposedAreas, requestedAreas, scopeOf } from '../permissions.js';
+import { AREAS, SCOPES, areaList, areasText, checkAreas, checkWrites, proposedAreas, proposedWrites, requestedAreas, requestedWrites, scopeOf, scopeParts, splitChoices, writeList, writeScope } from '../permissions.js';
+
+// A step-up: the grant this client holds, and what it asks for that the grant lacks, as boxes.
+// Null when the client holds nothing yet, or asks for nothing new: then the whole screen shows.
+//   { grant, held: { areas, writes }, items }
+// Events (meals, the cycle, pregnancy) are never ticked by themselves, here either.
+// What the person said no to before does not count as new: Olna never sends an agent to ask
+// for that (app.js), so a client asking for it again is signing in afresh, and gets the whole
+// screen as the first time.
+function stepUpOf(existing, request) {
+  if (!existing) return null;
+  const held = scopeParts(existing.scope);
+  const open = (scope) => !existing.declined.includes(scope);
+  const askedAreas = request.requested ?? AREAS;
+  const askedWrites = request.requestedWrites ?? [];
+  const items = [
+    ...areaList().filter((i) => askedAreas.includes(i.area) && !held.areas.includes(i.area) && open(`read:${i.area}`)).map((i) => ({ ...i, requested: true, checked: i.area !== 'events' })),
+    ...writeList().filter((i) => askedWrites.includes(i.area.slice(6)) && !held.writes.includes(i.area.slice(6)) && open(i.area)).map((i) => ({ ...i, requested: true, checked: true })),
+  ];
+  return items.length ? { grant: existing.id, held, items } : null;
+}
+
+// The scope a box stands for: read:<area>, or write:<area> as it is.
+const itemScope = (item) => (item.write ? item.area : `read:${item.area}`);
+
+// Ticked boxes as { areas, writes }, where none of either is fine.
+function splitAll(list) {
+  const items = Array.isArray(list) ? list : typeof list === 'string' ? list.split(',') : null;
+  if (!items) throw new Error('areas must be the list of ticked boxes.');
+  const isWrite = (x) => typeof x === 'string' && /^\s*write:/i.test(x);
+  const reads = items.filter((x) => !isWrite(x));
+  return { areas: reads.length ? checkAreas(reads) : [], writes: checkWrites(items.filter(isWrite)) };
+}
 
 const SMALL_BODY = 16 * 1024;
 const TICKET_TTL_MS = 10 * 60_000;
@@ -114,7 +146,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     const own = resourceOf(req);
     // Without a resource the token is for the one thing there is here. Another one is refused.
     if (p.get('resource') != null && canonicalResource(p.get('resource')) !== own) return refuse('invalid_target', `This server gives tokens for ${own} only.`);
-    return { ...found, challenge: p.get('code_challenge'), resource: own, requested: requestedAreas(p.get('scope')) };
+    return { ...found, challenge: p.get('code_challenge'), resource: own, requested: requestedAreas(p.get('scope')), requestedWrites: requestedWrites(p.get('scope')) };
   }
 
   // True when this signed-in person has connected this client. Only then is a wrong request
@@ -225,6 +257,10 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         throw new HttpError(400, request.error.error_description);
       }
       const userId = who.user?.id ?? null;
+      // Step-up: a client this person connected before asks again for more (the MCP
+      // address answered 403 insufficient_scope). The screen then shows only what is new, and
+      // what the person approves is added to what the agent holds.
+      const delta = stepUpOf(who.grants?.forClient(request.client.id, request.resource), request);
 
       if (path === '/api/oauth/consent') {
         // Someone is looking at this client right now: newer registrations do not push it out.
@@ -238,8 +274,18 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
           loopback: isLoopbackRedirect(request.redirectUri),
           // What the client asked for, and a box for each area: ticked are those it asked for,
           // except meals, the cycle and pregnancy, which the person has to tick themselves.
-          scope: scopeOf(request.requested),
-          areas: areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: proposedAreas(request.requested).includes(item.area) })),
+          // After them a box for each thing an agent can write (write:memory), ticked for an
+          // agent that asks for nothing in particular, as Supermemory does.
+          scope: scopeOf(request.requested, request.requestedWrites ?? []),
+          areas: delta
+            ? delta.items
+            : [
+                ...areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: proposedAreas(request.requested).includes(item.area) })),
+                ...writeList().map((item) => ({ ...item, requested: (request.requestedWrites ?? []).some((w) => writeScope(w) === item.area), checked: proposedWrites(request.requestedWrites).some((w) => writeScope(w) === item.area) })),
+              ],
+          // With a step-up: what the agent may do already, in plain words. Only areas holds
+          // the boxes for what is new.
+          ...(delta ? { existing: { reads: areasText(delta.held.areas.length === AREAS.length ? null : delta.held.areas), writes: delta.held.writes } } : {}),
           resource: request.resource,
           person: who.user?.name ?? null,
           ticket: `${expires}.${ticketFor(userId, request, expires)}`,
@@ -260,18 +306,49 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       trim(usedTickets, (until) => until <= now);
       if (usedTickets.has(mac)) throw new HttpError(400, 'This approval screen was used already. Start connecting again from the app.');
       usedTickets.set(mac, Number(expires));
-      if (body.approve !== true) return send(res, 200, { redirect: back(req, request.redirectUri, request.state, { error: 'access_denied', error_description: 'The request was refused.' }) }), true;
-      // What the person ticked. Without a list, what the screen ticks by itself.
+      if (body.approve !== true) {
+        // Refusing more for an agent that is connected already keeps what it has, and the
+        // agent is not sent to ask for this again (app.js).
+        if (delta) who.grants.decline(delta.grant, delta.items.map(itemScope));
+        return send(res, 200, { redirect: back(req, request.redirectUri, request.state, { error: 'access_denied', error_description: 'The request was refused.' }) }), true;
+      }
+      // What the person ticked: read areas, and write:<area> for what it may write. Without a
+      // list, what the screen ticks by itself.
       let areas;
+      let writes;
+      // What the screen offered ticked, or the client asked for, that the person left unticked.
+      let declined = [];
       try {
-        areas = body.areas === undefined ? proposedAreas(request.requested) : checkAreas(body.areas);
+        if (delta) {
+          // Only the new boxes count: what was ticked is added to what the agent holds when
+          // the code is traded (oauth.js issue). An empty list adds nothing.
+          const chosen = body.areas === undefined ? { areas: delta.items.filter((i) => i.checked && !i.write).map((i) => i.area), writes: delta.items.filter((i) => i.checked && i.write).map((i) => i.area.slice(6)) } : splitAll(body.areas);
+          const offered = new Set(delta.items.map((i) => i.area));
+          if ([...chosen.areas, ...chosen.writes.map(writeScope)].some((x) => !offered.has(x))) throw new Error('Tick only what the screen offers.');
+          areas = chosen.areas;
+          writes = chosen.writes;
+          declined = delta.items.filter((i) => !(i.write ? chosen.writes.map(writeScope).includes(i.area) : chosen.areas.includes(i.area))).map(itemScope);
+        } else if (body.areas === undefined) {
+          areas = proposedAreas(request.requested);
+          writes = proposedWrites(request.requestedWrites);
+          declined = (request.requested ?? AREAS).filter((a) => !areas.includes(a)).map((a) => `read:${a}`);
+        } else {
+          const chosen = splitChoices(body.areas);
+          areas = chosen.areas;
+          writes = chosen.writes ?? [];
+          // What the client asked for, or the screen ticked, and the person left out was decided.
+          // The rest stays open for the agent to ask for when it needs it (step-up): an area a
+          // narrow client did not ask for, and the settings, never ticked by themselves.
+          const offeredWrites = [...proposedWrites(request.requestedWrites), ...(request.requestedWrites ?? [])];
+          declined = [...(request.requested ?? AREAS).filter((a) => !(areas ?? AREAS).includes(a)).map((a) => `read:${a}`), ...offeredWrites.filter((w) => !writes.includes(w)).map(writeScope)];
+        }
       } catch (err) {
         usedTickets.delete(mac);
         throw new HttpError(400, err.message);
       }
 
       const code = randomBytes(32).toString('base64url');
-      codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, areas, expires: now + CODE_TTL * 1000, used: null });
+      codes.set(sha256(code), { user: userId, clientId: request.client.id, clientName: request.client.name, redirectUri: request.redirectUri, challenge: request.challenge, resource: request.resource, areas, writes, declined: [...new Set(declined)], grant: delta?.grant ?? null, expires: now + CODE_TTL * 1000, used: null });
       if (!request.client.document) people.clients.approved(request.client.id);
       send(res, 200, { redirect: back(req, request.redirectUri, request.state, { code }) });
       return true;
@@ -331,8 +408,11 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         const handle = people.acquireById(entry.user);
         if (!handle) return invalid('This code is unknown or has expired.'), true;
         try {
-          const { grant, ...tokens } = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource, areas: entry.areas });
+          const issued = handle.grants.issue({ clientId: entry.clientId, clientName: entry.clientName, resource: entry.resource, areas: entry.areas, writes: entry.writes, declined: entry.declined, grant: entry.grant });
           codes.delete(hash);
+          // A step-up for an agent the person ended in the meantime: nothing to add to.
+          if (!issued) return invalid('This agent was disconnected. Connect it again.'), true;
+          const { grant, ...tokens } = issued;
           trim(spent, (kept) => kept.forget <= now);
           spent.set(hash, { user: entry.user, grant, forget: now + ACCESS_TTL * 1000 });
           send(res, 200, tokens, pragma);
@@ -384,16 +464,19 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       send(res, 200, { ok: true });
       return true;
     }
-    // { "areas": ["sleep", "workouts"] } or { "areas": "all" }. It counts from the agent's
-    // next request, also with the access token it holds now.
+    // { "areas": ["sleep", "workouts"] } or { "areas": "all" }, and { "writes": ["memory"] } or
+    // { "writes": "none" }. What is left out stays as it is. It counts from the agent's next
+    // request, also with the access token it holds now.
     if (method === 'PUT' && grantId) {
       const who = need(identify(req), 'owner');
       sameOrigin(req);
       const body = await readJson(req, SMALL_BODY);
-      if (!body || typeof body !== 'object' || !('areas' in body)) throw new HttpError(400, 'Send areas: the list of what this agent may read, or "all".');
+      if (!body || typeof body !== 'object' || !('areas' in body || 'writes' in body)) throw new HttpError(400, 'Send areas: the list of what this agent may read, or "all"; or writes: what it may write, such as ["memory"] or "none".');
       let changed;
       try {
-        changed = who.grants.limit(Number(grantId), body.areas);
+        // A list from the screen may hold write:memory next to the read areas.
+        const chosen = body.areas === undefined ? { areas: undefined, writes: undefined } : splitChoices(body.areas);
+        changed = who.grants.limit(Number(grantId), chosen.areas === undefined && body.areas === undefined ? undefined : chosen.areas, body.writes !== undefined ? body.writes : chosen.writes);
       } catch (err) {
         throw new HttpError(400, err.message);
       }
@@ -414,6 +497,13 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
     },
     // What a 401 on the MCP address says: where a client finds out how to sign in.
     // Where the server does not know its own address there is nowhere to point at.
+    // Step-up (MCP authorization, "Scope Challenge Handling"): the token is fine, but the call
+    // needs a scope it lacks. scope holds what it has and what it needs, so a client that
+    // signs in again with exactly that loses nothing (2025-11-25 and 2026-07-28 alike).
+    insufficient(req, scope, description) {
+      const plain = String(description).replace(/["\\\r\n]/g, "'");
+      return `Bearer error="insufficient_scope", scope="${scope}", resource_metadata="${metadataUrl(req)}", error_description="${plain}"`;
+    },
     challenge(req, invalid = false) {
       const error = invalid ? ', error="invalid_token", error_description="The access token is not valid here or has expired."' : '';
       return served(req) ? `Bearer realm="hale", resource_metadata="${metadataUrl(req)}", scope="${SCOPE}"${error}` : `Bearer realm="hale"${error}`;

@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS daily (
   day    TEXT NOT NULL,
   metric TEXT NOT NULL,
   value  REAL NOT NULL,
+  night  INTEGER NOT NULL DEFAULT 0, -- 1 = measured during the night's sleep that ended this day
   PRIMARY KEY (day, metric)
 ) WITHOUT ROWID;
 
@@ -71,7 +72,8 @@ CREATE TABLE IF NOT EXISTS tokens (
   created   INTEGER NOT NULL,
   last_used INTEGER,
   limited_to TEXT,                   -- a read key for a website: JSON list of what it may read; NULL reads everything
-  areas      TEXT                    -- an agent key: JSON list of the areas it may read (permissions.js); NULL reads everything
+  areas      TEXT,                   -- an agent key: JSON list of the areas it may read (permissions.js); NULL reads everything
+  writes     TEXT                    -- an agent key: JSON list of what it may write, such as ["memory"]; NULL writes nothing
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -211,7 +213,8 @@ CREATE TABLE IF NOT EXISTS oauth_grants (
   resource    TEXT NOT NULL,                  -- the MCP address its tokens are for
   scope       TEXT NOT NULL DEFAULT 'read',
   created     INTEGER NOT NULL,
-  last_used   INTEGER
+  last_used   INTEGER,
+  declined    TEXT                            -- scopes the person said no to, space-separated: not asked for again
 );
 -- The tokens of a grant, as hashes. A refresh token that was traded in stays, marked spent,
 -- so that seeing it a second time can end the grant.
@@ -231,8 +234,45 @@ CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
 CREATE TABLE IF NOT EXISTS profile (
   section TEXT PRIMARY KEY,           -- about, goals, health, preferences, other
   text    TEXT NOT NULL,
-  updated INTEGER NOT NULL            -- epoch seconds
+  updated INTEGER NOT NULL,           -- epoch seconds
+  by_kind TEXT,                       -- who changed it last: owner, agent or key (NULL: the person, before agents could)
+  by_name TEXT                        -- their name at the time
 ) WITHOUT ROWID;
+
+-- The text of a profile section as it was before an agent changed it (memory.js), so the
+-- person can undo the change. Gone after 30 days, and at once when the person writes the
+-- section themselves: what they remove is then removed.
+CREATE TABLE IF NOT EXISTS profile_history (
+  id       INTEGER PRIMARY KEY,
+  section  TEXT NOT NULL,
+  text     TEXT NOT NULL,                   -- the text that was replaced
+  replaced INTEGER NOT NULL,                -- epoch seconds
+  by_kind  TEXT NOT NULL,                   -- who replaced it: agent or key
+  by_ref   INTEGER,
+  by_name  TEXT NOT NULL
+);
+
+-- What agents and the person saved about the person (memory.js): stable facts that build the
+-- profile, and dated notes. A fact that replaces another names it in supersedes; the old one
+-- stays, so the history shows and an undo brings it back. Forgetting marks a memory, and the
+-- daily upkeep removes it for good after 30 days.
+CREATE TABLE IF NOT EXISTS memories (
+  id           INTEGER PRIMARY KEY,
+  kind         TEXT NOT NULL CHECK (kind IN ('fact', 'note')),
+  section      TEXT,                        -- for a fact: the profile section it belongs to
+  text         TEXT NOT NULL,               -- plain text, one line
+  day          TEXT NOT NULL,               -- the day it is about, in the person's time zone
+  created      INTEGER NOT NULL,            -- epoch seconds
+  updated      INTEGER NOT NULL,
+  by_kind      TEXT NOT NULL,               -- who wrote it: owner, agent or key
+  by_ref       INTEGER,                     -- oauth_grants.id or tokens.id; NULL for the person
+  by_name      TEXT NOT NULL,               -- its name at the time
+  supersedes   INTEGER,                     -- the id of the memory this one replaces
+  forgotten_at INTEGER,                     -- set when forgotten; NULL while it counts
+  forgotten_by TEXT                         -- who forgot it, by name
+);
+CREATE INDEX IF NOT EXISTS memories_day ON memories (kind, day);
+CREATE INDEX IF NOT EXISTS memories_supersedes ON memories (supersedes) WHERE supersedes IS NOT NULL;
 
 -- What agents and keys read (activity.js): one row per tool call, REST request or briefing
 -- link. What was asked and how it went, never what came back. Kept for 400 days.
@@ -247,16 +287,19 @@ CREATE TABLE IF NOT EXISTS access_log (
   area    TEXT,                              -- the area it reads (permissions.js)
   summary TEXT NOT NULL DEFAULT '',          -- period, codes, category: what was asked for
   outcome TEXT NOT NULL,                     -- ok, refused or error
-  bytes   INTEGER NOT NULL DEFAULT 0         -- the size of the answer
+  bytes   INTEGER NOT NULL DEFAULT 0,        -- the size of the answer
+  undo    TEXT,                              -- for a write: JSON with the ids it takes to undo it (memory.js), never the text
+  undone  INTEGER                            -- when it was undone
 );
 CREATE INDEX IF NOT EXISTS access_log_reader ON access_log (kind, ref, id);
 `;
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
-// The written profile is one of them: conditions and medication are health data.
-export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources', 'profile'];
+// The written profile is one of them: conditions and medication are health data. So are the
+// memories agents saved, and the profile text they replaced.
+export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources', 'profile', 'profile_history', 'memories'];
 
 // The readings a day value is made from, as SQL over the name of the day value: the sleep
 // values come from sleep, the active minutes from heart rate, the others from their own metric.
@@ -277,6 +320,7 @@ function migrate(db, from) {
   add('workouts', 'details', "TEXT NOT NULL DEFAULT '{}'");
   add('tokens', 'limited_to', 'TEXT');
   add('tokens', 'areas', 'TEXT');
+  add('tokens', 'writes', 'TEXT');
   // The provider became part of the key of a reading. SQLite cannot change a key in place,
   // so the table is rebuilt once; readings from before keep an empty provider and are
   // adopted by the provider that sends them again.
@@ -305,7 +349,58 @@ function migrate(db, from) {
     CREATE INDEX IF NOT EXISTS events_external ON events (external_id);
   `);
   add('sync_runs', 'skipped', 'INTEGER NOT NULL DEFAULT 0');
+  add('profile', 'by_kind', 'TEXT');
+  add('profile', 'by_name', 'TEXT');
+  add('access_log', 'undo', 'TEXT');
+  add('access_log', 'undone', 'INTEGER');
+  add('oauth_grants', 'declined', 'TEXT');
+  add('daily', 'night', 'INTEGER NOT NULL DEFAULT 0');
+  memorySearch(db);
   if (from < 4) freezeLeftBehind(db);
+}
+
+// Full-text search over the memories (FTS5), kept in step by triggers. The index holds the
+// words of each memory, so it is health data like the memories: what is removed is removed
+// from it too (memory.js rebuilds it after a removal). A SQLite without FTS5 gets no index,
+// and memory.js ranks in JavaScript instead; triggers from a SQLite that had it are dropped,
+// or no memory could be saved.
+function memorySearch(db) {
+  let fts = true;
+  try {
+    db.exec("CREATE VIRTUAL TABLE temp.fts5_probe USING fts5(x); DROP TABLE temp.fts5_probe;");
+  } catch {
+    fts = false;
+  }
+  if (!fts) {
+    db.exec('DROP TRIGGER IF EXISTS memories_ai; DROP TRIGGER IF EXISTS memories_ad; DROP TRIGGER IF EXISTS memories_au;');
+    return;
+  }
+  const had = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'memories_fts'").get();
+  db.exec(`
+    CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id', tokenize='porter unicode61 remove_diacritics 2');
+    CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+      INSERT INTO memories_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+      INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END;
+    CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF text ON memories BEGIN
+      INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', old.id, old.text);
+      INSERT INTO memories_fts (rowid, text) VALUES (new.id, new.text);
+    END;
+  `);
+  // Memories saved while there was no index are added once.
+  if (!had) db.exec("INSERT INTO memories_fts (memories_fts) VALUES ('rebuild')");
+}
+
+// True when this database has the full-text index of the memories.
+export const hasMemoryIndex = (db) => Boolean(db.get("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'"));
+
+// After memories were removed for good, the index is written anew from what is left. A
+// removal from FTS5 is a marker next to the old entry until the index is merged, so without
+// this the words of a removed memory could stay in the file.
+export function rebuildMemoryIndex(db) {
+  if (hasMemoryIndex(db)) db.run("INSERT INTO memories_fts (memories_fts) VALUES ('rebuild')");
 }
 
 // The index on the ids of readings. It serves one thing: finding the readings a source says
@@ -433,7 +528,7 @@ const isBusy = (err) => (err?.errcode & 0xff) === 5;
 // A database that carries it (as its user_version) was prepared by this version, so opening
 // it again needs no writes. A server with many people opens databases all the time.
 let prepared = null;
-const PREPARED = () => (prepared ??= createHash('sha256').update(SCHEMA + migrate + JSON.stringify(KNOWN_TYPES)).digest().readUInt32BE() >>> 1);
+const PREPARED = () => (prepared ??= createHash('sha256').update(SCHEMA + migrate + memorySearch + JSON.stringify(KNOWN_TYPES)).digest().readUInt32BE() >>> 1);
 function isPrepared(db) {
   if (db.prepare('PRAGMA user_version').get().user_version !== PREPARED()) return false;
   const row = db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get();

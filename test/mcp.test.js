@@ -2,6 +2,7 @@
 // confident answer to another question, in a size that fits in a conversation.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { metric as kind } from '../public/metrics.js';
 import { createServer } from 'node:http';
 import { createApp, VERSION } from '../src/app.js';
 import { createAuth } from '../src/auth.js';
@@ -177,7 +178,7 @@ test('the day, week and month values the database adds up are the ones the readi
         for (const s of sent.filter((x) => x.metric === metric && x.provider === (source === 'fitbit' || !watchDays.has(x.day) ? 'fitbit' : 'garmin')).sort((a, b) => a.start.localeCompare(b.start))) (want[key(s.day)] ??= []).push(s.value);
         const got = readings(db, { metrics: [metric], bucket, source, days: 80 }).rows;
         assert.equal(got.length, Object.keys(want).length);
-        for (const r of got) assert.ok(Math.abs(r[metric] - add[agg](want[r[bucket]])) < 0.006, `${metric} ${bucket} ${source} ${r[bucket]}: ${r[metric]}`);
+        for (const r of got) assert.ok(Math.abs(r[metric] - add[agg](want[r[bucket]])) <= 0.5 * 10 ** -kind(metric, { agg }).exact + 1e-9, `${metric} ${bucket} ${source} ${r[bucket]}: ${r[metric]}`);
       }
     }
   }
@@ -203,10 +204,11 @@ test('a client of version 2026-07-28 is served without a handshake', () => {
   assert.equal(r.supportedVersions[0], '2026-07-28');
   assert.ok(r.supportedVersions.includes('2025-11-25'));
   assert.deepEqual([r.resultType, r.capabilities, r.cacheScope, r._meta[`${META}serverInfo`].version], ['complete', { tools: {}, resources: {}, prompts: {} }, 'private', '9.9.9']);
-  assert.ok(r.ttlMs >= 0 && r.instructions.startsWith('Read-only access'));
+  // Without a caller this is the person themselves, who may also write to the memory.
+  assert.ok(r.ttlMs >= 0 && r.instructions.startsWith('Access to'));
 
   const listed = ask('tools/list').body.result;
-  assert.deepEqual([listed.tools.length, listed.resultType, listed.cacheScope, Number.isInteger(listed.ttlMs)], [8, 'complete', 'private', true]);
+  assert.deepEqual([listed.tools.length, listed.resultType, listed.cacheScope, Number.isInteger(listed.ttlMs)], [16, 'complete', 'private', true]);
   const called = ask('tools/call', { name: 'get_workouts', arguments: { from: day(205), to: day(195) } });
   assert.deepEqual([called.status, called.body.id, called.body.result.resultType, called.body.result.isError, days(called.body.result.content[0].text)], [200, 7, 'complete', false, [day(200)]]);
   assert.equal(ask('tools/call', { name: 'get_workouts', arguments: { nope: 1 } }).body.result.isError, true);
@@ -236,7 +238,7 @@ test('a client that starts with a handshake is served as before', () => {
   assert.equal(ask('initialize', { protocolVersion: '2026-07-28' }).body.result.protocolVersion, '2025-11-25', 'the version without a handshake is not agreed on in one');
   for (const headers of [{}, { 'mcp-protocol-version': '2025-11-25' }, { 'mcp-protocol-version': '2025-06-18' }]) {
     const listed = ask('tools/list', {}, headers);
-    assert.deepEqual([listed.status, listed.body.result.tools.length, 'resultType' in listed.body.result], [200, 8, false]);
+    assert.deepEqual([listed.status, listed.body.result.tools.length, 'resultType' in listed.body.result], [200, 16, false]);
   }
   assert.deepEqual(ask('ping').body.result, {});
   const unknown = ask('tools/list', {}, { 'mcp-protocol-version': '1999-01-01' });

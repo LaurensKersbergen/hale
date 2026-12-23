@@ -121,10 +121,10 @@ test('the daily round of housekeeping starts retention only when it is set', () 
   const started = [];
   const start = (name, steps) => (started.push(name), [...steps]);
   upkeep(db, start);
-  assert.deepEqual(started, ['work out naps and core sleep in stored nights']);
+  assert.deepEqual(started, ['nights in stored readings']);
   setRetention(db, 365, { confirm: true });
   upkeep(db, start);
-  assert.deepEqual(started, ['work out naps and core sleep in stored nights', 'apply retention']);
+  assert.deepEqual(started, ['nights in stored readings', 'apply retention']);
   assert.equal(retentionStatus(db).last_run != null, true);
 });
 
@@ -235,17 +235,17 @@ test('a nap is told apart while the total of the day stays what it was', () => {
   send(db, { samples: NIGHT });
   const sleepValues = () => Object.fromEntries(db.all("SELECT metric, value FROM daily WHERE day = '2026-12-04' AND metric LIKE 'sleep_%' ORDER BY metric").map((r) => [r.metric, r.value]));
   // A night without a nap has no nap value at all, so nothing is added to days that had none.
-  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_core_min: 240, sleep_deep_min: 240, sleep_min: 480, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
+  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_core_min: 240, sleep_deep_min: 240, sleep_min: 480, sleep_night_min: 480, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
 
   send(db, { samples: [NAP] });
   // sleep_min is all sleep of the day, the nap included, as it was before naps were told apart;
   // onset and wake are still those of the night.
-  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_core_min: 240, sleep_deep_min: 240, sleep_min: 520, sleep_nap_min: 40, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
+  assert.deepEqual(sleepValues(), { sleep_awake_min: 0, sleep_core_min: 240, sleep_deep_min: 240, sleep_min: 520, sleep_nap_min: 40, sleep_night_min: 480, sleep_onset: -60, sleep_rem_min: 0, sleep_wake: 420 });
 
   assert.equal(sleepNights(db, { from: '2026-12-04', to: '2026-12-04' }).nights[0].nap_min, 40);
   const text = callTool(db, 'get_sleep', { from: '2026-12-04', to: '2026-12-04' });
-  assert.match(text, /\nday,sleep_min,deep_min,rem_min,awake_min,nap_min,onset,wake,/);
-  assert.match(text, /\n2026-12-04,520,240,0,0,40,23:00,07:00/);
+  assert.match(text, /\nday,night_min,sleep_min,deep_min,rem_min,awake_min,nap_min,onset,wake,/);
+  assert.match(text, /\n2026-12-04,480,520,240,0,0,40,23:00,07:00/);
   assert.equal(readings(db, { metrics: ['sleep_nap_min', 'sleep_min'], from: '2026-12-04', to: '2026-12-04' }).rows[0].sleep_nap_min, 40);
 
   // The nap is removed at the source: its day value goes with it.
@@ -393,7 +393,7 @@ const FLOW = { category: 'menstrual_cycle', type: 'menstrual_flow', start: at(0)
 test('get_events shows meals and the cycle with their details', () => {
   const db = openDb(':memory:');
   send(db, { events: [MEAL, FLOW] }, 'iPhone');
-  assert.equal(TOOLS.length, 8);
+  assert.equal(TOOLS.length, 16);
   assert.deepEqual(Object.keys(TOOLS.find((t) => t.name === 'get_events').inputSchema.properties), ['category', 'days', 'from', 'to', 'end']);
 
   const meals = callTool(db, 'get_events', { category: 'meal', days: 7, end: '2026-12-04' });
@@ -677,7 +677,7 @@ test('housekeeping for real: telling naps apart and retention together lose no d
   // active minutes because the profile changed, all asked for at the same moment.
   const jobs = upkeep(db);
   setProfile(db, { max_hr: 185 }, { later: (steps) => jobs.push(startJob('count active minutes again', steps)) });
-  assert.deepEqual(jobs.map((j) => j.name), ['work out naps and core sleep in stored nights', 'apply retention', 'count active minutes again']);
+  assert.deepEqual(jobs.map((j) => j.name), ['nights in stored readings', 'apply retention', 'count active minutes again']);
   assert.deepEqual(jobs.slice(1).map((j) => j.status), ['waiting', 'waiting']);
   await Promise.all(jobs.map((j) => j.finished));
   assert.deepEqual(jobs.map((j) => j.status), ['done', 'done', 'done']);
@@ -969,7 +969,7 @@ test('a number of days saved before removing existed is not acted on until it is
 
     assert.equal(applyRetention(s.db, { now: NOW }), null);
     assert.deepEqual([...retentionSteps(s.db, { now: NOW })], []);
-    assert.deepEqual(upkeep(s.db, (name) => name), ['work out naps and core sleep in stored nights']);
+    assert.deepEqual(upkeep(s.db, (name) => name), ['nights in stored readings']);
     const applied = await s.owner('/api/retention/apply', { method: 'POST', body: {} });
     assert.deepEqual([applied.status, applied.json.applied], [200, false]);
     assert.match(applied.json.message, /^Retention is set to 30 days but not confirmed; nothing is removed until you confirm\./);

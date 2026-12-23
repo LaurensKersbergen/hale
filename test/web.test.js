@@ -12,6 +12,7 @@ import { openAccounts } from '../src/accounts.js';
 import { ingest } from '../src/ingest.js';
 import { createSecrets, newKey } from '../src/secrets.js';
 import { demoPayload } from '../scripts/demo.js';
+import { getMemory, remember } from '../src/memory.js';
 
 // These tests drive the real page in a real browser. A machine without Playwright or Chrome
 // skips them, so `npm test` still passes there; the reason is printed.
@@ -40,14 +41,15 @@ async function boot() {
   const db = openDb(':memory:');
   const auth = createAuth(db, KEY);
   const now = Date.now() / 1000;
-  ingest(db, demoPayload({ now: now * 1000 }), { now });
+  const demo = demoPayload({ now: now * 1000 });
+  ingest(db, { ...demo, samples: demo.samples.filter((s) => s.metric !== 'heart_rate') }, { now });
   // Heart rate from two providers, one of which stopped five days ago: that is what raises the banner.
   const hr = (source, base, type) => Array.from({ length: 24 * 40 }, (_, h) => ({ metric: 'heart_rate', start: Math.floor(now) - h * 3600, end: Math.floor(now) - h * 3600, value: base + (h % 17), source, device: { type } }));
   ingest(db, { samples: hr('Fitbit Charge', 62, 'band') }, { now: now - 5 * 86400, provider: 'fitbit' });
   ingest(db, { samples: hr('Forerunner', 70, 'watch') }, { now, provider: 'garmin' });
   const server = createServer(createApp({ db, auth, secrets: createSecrets({ current: newKey() }) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { base: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return { base: `http://127.0.0.1:${server.address().port}`, close: () => server.close(), db };
 }
 
 test('the page shows what the server can do', { skip: skip || false }, async (t) => {
@@ -127,7 +129,8 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
   });
 
   await t.test('recovery shows what moved: resting heart rate when that is off and HRV is not', async () => {
-    const facts = { hrv_7d_ms: 60, hrv_change_pct: 0, resting_hr_7d: 61, resting_hr_delta: 7 };
+    const night = new Date().toISOString().slice(0, 10);
+    const facts = { hrv_last_night_ms: 60, hrv_last_night_date: night, resting_hr_last_night: 61, resting_hr_last_night_date: night, led_by: 'resting_hr' };
     const show = async (change) => {
       await page.route('**/api/briefing', async (route) => {
         const response = await route.fetch();
@@ -144,10 +147,30 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
       await page.unroute('**/api/briefing');
       return seen;
     };
-    assert.deepEqual(await show({}), ['61 bpm resting', '#/data/resting_hr']);
-    assert.deepEqual(await show({ hrv_change_pct: -25 }), ['60 ms HRV', '#/data/hrv']);
-    assert.deepEqual(await show({ hrv_change_pct: -25, hrv_kind: 'rmssd' }), ['60 ms HRV', '#/data/hrv_rmssd']);
+    assert.deepEqual(await show({}), ['61 bpm resting heart rate', '#/data/resting_hr']);
+    assert.deepEqual(await show({ led_by: 'hrv' }), ['60 ms HRV', '#/data/hrv']);
+    // A watch that is off at night: the average of the week, under the heading of the week.
+    assert.deepEqual(await show({ hrv_last_night_ms: null, hrv_7d_ms: 58, led_by: 'hrv' }), ['58 ms HRV', '#/data/hrv']);
+    assert.deepEqual(await show({ led_by: 'hrv_rmssd', hrv_kind: 'rmssd' }), ['60 ms HRV (RMSSD)', '#/data/hrv_rmssd']);
     await page.goto('about:blank');
+  });
+
+  await t.test('a tile and the chart behind it give the same number, in every range', async () => {
+    await page.goto('about:blank');
+    await go('');
+    await page.locator('.pillar').first().waitFor();
+    const tiles = await page.locator('.pillar:has(a)').evaluateAll((list) => list.map((li) => [li.querySelector('a').getAttribute('href'), li.querySelector('.pillar-value strong').innerText]));
+    assert.ok(tiles.length >= 3);
+    for (const [href, number] of tiles) {
+      await go(href.slice(2));
+      for (const range of ['7 days', '30 days', '90 days', 'A year']) {
+        await page.getByRole('button', { name: range, exact: true }).click();
+        await page.waitForFunction((r) => document.querySelector('svg.chart') && !document.querySelector('.chart-area.is-loading') && (document.querySelector('svg.chart').getAttribute('aria-label') || '').includes(`last ${r.toLowerCase().replace(/^a /, '')},`), range);
+        assert.equal(await page.locator('.chart-value strong').innerText(), number, `${href}, ${range}`);
+        assert.match(await page.locator('.chart-when').first().innerText(), /^(Last night|Night of .+|7-day average|Last 7 days)$/);
+      }
+    }
+    await page.getByRole('button', { name: '30 days' }).click();
   });
 
   await t.test('data: a kind without readings in the range says so', async () => {
@@ -210,6 +233,28 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.press('textarea[name=goals]', 'Tab');
     await page.getByText('Removed', { exact: true }).first().waitFor();
     assert.equal((await (await page.request.get(app.base + '/api/profile')).json()).sections.goals.text, '');
+  });
+
+  await t.test('what agents saved is listed with who saved it, as text, and can be forgotten and brought back', async () => {
+    const coach = { kind: 'agent', ref: 7, name: 'Coach <img src=x onerror="window.injected = 2">' };
+    const fact = remember(app.db, { kind: 'fact', section: 'health', text: 'Knee <b>surgery</b> in 2019' }, { by: coach }).memory;
+    remember(app.db, { kind: 'note', text: 'Felt rested after the long weekend' }, { by: coach });
+    await go('settings/profile');
+    const list = page.locator('#memories');
+    await list.waitFor();
+    assert.equal(await list.locator('li').count(), 2);
+    const first = list.locator('li', { hasText: 'Knee' });
+    assert.equal(await first.locator('.row-name').innerText(), 'Knee <b>surgery</b> in 2019');
+    assert.match(await first.locator('.row-sub').innerText(), /^Fact · Conditions and medication · saved by Coach <img src=x onerror="window.injected = 2">/);
+    assert.deepEqual([await page.evaluate(() => window.injected), await page.locator('main img, main b').count()], [undefined, 0]);
+    await first.getByRole('button', { name: /^Forget/ }).click();
+    await page.locator('#memories-forgotten').waitFor({ state: 'attached' });
+    assert.equal(getMemory(app.db, fact.id).forgotten_at != null, true);
+    await page.getByText(/^Forgotten \(1\)/).click();
+    await page.locator('#memories-forgotten li').getByRole('button', { name: /^Restore/ }).click();
+    await page.locator('#memories-forgotten').waitFor({ state: 'detached' });
+    assert.equal(getMemory(app.db, fact.id).forgotten_at, null);
+    assert.equal(await page.locator('#memories li').count(), 2);
   });
 
   await t.test('keeping and leaving, and the server', async () => {
@@ -718,7 +763,10 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal(await page.title(), 'Olna');
     assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
     const text = await page.locator('main').innerText();
-    assert.match(text, /It cannot: change, add or delete anything/);
+    assert.match(text, /It cannot: change or delete your health data, or connect anything/);
+    // Remembering is a box of its own, ticked for a new agent; the person can untick it.
+    assert.match(text, /It may also\s+Remember for you/);
+    assert.equal(await page.locator('#consent-area-write-memory').isChecked(), true);
     // A box for each area. Meals, the cycle and pregnancy are for the person to tick.
     assert.match(text, /Meals, the menstrual cycle and pregnancy/);
     assert.equal(await page.locator('#consent-area-events').isChecked(), false);
@@ -748,7 +796,7 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     await page.getByRole('button', { name: 'Manage agents' }).click();
     const row = page.locator('#connected-agents .conn');
     assert.equal(await row.locator('.conn-name').innerText(), NAME);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · connected \w+ \d+, \d{4} · last used just now/);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · may remember · connected \w+ \d+, \d{4} · last used just now/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     // What it may read is changed in place, and counts for the token it holds.
     await row.getByRole('button', { name: /^What .* may read$/ }).click();
@@ -756,14 +804,18 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     await access.getByText('It has not read anything yet.').waitFor();
     assert.equal(await access.locator('input[name=events]').isChecked(), false);
     await access.locator('input[name=sleep]').uncheck();
+    // Remembering was ticked when it was approved; taking it away is one box too.
+    assert.equal(await access.locator('input[name="write:memory"]').isChecked(), true);
+    await access.locator('input[name="write:memory"]').uncheck();
     await access.getByRole('button', { name: 'Save' }).click();
     await access.getByText('Saved').waitFor();
     const tools = async () => (await (await read()).json()).result.tools.map((t) => t.name);
     assert.equal((await tools()).includes('get_sleep'), false);
+    assert.equal((await tools()).includes('remember'), false);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     await access.getByRole('button', { name: 'Close' }).click();
     await page.waitForFunction(() => document.querySelectorAll('dialog').length === 1);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources/);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources · connected/);
     // Revoking asks first. Cancel leaves the agent working.
     const asked = page.locator('dialog.is-alert');
     await row.getByRole('button', { name: /^Revoke/ }).click();
@@ -833,6 +885,80 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
 });
 
 test.after(() => browser?.close());
+
+test('an agent asks for more: the screen shows only what is new, and an approval link is one click', { skip: skip || false }, async (t) => {
+  const app = await boot();
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    app.close();
+  });
+  const problems = [];
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+
+  const redirect = `${app.base}/healthz`;
+  const json = { 'content-type': 'application/json' };
+  const login = await fetch(`${app.base}/api/login`, { method: 'POST', headers: json, body: JSON.stringify({ key: KEY }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const owner = async (path, body) => (await fetch(`${app.base}${path}`, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify(body) })).json();
+  const { client_id } = await (await fetch(`${app.base}/oauth/register`, { method: 'POST', headers: json, body: JSON.stringify({ client_name: 'Sleep coach', redirect_uris: [redirect] }) })).json();
+  const query = (scope, state) => new URLSearchParams({ response_type: 'code', client_id, redirect_uri: redirect, state, scope, code_challenge: createHash('sha256').update('v'.repeat(43)).digest('base64url'), code_challenge_method: 'S256', resource: `${app.base}/mcp` });
+  // Connected before, for sleep only.
+  const first = await owner('/api/oauth/consent', { query: `?${query('read:sleep', 'a')}` });
+  const { redirect: to } = await owner('/api/oauth/decision', { query: `?${query('read:sleep', 'a')}`, ticket: first.ticket, approve: true });
+  const trade = (code) => fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'v'.repeat(43), client_id, redirect_uri: redirect }) });
+  await trade(new URL(to).searchParams.get('code'));
+
+  await t.test('signing in again for more shows that one box, and what it has already', async () => {
+    await page.goto(`${app.base}/#key=${encodeURIComponent(KEY)}`);
+    await page.locator('.shell').waitFor();
+    await page.goto(`${app.base}/oauth/authorize?${query('read:sleep write:settings', 'b')}`);
+    await page.waitForSelector('#consent-approve');
+    assert.equal(await page.locator('h1').innerText(), 'Allow more?');
+    const text = await page.locator('main').innerText();
+    assert.match(text, /Sleep coach is connected already, and asks to also:/);
+    assert.match(text, /It may already: read sleep\. That stays as it is\./);
+    assert.deepEqual(await page.locator('main input[type=checkbox]').evaluateAll((boxes) => boxes.map((b) => [b.name, b.checked])), [['write:settings', true]]);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await page.click('#consent-approve');
+    await page.waitForURL(/\/healthz\?code=/);
+    // The agent holds more once its client trades the code.
+    await trade(new URL(page.url()).searchParams.get('code'));
+    const status = await (await fetch(`${app.base}/api/status`, { headers: { cookie } })).json();
+    assert.deepEqual(status.agents.map((a) => [a.name, a.scope]), [['Sleep coach', 'read:sleep write:settings']]);
+  });
+
+  await t.test('a link an agent hands over: what it asks, and one click to allow it', async () => {
+    const key = await owner('/api/tokens', { scope: 'read', name: 'Script', areas: ['profile'] });
+    const asked = await (await fetch(`${app.base}/mcp`, { method: 'POST', headers: { ...json, authorization: `Bearer ${key.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_targets', arguments: { steps: 9000 } } }) })).json();
+    const link = /http\S+\/approve\?r=[\w-]+/.exec(asked.result.content[0].text)[0];
+
+    // Someone who is not signed in signs in first.
+    const other = await browser.newContext({ viewport: { width: 375, height: 800 } });
+    t.after(() => other.close());
+    const stranger = await other.newPage();
+    await stranger.goto(link);
+    await stranger.waitForSelector('#owner-key');
+    await stranger.fill('#owner-key', KEY);
+    await stranger.click('button[type=submit]');
+    await stranger.waitForSelector('#approval-approve');
+    assert.match(await stranger.locator('main').innerText(), /Script \(a key\) asks to also:\s+Change your settings/);
+    await stranger.click('#approval-approve');
+    await stranger.locator('.shell').waitFor();
+    assert.equal(new URL(stranger.url()).pathname, '/');
+    const keys = (await (await fetch(`${app.base}/api/status`, { headers: { cookie } })).json()).tokens;
+    assert.deepEqual(keys.find((k) => k.name === 'Script').writes, ['settings']);
+
+    // The same link a second time has nothing to approve.
+    await page.goto(link);
+    await page.getByText('Nothing to approve').waitFor();
+  });
+
+  // The 404 is the used link; the 401 the page finding out nobody is signed in.
+  await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|404)/.test(p)), []));
+});
 
 test('consent for health data comes first: before the page, and before an agent is approved', { skip: skip || false }, async (t) => {
   // Run as a service: the one person here is asked too, and has not answered yet.

@@ -1,8 +1,9 @@
-import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, metricName, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
-import { h, icon, kbd, MOD, busy, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
+import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
+import { h, icon, kbd, MOD, busy, toast, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
 import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
-import { DAY } from './trend.js';
+import { DAY, rolling } from './trend.js';
+import { goalOf, metric, metricInText, minutesFromHeart, pillarLead, writerFor } from './metrics.js';
 import { renderData, renderSources } from './views.js';
 import { renderSettings, settingsPages } from './settings.js';
 
@@ -25,15 +26,24 @@ let todaySeen = false;
 hooks.addCleanup = (fn) => cleanups.push(fn);
 
 async function load() {
-  const [status, briefing, series, workouts, health, me] = await Promise.all([
+  const [status, briefing, series, workouts, health, me, theirs] = await Promise.all([
     api('/api/status'),
     api('/api/briefing'),
-    api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,hrv_rmssd,resting_hr'),
+    api('/api/readings?days=90&bucket=day&metrics=sleep_min,sleep_night_min,steps,exercise_min,vo2max,hrv,hrv_rmssd,resting_hr,intensity_min'),
     api('/api/workouts?days=7'),
     // The page works without it, so a failing health check must not lock anyone out.
     api('/api/health').catch(() => null),
     api('/api/me').catch(() => null),
+    // Days only the provider has a value for: the briefing counts them, so the lines do too.
+    api('/api/readings?days=90&bucket=day&metrics=resting_hr,hrv_rmssd&computed_by=provider').catch(() => null),
   ]);
+  const days = new Map(series.rows.map((r) => [r.day, r]));
+  for (const { day, ...own } of theirs?.rows || []) {
+    const row = days.get(day) || { day };
+    for (const [code, value] of Object.entries(own)) row[code] ??= value;
+    days.set(day, row);
+  }
+  series.rows = [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
   loadedAt = Date.now();
   Object.assign(state, { status, briefing, health, me, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
   // Uptime and memory change all the time, so only what a person would act on is compared.
@@ -378,10 +388,30 @@ async function renderConsent() {
     await api('/api/logout', { method: 'POST', body: {} });
     renderLogin('');
   });
+  // An agent that is connected already and asks for more (a step-up): only what is new.
+  if (info.existing) {
+    return flow({ title: 'Allow more?', wide: true, cls: 'consent' },
+      h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' is connected already, and asks to also:'),
+      choices.el,
+      h('ul', { cls: 'plain consent-facts' },
+        h('li', { id: 'consent-existing' }, h('strong', {}, 'It may already: '), mayAlready(info.existing), '. That stays as it is.'),
+        h('li', {}, h('strong', {}, 'After you decide, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
+        info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
+      ),
+      h('p', { cls: 'notice is-warn' }, 'Approve only if you asked this agent for something that needs it a moment ago.'),
+      error,
+      h('div', { cls: 'flow-actions' }, refuse, approve),
+      !info.person && h('p', { cls: 'hint' }, other),
+      legalLinks(),
+    );
+  }
   flow({ title: 'Connect an agent?', wide: true, cls: 'consent' },
-    h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' asks to read your health data on this server.'),
+    h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), (info.areas || []).some((a) => a.write) ? ' asks to read your health data on this server, and to remember things for you.' : ' asks to read your health data on this server.'),
     h('ul', { cls: 'plain consent-facts' },
-      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything. You can change what it may read later, under Connections.'),
+      // With a box for remembering, what it cannot do is said around that box.
+      h('li', {}, h('strong', {}, 'It cannot: '), (info.areas || []).some((a) => a.write)
+        ? 'change or delete your health data, or connect anything. If you let it remember, it saves notes you can see, undo and forget under Settings › Profile. You can change all of this later, under Connections.'
+        : 'change, add or delete anything. You can change what it may read later, under Connections.'),
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
     ),
@@ -393,6 +423,59 @@ async function renderConsent() {
     h('div', { cls: 'flow-actions' }, refuse, approve),
     !info.person && h('p', { cls: 'hint' }, other),
     legalLinks(),
+  );
+}
+
+// "read everything and remember things for you": what an agent holds, in words.
+const WRITE_WORDS = { memory: 'remember things for you', settings: 'change your settings' };
+function mayAlready({ reads, writes = [] }) {
+  const parts = [`read ${reads}`, ...writes.map((w) => WRITE_WORDS[w] ?? w)];
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
+// ----------------------------------------------------------- approving more
+
+// An agent or a key that needed a permission it lacks hands the person a link to /approve.
+// It is read once, before anything changes the address bar.
+const approvalId = location.pathname === '/approve' ? (new URLSearchParams(location.search).get('r') ?? '') : null;
+
+// Shows what the agent asks for, and lets the person allow it or say no. Nothing is allowed
+// without the click: the link only says what was asked.
+async function renderApproval() {
+  const gone = (message) => flow({ title: 'Nothing to approve', wide: true }, h('p', { cls: 'error', role: 'alert' }, message), h('p', { cls: 'hint' }, 'Nothing was changed. Ask the agent again if you still want this.'));
+  let info;
+  try {
+    info = await api('/api/approvals/show', { method: 'POST', body: { id: approvalId } });
+  } catch (err) {
+    if (err.status === 401) return renderLogin('');
+    return gone(err.message);
+  }
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const approve = h('button', { cls: 'btn btn-primary', type: 'button', id: 'approval-approve' }, 'Allow');
+  const refuse = h('button', { cls: 'btn', type: 'button', id: 'approval-refuse' }, 'Don’t allow');
+  const leave = () => {
+    history.replaceState(null, '', '/');
+    return start();
+  };
+  const decide = (yes) =>
+    busy(yes ? approve : refuse, async () => {
+      error.textContent = '';
+      try {
+        await api('/api/approvals/decide', { method: 'POST', body: { id: approvalId, approve: yes } });
+        toast(yes ? `${info.name} may now ${info.items.map((i) => (i.write ? i.short : `read ${i.short}`)).join(' and ')}.` : `${info.name} was not allowed. Nothing changed.`);
+        await leave();
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+  approve.addEventListener('click', () => decide(true));
+  refuse.addEventListener('click', () => decide(false));
+  flow({ title: 'Allow more?', wide: true, cls: 'consent' },
+    h('p', { cls: 'flow-lead' }, h('strong', { id: 'approval-name' }, info.name), info.kind === 'agent' ? ' asks to also:' : ' (a key) asks to also:'),
+    h('ul', { cls: 'plain consent-facts', id: 'approval-items' }, info.items.map((i) => h('li', {}, h('strong', {}, i.name), ' ', h('span', { cls: 'hint' }, i.detail)))),
+    h('p', { cls: 'hint' }, 'You can take this back at any time, under Connections.'),
+    error,
+    h('div', { cls: 'flow-actions' }, refuse, approve),
   );
 }
 
@@ -448,51 +531,56 @@ const monthOf = (points) => {
   return spark(points.filter((p) => p.t >= since));
 };
 
-// Aerobic work is judged per week, so its line is a rolling 7-day total rather than spiky single days.
-function rollingWeek(metric) {
-  const byDay = new Map(pointsOf(metric).map((p) => [p.t, p.v]));
-  const first = Math.min(...byDay.keys());
-  const end = Date.parse(`${state.briefing.date}T00:00:00Z`);
-  const out = [];
-  for (let t = first + 6 * DAY; t <= end; t += DAY) out.push({ t, v: [0, 1, 2, 3, 4, 5, 6].reduce((sum, n) => sum + (byDay.get(t - n * DAY) ?? 0), 0) });
-  return out;
+// The line in a tile is its number day by day, so it ends on the number beside it: each night, or
+// the seven days up to each day, as an average or, for exercise minutes, a total.
+function lineOf(code, period) {
+  const end = Date.parse(state.briefing.as_of);
+  if (code === 'sleep') return monthOf(state.series.filter((r) => r.sleep_min != null).map((r) => ({ t: Date.parse(r.day), v: r.sleep_night_min ?? r.sleep_min })));
+  if (period === 'night') return monthOf(pointsOf(code));
+  if (code === 'vo2max') return monthOf(pointsOf(code));
+  if (code === 'exercise_min') return monthOf(rolling(pointsOf(minutesFromHeart(state.briefing) ? 'intensity_min' : code), { total: true, end }));
+  // Today's steps are not all there yet.
+  if (code === 'steps') return monthOf(rolling(pointsOf(code).filter((p) => p.t < end)));
+  return monthOf(rolling(pointsOf(code)));
 }
 
-// Recovery is judged on two measures. The tile shows HRV, or resting heart rate when that is what
-// moved: the number, the line and the chart behind it are always of the same one.
-const step = (moved, some, much) => (moved >= much ? 2 : moved >= some ? 1 : 0);
-const recoveryBy = (f) =>
-  f.hrv_7d_ms == null || step(f.resting_hr_delta ?? 0, 3, 6) > step(-(f.hrv_change_pct ?? 0), 10, 20) ? 'resting_hr' : f.hrv_kind === 'rmssd' ? 'hrv_rmssd' : 'hrv';
-
-// One tile, one number, one chart.
-const PILLARS = {
-  sleep: {
-    to: () => 'sleep',
-    value: (f, goal) => [hm(f.avg_7d_min), `of ${num(goal.sleep_hours, goal.sleep_hours % 1 ? 1 : 0)}h a night`],
-    chart: () => monthOf(pointsOf('sleep_min')),
-  },
-  cardio: {
-    to: (f) => (f.exercise_min_7d != null ? 'exercise_min' : f.steps_avg_7d != null || f.steps_today != null ? 'steps' : 'vo2max'),
-    value: (f, goal) =>
-      f.exercise_min_7d != null ? [num(f.exercise_min_7d), `of ${num(goal.aerobic_min_week)} min a week`]
-      : f.steps_avg_7d != null ? [num(f.steps_avg_7d), `of ${num(goal.steps)} steps a day`]
-      : f.steps_today != null ? [num(f.steps_today), `of ${num(goal.steps)} steps today`]
-      : [num(f.vo2max, 1), metricName('vo2max')],
-    chart: (f) => {
-      const by = PILLARS.cardio.to(f);
-      return monthOf(by === 'exercise_min' ? rollingWeek(by) : pointsOf(by));
-    },
-  },
-  strength: {
-    value: (f, goal) => [String(f.last_7d_days), `of ${plural(goal.strength_days_week, 'day')} a week`],
-    chart: () => weekBlocks(),
-  },
-  recovery: {
-    to: recoveryBy,
-    value: (f) => (recoveryBy(f) === 'resting_hr' ? [num(f.resting_hr_7d), 'bpm resting'] : [num(f.hrv_7d_ms), `ms ${metricName('hrv')}`]),
-    chart: (f) => monthOf(pointsOf(recoveryBy(f))),
-  },
+// One tile, one number, one chart. The number is the headline number of its kind (see metrics.js),
+// so the chart behind it opens on the same one. The heading above the tiles says what it covers.
+const shortDay = (t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const tile = (code, unit) => {
+  const { v, period, t } = pillarLead(code, state.briefing);
+  return { to: code, value: code === 'sleep' ? hm(v) : writerFor(metric(code))(v), unit, night: period === 'night' ? t : null, chart: () => lineOf(code, period) };
 };
+const PILLARS = {
+  sleep: (f, goal) => tile('sleep', `of ${goalOf('sleep', goal).text}`),
+  cardio(f, goal) {
+    if (f.exercise_min_7d != null) return tile('exercise_min', `of ${goalOf('exercise_min', goal).text} min`);
+    if (f.steps_avg_7d != null || f.steps_today != null) return tile('steps', `of ${goalOf('steps', goal).text} steps ${f.steps_avg_7d != null ? 'a day' : 'today'}`);
+    return tile('vo2max', `VO₂ max on ${shortDay(Date.parse(f.vo2max_measured))}`);
+  },
+  strength: (f, goal) => ({ value: String(f.last_7d_days), unit: `of ${plural(goal.strength_days_week, 'day')}`, chart: weekBlocks }),
+  // HRV, or resting heart rate when that is further off: the briefing says which.
+  recovery: (f) => tile(f.led_by, `${metric(f.led_by).unit} ${metricInText(f.led_by)}`),
+};
+
+// The night and the week apart, each under a heading that says what its numbers cover. A night that
+// is not the one the heading names has its date beside the number.
+function pillarBlocks() {
+  const b = state.briefing;
+  const asOf = new Date(b.as_of + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const tiles = b.pillars.map((p) => ({ p, ...(p.status !== 'no_data' && p.facts ? PILLARS[p.id](p.facts, b.targets) : { value: '–', unit: 'No data yet', night: p.id === 'sleep' ? 0 : null }) }));
+  const newest = Math.max(...tiles.map((t) => t.night ?? 0));
+  const cell = ({ p, to, value, unit, night, chart }) => h('li', { cls: `pillar is-${p.id}` },
+    to ? h('a', { cls: 'pillar-name', href: `#/data/${to}` }, p.name, icon('chevron', 14)) : h('span', { cls: 'pillar-name' }, p.name),
+    h('div', { cls: 'pillar-value' }, h('strong', {}, value), h('span', {}, night && night !== newest ? `${unit}, ${shortDay(night)}` : unit)),
+    chart ? chart() : h('span', { cls: 'spark' }),
+  );
+  const block = (title, list) => list.length > 0 && h('section', { cls: 'pillar-block' }, h('h2', { cls: 'eyebrow' }, title), h('ul', { cls: 'pillars' }, list.map(cell)));
+  return h('div', { cls: 'pillar-blocks' },
+    block(!newest || newest === Date.parse(b.date) ? 'Last night' : `Night of ${shortDay(newest)}`, tiles.filter((t) => t.night != null)),
+    block(b.stopped ? `7 days up to ${asOf}` : 'Last 7 days', tiles.filter((t) => t.night == null)),
+  );
+}
 
 // What needs attention: what the server's health check found, and an address that is public
 // but not protected. Shown on Today; every other page shows a dot on the Today tab.
@@ -551,23 +639,11 @@ function renderToday() {
     return h('li', {}, tagged && h('span', { cls: 'tag' }, text.slice(0, cut)), h('span', {}, body.charAt(0).toUpperCase() + body.slice(1)));
   });
 
-  const cells = b.pillars.map((p) => {
-    const def = PILLARS[p.id];
-    const live = p.status !== 'no_data' && p.facts;
-    const [value, unit] = live ? def.value(p.facts, b.targets) : ['–', 'No data yet'];
-    const to = live && def.to?.(p.facts);
-    return h('li', { cls: `pillar is-${p.id}` },
-      to ? h('a', { cls: 'pillar-name', href: `#/data/${to}` }, p.name, icon('chevron', 14)) : h('span', { cls: 'pillar-name' }, p.name),
-      h('div', { cls: 'pillar-value' }, h('strong', {}, value), h('span', {}, unit)),
-      live ? def.chart(p.facts) : h('span', { cls: 'spark' }),
-    );
-  });
-
   return page(`today${first ? ' is-first' : ''}`, head,
     attention(),
     behind && h('p', { cls: 'notice is-warn' }, `No data since ${asOf}. Open Olna on your iPhone to sync.`),
     !behind && focus.length > 0 && h('section', { cls: 'focus-block' }, h('h2', { cls: 'eyebrow' }, 'Focus'), h('ol', { cls: 'focus' }, focus)),
-    h('section', {}, h('h2', { cls: 'eyebrow' }, behind ? `Pillars on ${asOf}` : 'Pillars'), h('ul', { cls: 'pillars' }, cells)),
+    pillarBlocks(),
     h('p', { cls: 'page-foot-action' }, h('button', { cls: 'btn btn-quiet btn-small', type: 'button', id: 'agent-view', onclick: openAgentView }, icon('agent', 14), 'What your agent sees')),
   );
 }
@@ -704,6 +780,7 @@ async function start() {
     return renderDataConsent();
   }
   if (consentQuery != null) return renderConsent();
+  if (approvalId != null && location.pathname === '/approve') return renderApproval();
   try {
     lastSnapshot = await load();
   } catch (err) {

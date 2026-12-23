@@ -233,8 +233,9 @@ test('an MCP client can list and call the archive tools', async () => {
     const rpc = async (id, method, params) => (await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id, method, params }, headers: read })).json.result;
 
     const tools = (await rpc(1, 'tools/list')).tools;
-    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events']);
-    assert.ok(tools.length <= 8 && tools.every((t) => t.annotations.readOnlyHint === true));
+    // A key made before agents could write reads, and writes nothing.
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events', 'recall', 'list_connections', 'get_activity']);
+    assert.ok(tools.length <= 11 && tools.every((t) => t.annotations.readOnlyHint === true));
     assert.match((await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, headers: read })).json.result.instructions, /^Read-only access.*Start with get_longevity_briefing/);
 
     const text = async (name, args) => {
@@ -242,7 +243,7 @@ test('an MCP client can list and call the archive tools', async () => {
       assert.equal(r.isError, false, JSON.stringify(r));
       return r.content[0].text;
     };
-    assert.match(await text('list_metrics', {}), /^code,unit,agg,category,first_day,last_day,readings,providers\nheart_rate,bpm,avg,heart,2026-12-04,2026-12-04,2,/);
+    assert.match(await text('list_metrics', {}), /^code,name,unit,agg,category,first_day,last_day,readings,providers,headline\nheart_rate,Heart rate,bpm,avg,heart,2026-12-04,2026-12-04,2,/);
     assert.match(await text('get_metrics', { metrics: ['heart_rate'], bucket: 'hour', from: '2026-12-04', to: '2026-12-04' }), /Units: heart_rate in bpm\ntime,heart_rate\n2026-12-04 08:00,63$/);
     assert.match(await text('get_metrics', { metrics: ['heart_rate'], source: 'all', from: '2026-12-04', to: '2026-12-04' }), /day,heart_rate@Phone\n2026-12-04,63/);
     assert.match(await text('get_sleep', {}), /^No sleep between/);

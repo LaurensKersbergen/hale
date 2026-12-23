@@ -76,7 +76,7 @@ test('nights, workouts, readings and events are read from the terminal as an age
       return got.out;
     };
 
-    assert.match(await same(['sleep', ...PERIOD], 'get_sleep', RANGE), /\n2026-03-10,419,360,/);
+    assert.match(await same(['sleep', ...PERIOD], 'get_sleep', RANGE), /\n2026-03-10,419,419,360,/);
     const nights = await s.json(['sleep', ...PERIOD]);
     assert.deepEqual([nights.from, nights.to], ['2026-03-01', '2026-03-12']);
     assert.equal(nights.nights[0].deep_min, 360);

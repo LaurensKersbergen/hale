@@ -66,7 +66,7 @@ test('nothing is readable or writable without credentials', async () => {
     assert.equal((await s.call('/api/briefing', { headers: { cookie: 'hale_session=9999999999.forged' } })).status, 401);
     // Public endpoints expose no data.
     assert.equal((await s.call('/healthz')).status, 200);
-    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 13);
+    assert.equal(Object.keys((await s.call('/openapi.json')).json.paths).length, 16);
     assert.equal((await s.call('/api/context')).status, 401);
   } finally {
     s.close();
@@ -286,7 +286,22 @@ test('an agent that only has the OpenAPI description can call everything it desc
 
     const sample = { date: '2026-11-20', end: '2026-11-20', days: 30, metrics: 'steps,hrv', from: '2026-11-01', to: '2026-11-20', source: 'best', start: Date.parse(example.workouts[0].start) / 1000, type: example.workouts[0].type, category: 'meal' };
     const ids = [];
+    // What writes (the memory and the profile, for a key allowed to remember) answers 401
+    // without a key and 403 to a key that only reads; test/memory.test.js does the rest.
+    const writes = [];
+    const concrete = (path) => path.replace('{id}', '1');
+    for (const [path, ops] of Object.entries(spec.paths)) {
+      for (const [method, op] of Object.entries(ops)) {
+        if (method === 'get') continue;
+        writes.push(op.operationId);
+        assert.ok(op.summary.length <= 300, `${method} ${path}`);
+        assert.equal((await s.call(concrete(path), { method: method.toUpperCase(), body: {} })).status, 401, `${method} ${path}`);
+        assert.equal((await s.call(concrete(path), { method: method.toUpperCase(), body: {}, headers: bearer(read) })).status, 403, `${method} ${path}`);
+      }
+    }
+    assert.deepEqual(writes, ['updateHealthProfile', 'remember', 'forgetMemory', 'restoreMemory']);
     for (const [path, { get }] of Object.entries(spec.paths)) {
+      if (!get) continue;
       ids.push(get.operationId);
       // Custom GPT actions allow 300 characters for an operation's description and 700 for a parameter's.
       assert.ok(get.summary.length <= 300, path);
@@ -311,7 +326,7 @@ test('an agent that only has the OpenAPI description can call everything it desc
         assert.match(res.headers.get('content-type'), /^application\/json/);
       }
     }
-    assert.deepEqual(ids, ['getLongevityBriefing', 'getHealthContext', 'getHealthProfile', 'getMetrics', 'getWorkouts', 'listMetricTypes', 'getReadings', 'getSleep', 'getWorkoutStats', 'getWorkoutDetail', 'getEvents', 'getSources']);
+    assert.deepEqual(ids, ['getLongevityBriefing', 'getHealthContext', 'getHealthProfile', 'recallMemories', 'getMetrics', 'getWorkouts', 'listMetricTypes', 'getReadings', 'getSleep', 'getWorkoutStats', 'getWorkoutDetail', 'getEvents', 'getSources']);
   } finally {
     s.close();
   }
@@ -358,7 +373,8 @@ test('an app that looks for OAuth before connecting is told where signing in sta
       body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     });
     assert.equal(listed.status, 200);
-    assert.equal(listed.json.result.tools.length, 8);
+    // The tools that read, recall among them; a key writes nothing unless it was allowed to.
+    assert.equal(listed.json.result.tools.length, 11);
   } finally {
     s.close();
   }
@@ -382,7 +398,7 @@ test('an MCP client can initialize, list tools and call them', async () => {
     assert.equal((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
 
     const tools = (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json.result.tools;
-    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events']);
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events', 'recall', 'list_connections', 'get_activity']);
     assert.ok(tools.every((t) => t.inputSchema.type === 'object' && t.annotations.readOnlyHint === true));
 
     // The token may also travel in the path, for clients that only accept a URL.
