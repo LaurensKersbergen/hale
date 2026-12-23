@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,7 +25,7 @@ import { createOAuth } from './routes/oauth.js';
 import { createSends } from './sends.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
-import { metricsTable, workouts } from './query.js';
+import { metricsTable, today, workouts } from './query.js';
 import { createFailureGate, createRateLimiter } from './ratelimit.js';
 import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
@@ -741,6 +742,14 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           return send(res, 200, { ok: true });
         }
         throw new HttpError(404, 'Not found.');
+      }
+
+      // What an open page asks every moment: another "revision" says there may be something
+      // new, the same one that there is not. What changes by itself as time passes, such as a
+      // source that goes quiet, is not in it, except for the day.
+      if (method === 'GET' && path === '/api/changes') {
+        const jobs = listJobs(user?.id ?? null).map((j) => `${j.id}${j.status}`);
+        return send(res, 200, { revision: createHash('sha256').update([db.revision(), today(db), ...jobs].join(' ')).digest('base64url').slice(0, 22) });
       }
 
       if (method === 'GET' && path === '/api/status') {

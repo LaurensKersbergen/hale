@@ -6,6 +6,7 @@ What you can do with each version of Olna, newest first. The history of the repo
 
 - *Today* and *Data* open at once in a large archive. With three million readings the page kept the server busy for nearly five seconds every time it looked for something new, and nobody else got an answer meanwhile; now that takes a few milliseconds. The first start of this version counts your readings once, about a second for every million.
 - The page opens faster on a slow connection: a first visit takes about a third less time, and coming back loads 17 KB where it was 301. Files and answers go over the line compressed, for apps and assistants too, and a file your browser already has is not sent again.
+- An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.
 
 ## 3.5
 

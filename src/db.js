@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -481,6 +481,8 @@ export function openDb(path) {
   // A copy from an upgrade long ago goes whenever the database is opened.
   else if (existed) removeUpgradeCopy(path, { upgradedAt: getSetting(UPGRADED_AT, null) });
 
+  const opened = randomUUID();
+
   // --- the write-ahead log after a removal -------------------------------------------------
   // What is removed is overwritten in the file, but the write-ahead log next to it can still
   // hold the pages from before. Folding the log into the file and emptying it leaves no
@@ -538,6 +540,10 @@ export function openDb(path) {
     },
     getSetting,
     setSetting,
+    // A text that is another one after anything was written to this database: through this
+    // connection (total_changes) or another one, such as a process that stores sends
+    // (data_version). Neither reads a row. After opening the file again it is always another.
+    revision: () => `${opened}.${prep('PRAGMA data_version').get().data_version}.${prep('SELECT total_changes() AS n').get().n}`,
     // Call this after anything is removed: it empties the write-ahead log, so the removed
     // rows are in no file any more. True when that is done. While a download still reads,
     // it tries again until the reader is finished, for at most giveUpMs; after that it
