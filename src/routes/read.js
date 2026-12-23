@@ -6,6 +6,8 @@
 //   db and auth are those of the person the request comes from.
 //   startJob and listJobs are the ones from jobs.js, for that person's jobs only.
 //   need(identify(req), 'read' | 'write' | 'owner') throws 401/403 unless the caller has that access.
+//     A read key limited to a few kinds of data is refused unless a third argument says what
+//     the request reads ({ sleep }, { workouts } or { metrics }) and its list allows that.
 //   send(res, status, body, headers) answers with JSON (or a string as given).
 import { events, metricTypes, readings, sleepNights, sourcesReport } from '../read.js';
 import { workoutDetail, workoutStats } from '../workouts.js';
@@ -25,7 +27,8 @@ export async function handle(ctx) {
   const { req, res, url, path, method, db, send, need, identify, readJson, sameOrigin, HttpError, startJob, listJobs } = ctx;
 
   if (method === 'GET' && ['/api/metric-types', '/api/readings', '/api/sleep', '/api/sources', '/api/events', '/api/workouts/stats', '/api/workouts/detail'].includes(path)) {
-    need(identify(req), 'read');
+    // A read key limited to a few kinds of data reads nights here, and nothing else.
+    need(identify(req), 'read', path === '/api/sleep' ? { sleep: true } : null);
     if (path === '/api/events') return send(res, 200, events(db, args(url))), true;
     if (path === '/api/workouts/stats') return send(res, 200, workoutStats(db, args(url))), true;
     if (path === '/api/workouts/detail') {

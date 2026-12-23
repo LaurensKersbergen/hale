@@ -1098,3 +1098,67 @@ test('a nap in the evening counts on its own day, and the nights stay what they 
   assert.deepEqual([...napBackfillSteps(db)], [2]);
   assert.deepEqual([sleepOf('2026-12-02').sleep_nap_min, sleepOf('2026-12-03').sleep_nap_min], [90, undefined]);
 });
+
+test('a read key limited to a few kinds reads those through REST, and nothing else', async () => {
+  const s = await boot();
+  try {
+    send(s.db, {
+      samples: [
+        { metric: 'hrv', start: at(6, 30), value: 62, source: 'Watch' },
+        { metric: 'resting_hr', start: at(6, 30), value: 51, source: 'Watch' },
+        { metric: 'weight', start: at(7, 0), value: 74.2, source: 'Scale' },
+        { metric: 'sleep', start: at(1, 0), end: at(2, 0), value: 'deep', source: 'Watch' },
+      ],
+      workouts: [{ type: 'Running', start: at(7), end: at(7, 30), source: 'Watch' }],
+      events: [{ category: 'meal', type: 'lunch', start: at(12, 0), id: 'meal-1', details: { dietary_protein_g: 30 } }],
+    }, 'watch');
+    const made = await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read', name: 'Website', limited_to: ['sleep', 'Workouts', 'hrv', ' resting_hr', 'hrv'] } });
+    assert.equal(made.status, 201);
+    assert.deepEqual(made.json.limited_to, ['sleep', 'workouts', 'hrv', 'resting_hr']);
+    const headers = { authorization: `Bearer ${made.json.token}` };
+    const get = (path) => s.call(path, { headers });
+
+    // What it is limited to.
+    const day = await get('/api/metrics?metrics=hrv,resting_hr,sleep_min&days=7&end=2026-12-04');
+    assert.equal(day.status, 200);
+    assert.equal(day.json.rows.at(-1).hrv, 62);
+    assert.equal((await get('/api/sleep?days=7&end=2026-12-04')).status, 200);
+    assert.equal((await get('/api/workouts?from=2026-12-01&to=2026-12-04&details=true')).json.workouts.length, 1);
+
+    // Anything else is refused with a reason, also a metric that is not on the list.
+    const weight = await get('/api/metrics?metrics=hrv,weight');
+    assert.equal(weight.status, 403);
+    assert.match(weight.json.error, /not weight/);
+    assert.match((await get('/api/metrics?days=7')).json.error, /Name the metrics/);
+    for (const path of ['/api/briefing', '/api/events', '/api/readings?metrics=hrv', '/api/sources', '/api/metric-types', '/api/workouts/stats', '/api/export', '/api/status']) {
+      assert.equal((await get(path)).status, 403, path);
+    }
+    const mcp = await s.call('/mcp', { method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'tools/list' }, headers });
+    assert.equal(mcp.status, 403);
+    assert.equal((await s.call(`/mcp/${made.json.token}`)).status, 403);
+
+    // A key limited to workouts reads no nights, and one limited to sleep no workouts.
+    const runs = await s.owner('/api/tokens', { method: 'POST', body: { scope: 'read', name: 'Runs', limited_to: 'workouts' } });
+    assert.equal((await s.call('/api/sleep', { headers: { authorization: `Bearer ${runs.json.token}` } })).status, 403);
+    assert.equal((await s.call('/api/metrics?metrics=sleep_min', { headers: { authorization: `Bearer ${runs.json.token}` } })).status, 403);
+
+    // The list shows the limit; an ordinary read key keeps reading everything.
+    const listed = (await s.owner('/api/status')).json.tokens.find((t) => t.name === 'Website');
+    assert.deepEqual(listed.limited_to, ['sleep', 'workouts', 'hrv', 'resting_hr']);
+    const agent = await s.bearer('read', 'Agent');
+    assert.equal((await s.call('/api/events', { headers: agent })).status, 200);
+    assert.equal((await s.call('/api/metrics?metrics=weight', { headers: agent })).status, 200);
+
+    // What cannot be made.
+    for (const body of [
+      { scope: 'write', name: 'x', limited_to: ['sleep'] },
+      { scope: 'read', name: 'x', limited_to: [] },
+      { scope: 'read', name: 'x', limited_to: ['sleep; DROP'] },
+      { scope: 'read', name: 'x', limited_to: { sleep: true } },
+    ]) {
+      assert.equal((await s.owner('/api/tokens', { method: 'POST', body })).status, 400, JSON.stringify(body));
+    }
+  } finally {
+    s.close();
+  }
+});

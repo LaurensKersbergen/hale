@@ -197,7 +197,9 @@ function accessRow(name, meta, revoke, redraw) {
   });
   return h('li', { cls: 'row conn' }, h('div', { cls: 'row-main conn-main' }, h('div', { cls: 'row-name conn-name' }, name), h('div', { cls: 'row-sub conn-meta' }, meta)), button);
 }
-const tokenRow = (t, redraw) => accessRow(t.name, `${t.scope === 'write' ? 'Can only send data' : 'Can only read'} · ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`, () => api(`/api/tokens/${t.id}`, { method: 'DELETE' }), redraw);
+// A read key made for a website (node hale read-key) says what it is limited to.
+const canDo = (t) => (t.scope === 'write' ? 'Can only send data' : t.limited_to ? `Can only read ${t.limited_to.join(', ')}` : 'Can only read');
+const tokenRow = (t, redraw) => accessRow(t.name, `${canDo(t)} · ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`, () => api(`/api/tokens/${t.id}`, { method: 'DELETE' }), redraw);
 // Agents that signed in: the name the app gave, when it connected, when it last read.
 const agentRow = (a, redraw) => accessRow(a.name, `Can only read · connected ${dateText(a.created)} · ${a.last_used ? `last used ${ago(a.last_used)}` : 'not used yet'}`, () => api(`/api/oauth/grants/${a.id}`, { method: 'DELETE' }), redraw);
 
