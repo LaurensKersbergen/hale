@@ -3,7 +3,7 @@
 // could not reach the database.
 import { PROVIDER, syncGoogleHealth } from './providers/google-health.js';
 import { NAPS_LEVEL, napBackfillSteps } from './aggregate.js';
-import { UPGRADED_AT, removeUpgradeCopy } from './db.js';
+import { UPGRADED_AT, externalIndexDue, removeUpgradeCopy } from './db.js';
 import { startJob } from './jobs.js';
 import { retentionDays, retentionSteps } from './retention.js';
 
@@ -32,9 +32,10 @@ export function upkeep(db, start = startJob) {
 //           before it goes on to the next, and how many people are fetched for at the same
 //           time. One slow account then does not keep the others waiting. A fetch that runs
 //           over its time is not stopped; it finishes on its own.
+//   sends   stores what was fetched, and builds indexes, in another process (sends.js)
 //   allowed(user)  false for a person nothing may be fetched for: someone who is asked for
 //           consent for health data and has not given it. Their fetch is skipped, every round.
-export function startScheduler({ db, people = null, secrets, allowed = () => true, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000, budget = 10 * 60_000, together = 2 }) {
+export function startScheduler({ db, people = null, secrets, allowed = () => true, log = console.log, sync = syncGoogleHealth, every = HOUR, jitter = 5 * 60_000, random = Math.random, sends = null, upkeepEvery = 24 * HOUR, upkeepAfter = 2 * 60_000, budget = 10 * 60_000, together = 2 }) {
   let timer = null;
   let upkeepTimer = null;
   let running = false;
@@ -61,7 +62,7 @@ export function startScheduler({ db, people = null, secrets, allowed = () => tru
           if (!allowed(user)) return;
           // A connection that needs a new sign-in is left alone: asking every hour changes nothing.
           if (!connected(db)) return;
-          const result = await sync({ db, secrets, cause: 'schedule' });
+          const result = await sync({ db, secrets, cause: 'schedule', ...(sends ? { store: (body, options) => sends.store(db, { body }, options, { patient: true }) } : {}) });
           if (!result.ok && !result.skipped) failed(result.error);
           else if (outcome === 'idle') outcome = 'ran';
         },
@@ -102,8 +103,9 @@ export function startScheduler({ db, people = null, secrets, allowed = () => tru
       const failed = (err) => log(`Housekeeping failed: ${err?.message || err}`);
       // A person's database stays open until their jobs are done.
       each(async (db, user) => {
-        const jobs = upkeep(db, (name, steps) => startJob(name, steps, { owner: user?.id ?? null }));
+        const jobs = upkeep(db, (name, steps) => startJob(name, steps, { owner: user?.id ?? null, db }));
         await Promise.all(jobs.map((job) => job.finished));
+        if (sends && externalIndexDue(db)) await sends.index(db);
       }, failed).catch(failed);
       planUpkeep(upkeepEvery);
     }, Math.max(0, delay));

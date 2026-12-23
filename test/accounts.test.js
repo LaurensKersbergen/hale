@@ -448,6 +448,7 @@ test('a phone paired by a member sends into that member\'s file', async () => {
     const pairing = (await anna.as('/api/pairing', { method: 'POST', body: {} })).json;
     assert.match(pairing.code, /^[A-Z0-9]{8}$/);
     const paired = await s.call('/api/pair', { method: 'POST', body: { code: pairing.code, name: 'iPhone' } });
+    assert.equal(paired.headers.get('accept-encoding'), 'gzip', 'the phone may gzip from its first send');
     assert.equal(paired.status, 200);
     // The code worked once.
     assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: pairing.code } })).status, 401);

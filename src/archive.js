@@ -106,6 +106,11 @@ export function eraseData(db) {
     // history can be sent again.
     db.run("DELETE FROM settings WHERE key IN ('last_sync', 'last_tz', 'data_until', 'retention_last')");
   });
+  // What comes next is most likely the whole history again, which goes in much faster without
+  // the index on ids. It is built again afterwards. A download on this connection keeps it.
+  try {
+    db.raw.exec('DROP INDEX IF EXISTS samples_external');
+  } catch {}
   // The copy from before an upgrade holds the readings that were just removed. It goes too.
   removeUpgradeCopy(db.path, { force: true });
   // The write-ahead log can still hold pages from before the removal. It is emptied now, or
