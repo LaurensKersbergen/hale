@@ -1,7 +1,7 @@
 // The record of what agents and keys read and wrote: who, when, how, what they asked for, and
 // whether they got it. One row per MCP tool call, REST request or briefing link, in the
-// database of the person whose data it is. A write also keeps the ids it takes to undo it
-// (memory.js). What the person does on their own page is not written down.
+// database of the person whose data it is. A write also keeps what it takes to undo it: ids,
+// or the numbers a setting had before (memory.js, agent-settings.js). What the person does on their own page is not written down.
 //
 // A row says what was asked, never what came back: the tool or address, the period, the
 // codes of the kinds of readings and the category, the outcome and the size of the answer.
@@ -59,7 +59,8 @@ const written = new WeakMap();
 // Writes one row. Never throws: a full disk or a closed file loses a line of the record, not
 // the answer the agent is waiting for.
 //   entry  { how: 'mcp' | 'rest' | 'link', what, area, summary, outcome: 'ok' | 'refused' | 'error', bytes, undo }
-//   undo   for a write that was made: what it takes to undo it (memory.js), as ids, never text
+//   undo   for a write that was made: what it takes to undo it (memory.js): ids, or for a
+//          setting the numbers it had before (agent-settings.js), never text
 export function record(db, reader, entry, now = Date.now()) {
   if (!db || !reader) return;
   try {

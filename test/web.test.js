@@ -886,6 +886,80 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
 
 test.after(() => browser?.close());
 
+test('an agent asks for more: the screen shows only what is new, and an approval link is one click', { skip: skip || false }, async (t) => {
+  const app = await boot();
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    app.close();
+  });
+  const problems = [];
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+
+  const redirect = `${app.base}/healthz`;
+  const json = { 'content-type': 'application/json' };
+  const login = await fetch(`${app.base}/api/login`, { method: 'POST', headers: json, body: JSON.stringify({ key: KEY }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const owner = async (path, body) => (await fetch(`${app.base}${path}`, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify(body) })).json();
+  const { client_id } = await (await fetch(`${app.base}/oauth/register`, { method: 'POST', headers: json, body: JSON.stringify({ client_name: 'Sleep coach', redirect_uris: [redirect] }) })).json();
+  const query = (scope, state) => new URLSearchParams({ response_type: 'code', client_id, redirect_uri: redirect, state, scope, code_challenge: createHash('sha256').update('v'.repeat(43)).digest('base64url'), code_challenge_method: 'S256', resource: `${app.base}/mcp` });
+  // Connected before, for sleep only.
+  const first = await owner('/api/oauth/consent', { query: `?${query('read:sleep', 'a')}` });
+  const { redirect: to } = await owner('/api/oauth/decision', { query: `?${query('read:sleep', 'a')}`, ticket: first.ticket, approve: true });
+  const trade = (code) => fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'v'.repeat(43), client_id, redirect_uri: redirect }) });
+  await trade(new URL(to).searchParams.get('code'));
+
+  await t.test('signing in again for more shows that one box, and what it has already', async () => {
+    await page.goto(`${app.base}/#key=${encodeURIComponent(KEY)}`);
+    await page.locator('.shell').waitFor();
+    await page.goto(`${app.base}/oauth/authorize?${query('read:sleep write:settings', 'b')}`);
+    await page.waitForSelector('#consent-approve');
+    assert.equal(await page.locator('h1').innerText(), 'Allow more?');
+    const text = await page.locator('main').innerText();
+    assert.match(text, /Sleep coach is connected already, and asks to also:/);
+    assert.match(text, /It may already: read sleep\. That stays as it is\./);
+    assert.deepEqual(await page.locator('main input[type=checkbox]').evaluateAll((boxes) => boxes.map((b) => [b.name, b.checked])), [['write:settings', true]]);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await page.click('#consent-approve');
+    await page.waitForURL(/\/healthz\?code=/);
+    // The agent holds more once its client trades the code.
+    await trade(new URL(page.url()).searchParams.get('code'));
+    const status = await (await fetch(`${app.base}/api/status`, { headers: { cookie } })).json();
+    assert.deepEqual(status.agents.map((a) => [a.name, a.scope]), [['Sleep coach', 'read:sleep write:settings']]);
+  });
+
+  await t.test('a link an agent hands over: what it asks, and one click to allow it', async () => {
+    const key = await owner('/api/tokens', { scope: 'read', name: 'Script', areas: ['profile'] });
+    const asked = await (await fetch(`${app.base}/mcp`, { method: 'POST', headers: { ...json, authorization: `Bearer ${key.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_targets', arguments: { steps: 9000 } } }) })).json();
+    const link = /http\S+\/approve\?r=[\w-]+/.exec(asked.result.content[0].text)[0];
+
+    // Someone who is not signed in signs in first.
+    const other = await browser.newContext({ viewport: { width: 375, height: 800 } });
+    t.after(() => other.close());
+    const stranger = await other.newPage();
+    await stranger.goto(link);
+    await stranger.waitForSelector('#owner-key');
+    await stranger.fill('#owner-key', KEY);
+    await stranger.click('button[type=submit]');
+    await stranger.waitForSelector('#approval-approve');
+    assert.match(await stranger.locator('main').innerText(), /Script \(a key\) asks to also:\s+Change your settings/);
+    await stranger.click('#approval-approve');
+    await stranger.locator('.shell').waitFor();
+    assert.equal(new URL(stranger.url()).pathname, '/');
+    const keys = (await (await fetch(`${app.base}/api/status`, { headers: { cookie } })).json()).tokens;
+    assert.deepEqual(keys.find((k) => k.name === 'Script').writes, ['settings']);
+
+    // The same link a second time has nothing to approve.
+    await page.goto(link);
+    await page.getByText('Nothing to approve').waitFor();
+  });
+
+  // The 404 is the used link; the 401 the page finding out nobody is signed in.
+  await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|404)/.test(p)), []));
+});
+
 test('consent for health data comes first: before the page, and before an agent is approved', { skip: skip || false }, async (t) => {
   // Run as a service: the one person here is asked too, and has not answered yet.
   const db = openDb(':memory:');

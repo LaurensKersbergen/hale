@@ -34,6 +34,9 @@ const PROTEIN = 87.25;
 const DEFAULT_SCOPE = 'read:briefing read:profile read:sleep read:workouts read:readings read:sources write:memory';
 // The tools that read: what an agent that may read everything and write nothing gets.
 const READING = TOOLS.filter((t) => !Object.hasOwn(TOOL_WRITES, t.name)).length;
+// The tools an agent that signed in is shown as needing the person's approval, when nobody
+// ticked or unticked them for it: changing the settings is never ticked by itself.
+const ASKABLE = ['set_targets', 'set_body'];
 
 // One of everything: steps, a night, a workout, a meal and an entry in the cycle log.
 const everything = () => ({
@@ -111,7 +114,7 @@ const activity = async (s, who) => (await s.owner(`/api/activity?limit=500${who 
 
 test('areas, scopes and lists: one way to read them', () => {
   assert.deepEqual(AREAS, ['briefing', 'profile', 'sleep', 'workouts', 'readings', 'events', 'sources']);
-  assert.deepEqual(SCOPES, ['read', ...AREAS.map((a) => `read:${a}`), 'write:memory']);
+  assert.deepEqual(SCOPES, ['read', ...AREAS.map((a) => `read:${a}`), 'write:memory', 'write:settings']);
   assert.deepEqual(checkAreas(['Sleep', ' workouts', 'sleep']), ['sleep', 'workouts']);
   assert.deepEqual(checkAreas('sources,briefing'), ['briefing', 'sources']);
   assert.equal(checkAreas('all'), null);
@@ -201,7 +204,8 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
 
     const got = await s.connect(s.owner, id, { areas: ['sleep', 'workouts'] });
     assert.equal(got.scope, 'read:sleep read:workouts');
-    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep', 'get_workouts']);
+    // The settings it may ask the person for are listed too, saying so (headless.test.js).
+    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
     const listed = (await s.owner('/api/status')).json.agents.find((a) => a.name === 'Sleep coach');
     assert.deepEqual([listed.scope, listed.areas], ['read:sleep read:workouts', ['sleep', 'workouts']]);
 
@@ -209,7 +213,7 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
     const again = await s.token({ grant_type: 'refresh_token', refresh_token: got.refresh_token, client_id: id, scope: 'read' });
     assert.equal(again.status, 200);
     assert.equal(again.json.scope, 'read:sleep read:workouts');
-    assert.deepEqual(names(await s.mcp(again.json.access_token)), ['get_metrics', 'get_sleep', 'get_workouts']);
+    assert.deepEqual(names(await s.mcp(again.json.access_token)), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
 
     // Without a list, what the screen ticks: everything but the events.
     const plain = await s.connect(s.owner, await s.register('Plain'));
@@ -218,7 +222,7 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
     // Ticked by the person, the events are there.
     const all = await s.connect(s.owner, await s.register('All'), { areas: AREAS });
     assert.equal(all.scope, AREAS.map((a) => `read:${a}`).join(' '));
-    assert.equal(names(await s.mcp(all.access_token)).length, READING);
+    assert.equal(names(await s.mcp(all.access_token)).length, READING + ASKABLE.length);
   } finally {
     await s.close();
   }
@@ -274,7 +278,7 @@ test('an agent reads only what it may: tools, codes, the text link and the newes
     // The newest version of MCP, without a handshake: the same.
     const META = 'io.modelcontextprotocol/';
     const stateless = (method, params = {}) => s.mcp(at, { jsonrpc: '2.0', id: 9, method, params: { ...params, _meta: { [`${META}protocolVersion`]: '2026-07-28', [`${META}clientCapabilities`]: {} } } }, '/mcp', { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}) });
-    assert.deepEqual(names(await stateless('tools/list')), ['get_metrics', 'get_sleep', 'get_workouts']);
+    assert.deepEqual(names(await stateless('tools/list')), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
     const discover = (await stateless('server/discover')).json.result;
     assert.doesNotMatch(discover.instructions, /get_events|get_longevity_briefing/);
     const refused = (await stateless('tools/call', { name: 'get_events', arguments: {} })).json.result;
@@ -291,7 +295,7 @@ test('the person changes what an agent may read, and it counts at once, also for
     const id = await s.register('Coach');
     const got = await s.connect(s.owner, id, { areas: ['sleep'] });
     const grant = (await s.owner('/api/status')).json.agents[0].id;
-    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep']);
+    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_metrics', 'get_sleep', ...ASKABLE]);
 
     const change = (body, headers = {}) => s.owner(`/api/oauth/grants/${grant}`, { method: 'PUT', body, headers });
     // Only the person, from this site, with a list that means something.
@@ -306,7 +310,7 @@ test('the person changes what an agent may read, and it counts at once, also for
     assert.equal(changed.status, 200);
     assert.deepEqual(changed.json.agent.areas, ['briefing', 'events']);
     // The same access token, at once.
-    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_longevity_briefing', 'get_events']);
+    assert.deepEqual(names(await s.mcp(got.access_token)), ['get_longevity_briefing', 'get_events', ...ASKABLE]);
     assert.equal((await s.mcp(got.access_token, callTool('get_sleep'))).json.result.isError, true);
     assert.equal((await s.call('/mcp', { headers: bearer(got.access_token) })).status, 200);
     // The next token answer says what it holds now.
@@ -315,7 +319,7 @@ test('the person changes what an agent may read, and it counts at once, also for
 
     // "all" is everything, as for an agent that connected before areas existed.
     assert.equal((await change({ areas: 'all' })).json.agent.scope, 'read');
-    assert.equal(names(await s.mcp(next.json.access_token)).length, READING);
+    assert.equal(names(await s.mcp(next.json.access_token)).length, READING + ASKABLE.length);
   } finally {
     await s.close();
   }
@@ -328,8 +332,9 @@ test('agents and keys that were connected before keep reading everything', async
     const id = await s.register('Old agent');
     const got = await s.connect(s.owner, id, { areas: 'all' });
     s.db.run("UPDATE oauth_grants SET scope = 'read'");
-    // It reads everything, and writes nothing: writing has to be allowed by name.
-    assert.equal(names(await s.mcp(got.access_token)).length, READING);
+    // It reads everything, and writes nothing: writing has to be allowed by name. It may ask
+    // for the settings, which the person was never asked about.
+    assert.equal(names(await s.mcp(got.access_token)).length, READING + ASKABLE.length);
     assert.match(text(await s.mcp(got.access_token, callTool('get_events', { days: 2 }))), /meal/);
     assert.equal((await s.call('/mcp', { headers: bearer(got.access_token) })).status, 200);
     // A key from before: no areas.
@@ -646,6 +651,8 @@ test('from the terminal: a key with areas, what it may read changed, and what it
     assert.match((await hale(['allow', grant, '--write=none'])).out, /^Signed in may now read sleep and events \(meals, cycle, pregnancy\)\. It may not write anything\./);
     assert.match((await hale(['allow', String(made.id), '--write=memory'])).out, /^Sleep bot may now read sleep and workouts\. It may remember things for you\./);
     assert.match((await hale(['links'])).out, /Sleep bot +active just now, reads sleep and workouts, may remember/);
+    assert.match((await hale(['allow', String(made.id), '--write=memory,settings'])).out, /^Sleep bot may now read sleep and workouts\. It may remember things for you and change your settings\./);
+    assert.match((await hale(['links'])).out, /Sleep bot +active just now, reads sleep and workouts, may remember, may change settings/);
     assert.match((await hale(['allow', String(made.id), 'all'])).out, /^Sleep bot may now read everything\./);
     assert.equal((await s.call('/api/events', { headers: bearer(made.token) })).status, 200);
     const wrong = await hale(['allow', String(made.id), 'diary']);

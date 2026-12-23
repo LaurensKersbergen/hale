@@ -31,7 +31,7 @@ export const AREA_TEXT = {
   workouts: { name: 'Workouts', short: 'workouts', detail: 'Sessions with their heart rate, distance and energy' },
   readings: { name: 'Readings', short: 'readings', detail: 'Steps, heart rate, HRV, weight and every other kind of measurement' },
   events: { name: 'Meals, the menstrual cycle and pregnancy', short: 'events (meals, cycle, pregnancy)', detail: 'Food you logged, and the cycle log with periods, ovulation, contraception and pregnancy' },
-  sources: { name: 'Sources', short: 'sources', detail: 'Which devices and apps sent data, and when' },
+  sources: { name: 'Sources', short: 'sources', detail: 'Which devices and apps sent data, and when; which agents and keys are connected, and what they read or changed' },
 };
 
 // The areas a new agent gets unless the person ticks more. Meals, the cycle and pregnancy
@@ -39,18 +39,26 @@ export const AREA_TEXT = {
 export const DEFAULT_AREAS = AREAS.filter((area) => area !== 'events');
 
 // What an agent can be allowed to write. memory: remember facts and notes for the person,
-// forget them, and change the text of the profile (memory.js). Every write is in the activity
-// log with what it takes to undo it.
-export const WRITE_AREAS = ['memory'];
+// forget them, and change the text of the profile (memory.js). settings: the targets, birth
+// year and maximum heart rate, so an agent can set Olna up for the person. Neither reaches
+// keys, connections, other agents' permissions, people or the health data itself. Every write
+// is in the activity log with what it takes to undo it.
+export const WRITE_AREAS = ['memory', 'settings'];
 export const WRITE_TEXT = {
   memory: {
     name: 'Remember for you',
     short: 'remember',
     detail: 'Save what you tell it (goals, conditions, medication, how you felt) and keep your profile up to date. Every agent you connect reads it. You can see and undo every change.',
   },
+  settings: {
+    name: 'Change your settings',
+    short: 'change your settings',
+    detail: 'Set your targets, birth year and maximum heart rate. It cannot connect or remove anything, make keys or delete data. You can see and undo every change.',
+  },
 };
 // Ticked on the approval screen for an agent that asks for nothing in particular, as in
 // Supermemory: agents remember by default. The person sees the box and can untick it.
+// Settings are never ticked by themselves: an agent asks for them when it needs them.
 export const DEFAULT_WRITES = ['memory'];
 
 export const SCOPE_ALL = 'read';
@@ -70,6 +78,10 @@ export const TOOL_AREAS = {
   get_sources: ['sources'],
   // What agents and the person saved (memory.js) is part of the profile.
   recall: ['profile'],
+  // What is connected and what agents did: where the data comes from and who reads it. No
+  // key, token or account address is in either.
+  list_connections: ['sources'],
+  get_activity: ['sources'],
 };
 
 // The tools that write, and what each one writes. A tool that writes is offered only to a
@@ -78,6 +90,8 @@ export const TOOL_WRITES = {
   remember: 'memory',
   forget: 'memory',
   update_profile: 'memory',
+  set_targets: 'settings',
+  set_body: 'settings',
 };
 
 // Which areas each MCP resource and prompt reads (mcp.js). Like a tool, one is offered when any
@@ -93,6 +107,9 @@ export const PROMPT_AREAS = {
   health_check_in: ['briefing', 'profile'],
   plan_today: ['briefing'],
   review_week: ['briefing'],
+  // Setting Olna up and keeping the profile current start from what is saved already.
+  set_up_olna: ['profile'],
+  update_my_profile: ['profile'],
 };
 
 // Which areas each address an agent can read answers from. The paths are those after /api/v1
@@ -287,4 +304,24 @@ export function refusal(areas, { codes = null } = {}) {
 // The same for writing.
 export function writeRefusal(area) {
   return `Not allowed: the user has not let this agent ${WRITE_TEXT[area]?.short ?? 'write'} in Olna. The user can allow it in Olna, under Connections.`;
+}
+
+// The scope a caller would need for a tool it may not use: write:<area>, or read:<area> for
+// the first area of a tool that reads.
+export function scopeForTool(name) {
+  if (Object.hasOwn(TOOL_WRITES, name)) return writeScope(TOOL_WRITES[name]);
+  const areas = TOOL_AREAS[name];
+  return areas?.length ? `read:${areas[0]}` : null;
+}
+
+// A list of scopes, such as "read:sleep write:memory", as { areas, writes }; "read" is every area.
+export function scopeParts(scope) {
+  const parts = new Set((typeof scope === 'string' ? scope : (scope ?? []).join(' ')).split(/\s+/).filter(Boolean));
+  const areas = parts.has(SCOPE_ALL) ? [...AREAS] : AREAS.filter((area) => parts.has(`read:${area}`));
+  return { areas, writes: WRITE_AREAS.filter((area) => parts.has(writeScope(area))) };
+}
+
+// What a caller holds now, as scopes: "read" when it reads everything.
+export function scopesOf(perm) {
+  return [...(perm.all ? [SCOPE_ALL] : AREAS.filter((area) => perm.areas.has(area)).map((area) => `read:${area}`)), ...WRITE_AREAS.filter((area) => perm.writes?.has(area)).map(writeScope)];
 }

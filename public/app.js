@@ -1,5 +1,5 @@
 import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
-import { h, icon, kbd, MOD, busy, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
+import { h, icon, kbd, MOD, busy, toast, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
 import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
 import { DAY, rolling } from './trend.js';
@@ -388,6 +388,23 @@ async function renderConsent() {
     await api('/api/logout', { method: 'POST', body: {} });
     renderLogin('');
   });
+  // An agent that is connected already and asks for more (a step-up): only what is new.
+  if (info.existing) {
+    return flow({ title: 'Allow more?', wide: true, cls: 'consent' },
+      h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' is connected already, and asks to also:'),
+      choices.el,
+      h('ul', { cls: 'plain consent-facts' },
+        h('li', { id: 'consent-existing' }, h('strong', {}, 'It may already: '), mayAlready(info.existing), '. That stays as it is.'),
+        h('li', {}, h('strong', {}, 'After you decide, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
+        info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
+      ),
+      h('p', { cls: 'notice is-warn' }, 'Approve only if you asked this agent for something that needs it a moment ago.'),
+      error,
+      h('div', { cls: 'flow-actions' }, refuse, approve),
+      !info.person && h('p', { cls: 'hint' }, other),
+      legalLinks(),
+    );
+  }
   flow({ title: 'Connect an agent?', wide: true, cls: 'consent' },
     h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), (info.areas || []).some((a) => a.write) ? ' asks to read your health data on this server, and to remember things for you.' : ' asks to read your health data on this server.'),
     h('ul', { cls: 'plain consent-facts' },
@@ -406,6 +423,59 @@ async function renderConsent() {
     h('div', { cls: 'flow-actions' }, refuse, approve),
     !info.person && h('p', { cls: 'hint' }, other),
     legalLinks(),
+  );
+}
+
+// "read everything and remember things for you": what an agent holds, in words.
+const WRITE_WORDS = { memory: 'remember things for you', settings: 'change your settings' };
+function mayAlready({ reads, writes = [] }) {
+  const parts = [`read ${reads}`, ...writes.map((w) => WRITE_WORDS[w] ?? w)];
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+}
+
+// ----------------------------------------------------------- approving more
+
+// An agent or a key that needed a permission it lacks hands the person a link to /approve.
+// It is read once, before anything changes the address bar.
+const approvalId = location.pathname === '/approve' ? (new URLSearchParams(location.search).get('r') ?? '') : null;
+
+// Shows what the agent asks for, and lets the person allow it or say no. Nothing is allowed
+// without the click: the link only says what was asked.
+async function renderApproval() {
+  const gone = (message) => flow({ title: 'Nothing to approve', wide: true }, h('p', { cls: 'error', role: 'alert' }, message), h('p', { cls: 'hint' }, 'Nothing was changed. Ask the agent again if you still want this.'));
+  let info;
+  try {
+    info = await api('/api/approvals/show', { method: 'POST', body: { id: approvalId } });
+  } catch (err) {
+    if (err.status === 401) return renderLogin('');
+    return gone(err.message);
+  }
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const approve = h('button', { cls: 'btn btn-primary', type: 'button', id: 'approval-approve' }, 'Allow');
+  const refuse = h('button', { cls: 'btn', type: 'button', id: 'approval-refuse' }, 'Don’t allow');
+  const leave = () => {
+    history.replaceState(null, '', '/');
+    return start();
+  };
+  const decide = (yes) =>
+    busy(yes ? approve : refuse, async () => {
+      error.textContent = '';
+      try {
+        await api('/api/approvals/decide', { method: 'POST', body: { id: approvalId, approve: yes } });
+        toast(yes ? `${info.name} may now ${info.items.map((i) => (i.write ? i.short : `read ${i.short}`)).join(' and ')}.` : `${info.name} was not allowed. Nothing changed.`);
+        await leave();
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+  approve.addEventListener('click', () => decide(true));
+  refuse.addEventListener('click', () => decide(false));
+  flow({ title: 'Allow more?', wide: true, cls: 'consent' },
+    h('p', { cls: 'flow-lead' }, h('strong', { id: 'approval-name' }, info.name), info.kind === 'agent' ? ' asks to also:' : ' (a key) asks to also:'),
+    h('ul', { cls: 'plain consent-facts', id: 'approval-items' }, info.items.map((i) => h('li', {}, h('strong', {}, i.name), ' ', h('span', { cls: 'hint' }, i.detail)))),
+    h('p', { cls: 'hint' }, 'You can take this back at any time, under Connections.'),
+    error,
+    h('div', { cls: 'flow-actions' }, refuse, approve),
   );
 }
 
@@ -710,6 +780,7 @@ async function start() {
     return renderDataConsent();
   }
   if (consentQuery != null) return renderConsent();
+  if (approvalId != null && location.pathname === '/approve') return renderApproval();
   try {
     lastSnapshot = await load();
   } catch (err) {

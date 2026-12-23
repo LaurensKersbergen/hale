@@ -213,7 +213,8 @@ CREATE TABLE IF NOT EXISTS oauth_grants (
   resource    TEXT NOT NULL,                  -- the MCP address its tokens are for
   scope       TEXT NOT NULL DEFAULT 'read',
   created     INTEGER NOT NULL,
-  last_used   INTEGER
+  last_used   INTEGER,
+  declined    TEXT                            -- scopes the person said no to, space-separated: not asked for again
 );
 -- The tokens of a grant, as hashes. A refresh token that was traded in stays, marked spent,
 -- so that seeing it a second time can end the grant.
@@ -352,6 +353,7 @@ function migrate(db, from) {
   add('profile', 'by_name', 'TEXT');
   add('access_log', 'undo', 'TEXT');
   add('access_log', 'undone', 'INTEGER');
+  add('oauth_grants', 'declined', 'TEXT');
   add('daily', 'night', 'INTEGER NOT NULL DEFAULT 0');
   memorySearch(db);
   if (from < 4) freezeLeftBehind(db);

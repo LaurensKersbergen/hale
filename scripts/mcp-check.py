@@ -30,8 +30,10 @@ from mcp.shared.auth import OAuthClientMetadata
 
 failures = 0
 SENT_STEPS = "4321"
-READ_TOOLS = ["get_events", "get_longevity_briefing", "get_metrics", "get_profile", "get_sleep", "get_sources", "get_workouts", "list_metrics", "recall"]
+READ_TOOLS = ["get_activity", "get_events", "get_longevity_briefing", "get_metrics", "get_profile", "get_sleep", "get_sources", "get_workouts", "list_connections", "list_metrics", "recall"]
 WRITE_TOOLS = ["forget", "remember", "update_profile"]
+# Changing the settings (write:settings): never ticked by itself; the OAuth check ticks it.
+SETTINGS_TOOLS = ["set_body", "set_targets"]
 # Words nobody else saves, to find and remove what this check saved.
 MARK = "mcp-check zebra quokka"
 
@@ -75,6 +77,7 @@ def oauth(base, api, memory, name="MCP check (OAuth)"):
         ticked = [a["area"] for a in shown["areas"] if a["checked"]]
         expect("events" not in ticked and "sleep" in ticked, "meals, the cycle and pregnancy are not ticked by themselves", ticked)
         expect("write:memory" in ticked, "remembering is a box of its own, ticked for a new agent", ticked)
+        expect("write:settings" not in ticked, "changing the settings is never ticked by itself", ticked)
         # The person ticks every box, so every tool below is there.
         areas = [a["area"] for a in shown["areas"]]
         decided = api("POST", "/api/oauth/decision", {"query": query, "ticket": shown["ticket"], "approve": True, "areas": areas})
@@ -101,7 +104,7 @@ async def use(url, headers=None, sent=False, auth=None, writes=False, remember=F
             expect(init.server_info.name == "hale", f"handshake, protocol {init.protocol_version}")
             await session.send_ping()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
-            want = sorted(READ_TOOLS + (WRITE_TOOLS if writes else []))
+            want = sorted(READ_TOOLS + (WRITE_TOOLS + SETTINGS_TOOLS if writes else []))
             expect(tools == want, f"{len(want)} tools are offered", tools)
             if remember:
                 await memory(session)
@@ -173,7 +176,7 @@ async def context(session):
     read = (await session.read_resource("olna://context")).contents[0]
     expect(read.text.startswith("# Olna health context") and len(read.text) <= 4000, "olna://context reads the health context")
     prompts = sorted(p.name for p in (await session.list_prompts()).prompts)
-    expect(prompts == ["health_check_in", "plan_today", "review_week"], "three prompts are offered", prompts)
+    expect(prompts == ["health_check_in", "plan_today", "review_week", "set_up_olna", "update_my_profile"], "five prompts are offered", prompts)
     got = await session.get_prompt("plan_today", {"plans": "Meetings until five."})
     first, second = got.messages
     expect(first.content.type == "resource" and str(first.content.resource.uri) == "olna://context" and second.content.type == "text", "a prompt starts from the context as an embedded resource")

@@ -385,10 +385,13 @@ test('a new agent may remember by default; one the person unticked, and one from
     }
     assert.equal(s.db.get("SELECT COUNT(*) AS n FROM memories WHERE text = 'Sneaky'").n, 0);
 
-    // An agent from before writes was approved with "read": it keeps reading everything, and writes nothing.
+    // An agent from before writes was approved with "read": it keeps reading everything, and writes
+    // nothing. It was never asked about remembering, so it is shown the tools as needing the
+    // person's approval, and a call is answered with a step-up (headless.test.js).
     s.db.run("UPDATE oauth_grants SET scope = 'read' WHERE client_name = 'Coach'");
-    assert.equal(names(await s.mcp(writer.access_token)).includes('remember'), false);
-    assert.equal((await s.mcp(writer.access_token, callTool('forget', { id: 1 }))).json.result.isError, true);
+    const before = (await s.mcp(writer.access_token)).json.result.tools.find((t) => t.name === 'remember');
+    assert.match(before.description, /^Needs the user's approval/);
+    assert.equal((await s.mcp(writer.access_token, callTool('forget', { id: 1 }))).status, 403);
     assert.equal(getMemory(s.db, 1).forgotten_at, null);
     // Recall reads what was saved, with who saved it; the instructions say when to use each tool.
     const found = await s.mcp(reader.access_token, callTool('recall', { query: 'knee' }));

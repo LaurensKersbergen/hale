@@ -27,7 +27,7 @@ const STEPS = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ge
 // What a new agent gets when the person approves the screen as it is: every area but the
 // events, and remembering, which is ticked by default as in Supermemory.
 const DEFAULT_SCOPE = 'read:briefing read:profile read:sleep read:workouts read:readings read:sources write:memory';
-const ALL_SCOPES = ['read', 'read:briefing', 'read:profile', 'read:sleep', 'read:workouts', 'read:readings', 'read:events', 'read:sources', 'write:memory'];
+const ALL_SCOPES = ['read', 'read:briefing', 'read:profile', 'read:sleep', 'read:workouts', 'read:readings', 'read:events', 'read:sources', 'write:memory', 'write:settings'];
 
 // What every server in these tests can do, whether it holds one person or several.
 function client(base) {
@@ -205,9 +205,10 @@ test('the whole way: request, sign in, approve, code, tokens, an MCP call', asyn
     assert.equal(shown.json.redirect_host, 'agent.example');
     assert.equal(shown.json.redirect_uri, REDIRECT);
     assert.equal(shown.json.scope, 'read');
-    // A box for each area, ticked but for meals, the cycle and pregnancy, and one for
-    // remembering, ticked for an agent that asks for nothing in particular.
-    assert.deepEqual(shown.json.areas.map((a) => [a.area, a.checked, a.requested]), [['briefing', true, true], ['profile', true, true], ['sleep', true, true], ['workouts', true, true], ['readings', true, true], ['events', false, true], ['sources', true, true], ['write:memory', true, false]]);
+    // A box for each area, ticked but for meals, the cycle and pregnancy, one for
+    // remembering, ticked for an agent that asks for nothing in particular, and one for
+    // changing the settings, never ticked by itself.
+    assert.deepEqual(shown.json.areas.map((a) => [a.area, a.checked, a.requested]), [['briefing', true, true], ['profile', true, true], ['sleep', true, true], ['workouts', true, true], ['readings', true, true], ['events', false, true], ['sources', true, true], ['write:memory', true, false], ['write:settings', false, false]]);
     assert.equal(shown.json.areas.find((a) => a.area === 'events').name, 'Meals, the menstrual cycle and pregnancy');
     assert.equal(shown.json.loopback, false);
     assert.equal(shown.json.resource, `${s.base}/mcp`);
@@ -242,10 +243,11 @@ test('the whole way: request, sign in, approve, code, tokens, an MCP call', asyn
     assert.deepEqual([traded.json.token_type, traded.json.expires_in, traded.json.scope], ['Bearer', 3600, DEFAULT_SCOPE]);
 
     // The agent reads, over MCP and as text, with the token in the header. Not the events:
-    // nobody ticked them. It may remember: that box was ticked.
+    // nobody ticked them. It may remember: that box was ticked. The settings it may ask for.
     const listed = await s.mcp(traded.json.access_token);
     assert.equal(listed.status, 200);
-    assert.deepEqual(listed.json.result.tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'recall', 'remember', 'forget', 'update_profile']);
+    assert.deepEqual(listed.json.result.tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'recall', 'remember', 'forget', 'update_profile', 'set_targets', 'set_body', 'list_connections', 'get_activity']);
+    assert.ok(listed.json.result.tools.filter((t) => t.name.startsWith('set_')).every((t) => t.description.startsWith("Needs the user's approval")));
     assert.match((await s.mcp(traded.json.access_token, STEPS)).json.result.content[0].text, /734561/);
     assert.match((await s.call('/mcp', { headers: bearer(traded.json.access_token) })).text, /^Longevity briefing/);
 
