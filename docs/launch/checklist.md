@@ -215,7 +215,7 @@ Each row was checked against the code on 2026-12-11. What is done has moved to "
 | No consent step at sign-up, and no record of consent. | Done. |
 | No disclosure screen before the person is sent to Google. | Done on the web page. The Fitbit panel was there already. The link that `node hale connect fitbit` prints still goes to Google without it. |
 | Removed rows stay readable in the file until SQLite reuses the space. | Done: `PRAGMA secure_delete`. Deleting 400,000 readings took 0.4 seconds with it and 0.05 without; storing them took the same time. |
-| "Delete all health data" keeps the profile, targets, keys and connections. | No change. Account removal takes them, and the privacy statement and `docs/data-model.md` say what stays. |
+| "Delete all health data" keeps the profile, targets, keys and connections. | No change. Account removal takes them, and the privacy statement and `docs/data-model.md` say what stays. Since then the profile a person writes for their agents (conditions, medication) is health data and goes with the readings; the birth year and maximum heart rate stay. |
 | The copy made before an upgrade is never removed by the server. | Done: 14 days. |
 | Switching off stored payloads is an API call only. | Was done already: *Settings › Keep original payloads*. The privacy statement said otherwise and is corrected. |
 | The README contradicts itself about records deleted in Apple Health. | Fixed. Single records are removed at the next sync; hourly totals (steps, energy, distance) follow only for the last three days. |

@@ -67,7 +67,7 @@ node hale status          # what is connected, and when it last synced
 node hale briefing        # the same briefing your agents get
 ```
 
-`node hale` lists the rest: links, revoke, targets, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
+`node hale` lists the rest: links, revoke, targets, profile, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
 
 ## The four pillars
 
@@ -124,8 +124,43 @@ PILLARS
 
 The MCP address serves it in two ways, so it works for agents with and without MCP:
 
-- **MCP:** `get_longevity_briefing` returns the text above. The other six read-only tools are `list_metrics`, `get_metrics`, `get_sleep`, `get_workouts`, `get_events` and `get_sources`. Summaries and size limits keep individual replies short. An assistant can make further requests for detail.
+- **MCP:** `get_longevity_briefing` returns the text above, and `get_profile` your profile (below). The other six read-only tools are `list_metrics`, `get_metrics`, `get_sleep`, `get_workouts`, `get_events` and `get_sources`. Summaries and size limits keep individual replies short. An assistant can make further requests for detail.
 - **Plain text:** A browser, `curl` or a scheduled script that opens an agent link gets today’s briefing as text. The same key also gives access to the other tools.
+
+### Your profile
+
+The numbers say what happened. Your profile says what an assistant can’t measure: who you are, what you’re working towards, your conditions, injuries and medication, and how you want advice. You write it once, under *Settings › Profile*, and every assistant you connect reads the same text, whichever app or platform it runs on. Without it, you tell each assistant again, and each remembers something different.
+
+It has five short sections: *About me*, *Goals*, *Conditions and medication*, *How I want advice* and *Anything else*. Each holds up to 2,000 characters, 8,000 in all. An assistant gets it with your targets and, if you entered them, your birth year and maximum heart rate:
+
+```
+# Health profile
+
+Written by the person themselves, last changed on 2026-12-20. It is their own account, not a diagnosis. Keep it in mind in every answer, and give advice the way "How I want advice" asks.
+
+## Goals
+
+Run 10 km under 50 minutes by June.
+
+## How I want advice
+
+Metric units. Short and concrete. No supplements.
+
+## Targets
+
+Sleep 7 hours a night, 10,000 steps a day, 150 minutes of exercise a week, strength training on 2 days a week.
+```
+
+Assistants read it with `get_profile`, and are told when they connect to read it with the briefing and follow your preferences. A key for an app reads it at `GET /api/profile`. Only you can change it: an assistant can’t, and neither can a key. A key for a website, which reads only a few kinds of data, gets no profile.
+
+Every assistant you connect can read everything in it, so leave out what you don’t want an assistant to see. *Delete all health data* removes it, and it is part of an export.
+
+```bash
+node hale profile                      # show it
+node hale profile edit                 # write it in your editor, one heading per section
+node hale profile set goals "Run 10 km under 50 minutes by June."
+node hale profile set health - < notes.txt   # a section from a file; "" removes it
+```
 
 ### Every day
 
@@ -182,6 +217,7 @@ Here’s what Olna keeps for each person:
 - **Calculations:** Olna keeps a provider’s daily totals, readiness and sleep scores separate from its own calculations.
 - **Original deliveries:** By default Olna also keeps a compressed copy of what the phone, a send link or Fitbit delivered. Under *Settings › Data › Advanced* you can stop keeping these copies, remove past ones and set how long to keep detailed readings. Daily summaries remain when older detail expires. A manual import doesn’t keep a second copy of the file.
 - **Delivery history:** The log shows when a source last sent data and whether the delivery succeeded.
+- **Your profile:** What you wrote for your assistants under *Settings › Profile*, if you did, and when you last changed it.
 
 The [data model](docs/data-model.md) describes the tables in each person’s database and what a source can send. An export or a backup is a separate, readable copy. Protect it even if the server’s disk is encrypted.
 
@@ -386,7 +422,7 @@ Olna 3.0 separates accounts and limits what each connection can do. The [securit
 - **The web page** uses an HttpOnly, `SameSite=Strict` cookie, refuses requests from other sites, sets a strict Content-Security-Policy and stops accepting wrong keys after eight from one address, or a hundred in total, within 15 minutes. Wrong invitation codes are counted the same way, five per address, and wrong pairing codes ten per address. An address over its own limit then gets `429` with `Retry-After` for every try, right key or not, so the answer says nothing about a guess. The total across addresses only refuses wrong keys and codes: what other addresses did never keeps out someone with the right one. Signing out ends the session on the server. A Fitbit sign-in can only be finished in the browser that started it, by the person who started it. The sign-in link keeps the key in the part of the address that browsers never send to a server.
 - **One key cannot flood the server.** Each key, and each signed-in person, gets 6,000 requests a minute, far more than a phone sending years of history uses. Beyond that the answer is `429` with `Retry-After`.
 - **Separate accounts:** An admin’s own sign-in can’t open a member’s archive. The operator can still read the disk. [Several people on one server](#several-people-on-one-server) explains what an admin can see and how account resets work.
-- **Deleting readings:** *Settings › Data › Delete all health data* keeps your profile, targets, consent and connections. Disconnect sources first if you don’t want new readings to arrive. Members can remove their account under *Settings › Account*.
+- **Deleting readings:** *Settings › Data › Delete all health data* removes the profile you wrote with the readings, and keeps your targets, birth year and maximum heart rate, consent and connections. Disconnect sources first if you don’t want new readings to arrive. Members can remove their account under *Settings › Account*.
 - **Removed means removed in the file.** Each database, the list of people included, is opened with `PRAGMA secure_delete`, so removed rows are overwritten with zeros and not left in free space, and the write-ahead log next to it is emptied after every removal. One thing does stay: a stored payload keeps a record that was deleted at its source later, until the payload itself goes (retention, *Forget*, deleting all health data, or turning *Keep original payloads* off with the choice to remove them). The copy made before an upgrade (`hale.db.before-upgrade`) is taken away 14 days after the upgrade, at once when you delete all health data, and with the account when a person is removed. Backups you made yourself are yours to remove.
 - **Consent:** On a shared or hosted server, Olna blocks new deliveries, Fitbit fetches and assistant reads until you agree to storage. You can still export or remove existing data and revoke access. A new version of the privacy statement does not trigger another consent request in 3.0.
 - **Reporting a problem.** [`SECURITY.md`](SECURITY.md) says where to write. [`docs/security.md`](docs/security.md) lists what is encrypted and what is not; a running server shows it at `/security`.
@@ -454,6 +490,7 @@ src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
+src/profile.js       the profile a person writes for every agent, and how an agent reads it
 src/mcp.js           MCP server (Streamable HTTP, stateless; versions 2024-11-05 to 2026-07-28)
 src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
 src/client-metadata.js  fetching a client's metadata document, guarded

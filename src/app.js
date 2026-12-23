@@ -75,6 +75,7 @@ const STATIC = {
   '/core.js': ['core.js', 'text/javascript; charset=utf-8'],
   '/connect.js': ['connect.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
+  '/profile.js': ['profile.js', 'text/javascript; charset=utf-8'],
   '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
   '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],

@@ -89,9 +89,11 @@ async def use(url, headers=None, sent=False, auth=None):
             expect(init.server_info.name == "hale", f"handshake, protocol {init.protocol_version}")
             await session.send_ping()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
-            expect(tools == ["get_events", "get_longevity_briefing", "get_metrics", "get_sleep", "get_sources", "get_workouts", "list_metrics"], "seven tools are offered", tools)
+            expect(tools == ["get_events", "get_longevity_briefing", "get_metrics", "get_profile", "get_sleep", "get_sources", "get_workouts", "list_metrics"], "eight tools are offered", tools)
             briefing = await session.call_tool("get_longevity_briefing", {})
             expect(not briefing.is_error and briefing.content[0].text.startswith("Longevity briefing"), "get_longevity_briefing answers")
+            profile = await session.call_tool("get_profile", {})
+            expect(not profile.is_error and profile.content[0].text.startswith("# Health profile"), "get_profile answers")
             metrics = await session.call_tool("get_metrics", {"metrics": ["steps", "sleep_min"], "days": 7})
             expect(not metrics.is_error and metrics.content[0].text, "get_metrics answers")
             if sent:
@@ -184,7 +186,7 @@ async def main():
     print("Newest client defaults")
     async with Client(f"{base}/mcp/{key}") as client:
         expect(client.protocol_version == "2026-07-28", "automatic version negotiation settles on 2026-07-28, without a handshake", client.protocol_version)
-        expect(len((await client.list_tools()).tools) == 7, "seven tools are offered")
+        expect(len((await client.list_tools()).tools) == 8, "eight tools are offered")
         result = await client.call_tool("get_longevity_briefing", {})
         expect(not result.is_error, "get_longevity_briefing answers")
         wrong = await client.call_tool("get_workouts", {"start_date": "2026-01-01"})

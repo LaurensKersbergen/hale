@@ -234,7 +234,7 @@ test('the whole way: request, sign in, approve, code, tokens, an MCP call', asyn
     // The agent reads, over MCP and as text, with the token in the header.
     const listed = await s.mcp(traded.json.access_token);
     assert.equal(listed.status, 200);
-    assert.equal(listed.json.result.tools.length, 7);
+    assert.equal(listed.json.result.tools.length, 8);
     assert.match((await s.mcp(traded.json.access_token, STEPS)).json.result.content[0].text, /734561/);
     assert.match((await s.call('/mcp', { headers: bearer(traded.json.access_token) })).text, /^Longevity briefing/);
 

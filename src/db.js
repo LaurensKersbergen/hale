@@ -212,12 +212,23 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
   spent    INTEGER
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
+
+-- What the person wrote about themselves for every agent they connect, one row per section
+-- (profile.js). Created on its own like every table here, so an older file gets it when it
+-- is opened. A section whose text was removed keeps its row with empty text, so the time of
+-- the last change stays known.
+CREATE TABLE IF NOT EXISTS profile (
+  section TEXT PRIMARY KEY,           -- about, goals, health, preferences, other
+  text    TEXT NOT NULL,
+  updated INTEGER NOT NULL            -- epoch seconds
+) WITHOUT ROWID;
 `;
 
 export const SCHEMA_VERSION = 4;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
-export const DATA_TABLES = ['samples', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
+// The written profile is one of them: conditions and medication are health data.
+export const DATA_TABLES = ['samples', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources', 'profile'];
 
 // The readings a day value is made from, as SQL over the name of the day value: the sleep
 // values come from sleep, the active minutes from heart rate, the others from their own metric.

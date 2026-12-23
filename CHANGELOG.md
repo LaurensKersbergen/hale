@@ -2,6 +2,13 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- You can write a profile for your assistants under *Settings › Profile*: who you are, your goals, conditions, injuries and medication, how you want advice, and anything else. Every assistant you connect reads the same text with `get_profile`, together with your targets and, if you entered them, your birth year and maximum heart rate. Assistants are asked to read it with the briefing and to follow how you want advice. Only you can change it.
+- `node hale profile edit` opens the profile in your editor, one heading per section. `node hale profile set goals "..."` changes one section, and `-` reads it from standard input. `node hale profile` shows it, with the birth year and maximum heart rate as before.
+- An app with a read key reads the profile at `/api/profile`. That address used to be for you alone; it now also answers read keys, and you still change it only when signed in. A key for a website reads no profile, and gets no MCP, as before.
+- *Delete all health data* and `node hale erase --yes` remove the profile you wrote. Your targets, birth year and maximum heart rate stay. An export includes the profile.
+
 ## 3.4
 
 - *Data* has one chart for each kind of reading, with the range that is usual for you behind it, or your average. Steps and other day totals are bars; heart rate, HRV and weight are lines. Point at a day, drag, or use the arrow keys to read it.

@@ -2,7 +2,7 @@
 
 Olna 3.0 stores a personal history of readings, workouts and events. The daily briefing is one view of that history. A source’s readings, the values it calculates and the values Olna calculates are separate, so a change in how Olna computes a result need not rewrite the original reading.
 
-Each person has a SQLite file with schema version 4. The admin’s file is `data/hale.db`. Everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server generates. The [security page](security.md) explains who can read those files.
+Each person has a SQLite file with schema version 4. A table added since, such as `profile`, is created when the file is opened, so an older file gets it without an upgrade. The admin’s file is `data/hale.db`. Everyone who joins gets `data/users/<folder>/hale.db`, with a folder name the server generates. The [security page](security.md) explains who can read those files.
 
 The [hospital-to-home handover](vision.md) is a proposed use of the health memory. This schema has no way to give a relative access to just one arrangement or to record which version of a plan a care team accepted. Don’t put a discharge letter or a shared care plan in `events.details`: an approved assistant can read those details through `get_events`.
 
@@ -23,6 +23,7 @@ The [hospital-to-home handover](vision.md) is a proposed use of the health memor
 | `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `skipped` (readings left out because their day value is frozen), `window_start`, `window_end`, `error`, `raw_id` |
 | `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`): deliveries from a phone or a send link, and fetches from Fitbit. Parsing can be redone from it. A record the source deleted later is removed from `samples`, `workouts` and `events`, and stays inside the payload it arrived in until that payload goes |
 | `connections` | An account at a provider that Olna fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |
+| `profile` | What the person wrote for every agent they connect, one row per section: `section` (`about`, `goals`, `health`, `preferences`, `other`), `text` (plain text, at most 2,000 characters, 8,000 for all sections together; characters that do not show or that turn the direction of text are removed), `updated` (epoch seconds). A section that was emptied keeps its row with empty text, so the time of the last change stays known. Agents read it with `get_profile` and `GET /api/profile`; only the person writes it, signed in |
 | `tokens`, `settings` | Keys of agents and sources (hashed), and settings. `limited_to` is empty for a key that reads everything; for a read key made for a website it is a JSON list of what it may read (`sleep`, `workouts`, codes of kinds of readings). `key_in_link` (`on` unless set to `off`) says whether a key may be part of a link, an agent link or a send link |
 | `oauth_grants` | An agent this person approved through OAuth sign-in: `client_id`, `client_name` (what the app called itself), `resource` (the MCP address its tokens are for), `scope` (`read`), `created`, `last_used` |
 | `oauth_tokens` | The tokens of a grant: `hash` (SHA-256, never the token), `grant_id`, `kind` (`access` or `refresh`), `expires`, `spent` (when a refresh token was traded in) |
@@ -81,7 +82,7 @@ By default, Olna keeps deliveries from the phone and send links and fetches from
 
 ## Agents that signed in
 
-A grant has one scope, `read`. It applies to all seven MCP tools. It has no field for a particular question, category, patient representative or care task. `last_used` records activity on the connection, not which readings the agent saw. Neither a response size limit nor the end of a chat narrows that permission.
+A grant has one scope, `read`. It applies to all eight MCP tools, `get_profile` included. It has no field for a particular question, category, patient representative or care task. `last_used` records activity on the connection, not which readings the agent saw. Neither a response size limit nor the end of a chat narrows that permission.
 
 A grant is one agent that one person approved. It lives in that person's own file, in `oauth_grants`, with its tokens as hashes in `oauth_tokens`, so removing a person or their account removes their grants with the file. An access token works for an hour and a refresh token for sixty days. A refresh token that was traded in stays in the table, marked `spent`, until its time is over: that is how a second use is noticed, and a second use deletes the grant and all its tokens. Tokens past their time are deleted when the person's grants are next touched, and a grant without a usable token goes with them. On a server with several people each token hash is also in `token_index` (see below), with its end time, so a request finds the right file; the row leaves the index when the token does. Clients that registered themselves are not a person's: they are in `oauth_clients` (`client_id`, `name`, `redirect_uris`, `created`, `approved`), in `data/system.db` when the server has several people and in `data/hale.db` otherwise. A client that is a metadata document is not stored at all; it is fetched and remembered in memory. Authorization codes are never written to disk: they live in memory for sixty seconds, as hashes.
 
@@ -113,7 +114,7 @@ An export is for reading the history without Olna. A backup is for restoring the
 
 - `node hale export [file] [--raw]` or `GET /api/export[?raw=1]` returns gzipped JSON lines, `{"table": ..., "row": ...}`. Keys and credentials are left out. Original deliveries are included only on request and can contain readings later deleted at the source.
 - `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
-- `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included. The copy from before an upgrade goes with it. The profile, targets, keys and connections stay; removing the account takes those.
+- `node hale erase --yes`: removes all health data, the raw payloads, the delivery log and the written profile included. The copy from before an upgrade goes with it. Targets, the birth year and maximum heart rate (the setting `profile`), keys and connections stay; removing the account takes those.
 
 ## Naps
 

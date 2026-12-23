@@ -140,7 +140,7 @@ test('after a change of device the HRV baseline starts again instead of comparin
   assert.equal(recovery.facts.hrv_change_pct, null);
 });
 
-test('the profile is the owner\'s to read and change', async () => {
+test('the profile is the owner\'s to change; agents read it', async () => {
   const db = openDb(':memory:');
   const auth = createAuth(db, 'test-owner-key-0123456789');
   const server = createServer(createApp({ db, auth }));
@@ -151,11 +151,14 @@ test('the profile is the owner\'s to read and change', async () => {
     const cookie = login.headers.get('set-cookie').split(';')[0];
     const agent = auth.createToken('Agent', 'read').token;
     assert.equal((await fetch(`${base}/api/profile`)).status, 401);
-    assert.equal((await fetch(`${base}/api/profile`, { headers: { authorization: `Bearer ${agent}` } })).status, 403);
+    assert.equal((await fetch(`${base}/api/profile`, { headers: { authorization: `Bearer ${agent}` } })).status, 200);
+    assert.equal((await fetch(`${base}/api/profile`, { method: 'PUT', headers: { authorization: `Bearer ${agent}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ birth_year: 1986 }) })).status, 403);
     const put = await fetch(`${base}/api/profile`, { method: 'PUT', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ birth_year: 1986 }) });
     const fromAge = Math.round(208 - 0.7 * (new Date().getUTCFullYear() - 1986));
     // Counting again is left to a background job, so the answer does not wait for it.
-    assert.deepEqual(await put.json(), { birth_year: 1986, max_hr: null, exercise_minutes_from: 'auto', max_hr_used: fromAge, recounting: true });
+    const { sections, updated, limits, ...numbers } = await put.json();
+    assert.deepEqual(numbers, { birth_year: 1986, max_hr: null, exercise_minutes_from: 'auto', max_hr_used: fromAge, recounting: true });
+    assert.deepEqual([Object.keys(sections), updated, limits], [['about', 'goals', 'health', 'preferences', 'other'], null, { section: 2000, total: 8000 }]);
     assert.equal((await fetch(`${base}/api/profile`, { method: 'PUT', headers: { cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ birth_year: 12 }) })).status, 400);
   } finally {
     server.close();

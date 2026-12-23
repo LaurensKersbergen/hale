@@ -15,6 +15,10 @@ import { forgetSource, retentionDays, retentionStatus, retentionSteps, unconfirm
 import { listPriorities, replacePriorities } from '../priorities.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
+import * as written from '../profile.js';
+
+// A profile of 8,000 characters fits many times over, also when every one is escaped.
+const PROFILE_BODY = 256 * 1024;
 
 // The query string as arguments for the same functions the MCP tools call.
 function args(url) {
@@ -53,15 +57,27 @@ export async function handle(ctx) {
     const recomputed = recomputeFor(db, metrics);
     return send(res, 200, { ok: true, priorities: listPriorities(db), recomputed_days: recomputed }), true;
   }
-  // What a calculation needs to know about the person: a birth year or a maximum heart rate
-  // for the heart rate zones, and where exercise minutes are counted from.
+  // The profile: what the person wrote about themselves for every agent (sections, see
+  // profile.js), and what a calculation needs to know about them: a birth year or a maximum
+  // heart rate for the heart rate zones, and where exercise minutes are counted from.
+  // Every agent with read access reads it. A key limited to a few kinds of data does not:
+  // need refuses it, as on every route that does not say what it reads. Only the person writes.
   if (path === '/api/profile' && (method === 'GET' || method === 'PUT')) {
-    need(identify(req), 'owner');
-    if (method === 'PUT') sameOrigin(req);
+    need(identify(req), method === 'GET' ? 'read' : 'owner');
     // Counting years of heart rate again takes a while, so it runs after the answer.
     let recount = null;
-    const profile = method === 'PUT' ? setProfile(db, await readJson(req), { later: (steps) => (recount = startJob('count active minutes again', steps)) }) : getProfile(db);
-    return send(res, 200, { ...profile, max_hr_used: maxHeartRate(profile, new Date().toISOString().slice(0, 10)), ...(recount ? { recounting: true } : {}) }), true;
+    if (method === 'PUT') {
+      sameOrigin(req);
+      const body = await readJson(req, PROFILE_BODY);
+      if (body == null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send an object: { "sections": { "goals": "..." } }, or birth_year, max_hr and exercise_minutes_from.');
+      const { sections, ...numbers } = body;
+      // Everything is checked before anything is saved, so a refused request changes nothing.
+      if (sections !== undefined) written.checkProfile(db, sections);
+      if (Object.keys(numbers).length) setProfile(db, numbers, { later: (steps) => (recount = startJob('count active minutes again', steps)) });
+      if (sections !== undefined) written.setProfile(db, sections);
+    }
+    const numbers = getProfile(db);
+    return send(res, 200, { ...numbers, max_hr_used: maxHeartRate(numbers, new Date().toISOString().slice(0, 10)), ...written.getProfile(db), ...(recount ? { recounting: true } : {}) }), true;
   }
   // Acts on retention_days now instead of waiting for the daily run. It works in slices, so
   // other requests are answered in between; this one answers when it is done.
