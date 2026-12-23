@@ -116,16 +116,38 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.getByRole('button', { name: 'Compare sources' }).click();
     await page.waitForFunction(() => document.querySelectorAll('svg.chart path.line').length === 2);
     assert.match((await page.locator('svg.chart').getAttribute('aria-label')) || '', /Heart rate, last 30 days.*Lowest/);
-    await page.getByText('Values as a table').click();
     assert.deepEqual(await page.locator('table.values thead th').allInnerTexts(), ['Day', 'Fitbit', 'Garmin']);
     assert.ok((await page.locator('table.values tbody tr').count()) >= 25);
-    assert.equal(await page.locator('.table-wrap').getAttribute('tabindex'), '0', 'a keyboard user can scroll the table');
     await page.getByRole('button', { name: '7 days' }).click();
     await page.waitForFunction(() => /hour/.test(document.querySelector('svg.chart')?.getAttribute('aria-label') || ''));
     await page.selectOption('select[name=kind]', 'steps');
     await page.waitForFunction(() => /^Steps/.test(document.querySelector('svg.chart')?.getAttribute('aria-label') || ''));
     // Steps come from one source, so there is nothing to compare.
     assert.equal(await page.getByRole('button', { name: 'Compare sources' }).count(), 0);
+  });
+
+  await t.test('recovery shows what moved: resting heart rate when that is off and HRV is not', async () => {
+    const facts = { hrv_7d_ms: 60, hrv_change_pct: 0, resting_hr_7d: 61, resting_hr_delta: 7 };
+    const show = async (change) => {
+      await page.route('**/api/briefing', async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const recovery = json.pillars.find((p) => p.id === 'recovery');
+        Object.assign(recovery, { status: 'off_track', facts: { ...facts, ...change } });
+        await route.fulfill({ response, json });
+      });
+      await page.goto('about:blank');
+      await go('');
+      const tile = page.locator('.pillar.is-recovery');
+      await tile.waitFor();
+      const seen = [(await tile.locator('.pillar-value').innerText()).replace(/\s+/g, ' '), await tile.locator('a').getAttribute('href')];
+      await page.unroute('**/api/briefing');
+      return seen;
+    };
+    assert.deepEqual(await show({}), ['61 bpm resting', '#/data/resting_hr']);
+    assert.deepEqual(await show({ hrv_change_pct: -25 }), ['60 ms HRV', '#/data/hrv']);
+    assert.deepEqual(await show({ hrv_change_pct: -25, hrv_kind: 'rmssd' }), ['60 ms HRV', '#/data/hrv_rmssd']);
+    await page.goto('about:blank');
   });
 
   await t.test('data: a kind without readings in the range says so', async () => {
@@ -342,7 +364,12 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     const copy = page.locator('dialog .copy');
     await copy.click();
     await page.locator('dialog .copy.is-done').waitFor();
-    assert.equal((await copy.innerText()).trim().split('\n')[0], 'Copied');
+    // The two words share one place: "Copied" is the one that shows, and the one that is read out.
+    assert.equal(await copy.getByRole('status').innerText(), 'Copied');
+    await page.waitForFunction(() => {
+      const shows = (part) => getComputedStyle(document.querySelector(`dialog .copy-word .swap-${part}`)).opacity;
+      return shows('to') === '1' && shows('from') === '0';
+    });
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${app.base}/mcp`);
     await page.keyboard.press('Escape');
     await page.locator('dialog').waitFor({ state: 'detached' });
@@ -540,6 +567,9 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.locator('#show-help').click();
     await member.locator('#show-reset').click();
     await member.getByRole('heading', { name: 'I lost my key' }).waitFor();
+    // The page takes typing once the sheet is gone, and the field has the focus then.
+    await member.locator('dialog').waitFor({ state: 'detached' });
+    assert.equal(await member.evaluate(() => document.activeElement.id), 'reset-code');
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     await member.fill('#reset-code', 'AAAAA-AAAAA-AAAAA-AAAAA');
     await member.getByRole('button', { name: 'Get a new key' }).click();

@@ -1,6 +1,7 @@
 /*
- * How every screen of Hale looks. The colours, corners, shadows and speeds are the tokens of
- * the shared kit (tokens.css), set for Hale in brand.css. Rules here use tokens only.
+ * How every screen of Olna looks. The colours are the tokens of the shared kit (tokens.css);
+ * the material (tiles, glass edges), the corners of tiles and the motion are in brand.css.
+ * Rules here use tokens only.
  * docs/design.md says what each part is for.
  */
 
@@ -63,6 +64,7 @@
 html {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
   scrollbar-gutter: stable;
 }
@@ -110,7 +112,8 @@ h1,
 h2,
 h3 {
   font-size: inherit;
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
@@ -199,8 +202,8 @@ main:focus {
   border-radius: var(--ui-radius-control);
   opacity: 0;
   animation:
-    appear var(--ui-duration-base) var(--ui-ease) var(--slow-start) forwards,
-    breathe 1.6s var(--ui-ease) calc(var(--slow-start) + var(--ui-duration-base)) infinite alternate;
+    appear var(--move-hover) var(--slow-start) forwards,
+    breathe 1.6s var(--ease-travel) calc(var(--slow-start) + 160ms) infinite alternate;
 }
 
 /* ---------------------------------------------------------------- buttons */
@@ -212,11 +215,12 @@ main:focus {
   justify-content: center;
   gap: 0.375rem;
   height: var(--control);
-  padding: 0 var(--space-4);
-  border: 1px solid transparent;
+  padding: 0 calc(var(--space-4) + 1px);
+  /* No border: the glass edge has to start at the very edge. */
+  border: 0;
   border-radius: var(--ui-radius-control);
-  background: var(--ui-raised);
-  box-shadow: var(--ui-shadow-control);
+  background: var(--raised);
+  box-shadow: var(--glass-control);
   color: var(--ui-ink);
   font-size: var(--text-control);
   font-weight: 500;
@@ -226,16 +230,16 @@ main:focus {
   user-select: none;
   touch-action: manipulation;
   transition:
-    background-color var(--ui-duration-fast) var(--ui-ease),
-    color var(--ui-duration-fast) var(--ui-ease),
-    box-shadow var(--ui-duration-fast) var(--ui-ease),
-    opacity var(--ui-duration-fast) var(--ui-ease),
-    scale var(--ui-duration-fast) var(--ui-ease);
+    background-color var(--move-hover),
+    color var(--move-hover),
+    box-shadow var(--move-hover),
+    opacity var(--move-hover),
+    scale var(--move-press);
 }
 
 .btn-small {
   height: var(--control-sm);
-  padding: 0 var(--space-3);
+  padding: 0 calc(var(--space-3) + 1px);
   font-size: var(--text-control-sm);
 }
 
@@ -244,14 +248,14 @@ main:focus {
 }
 
 .btn-primary {
-  background: var(--ui-strong);
-  box-shadow: var(--ui-shadow-control-filled);
+  background: var(--ui-strong) var(--glass-light);
+  box-shadow: var(--glass-filled);
   color: var(--ui-on-strong);
 }
 
 .btn-danger {
-  background: var(--danger-solid);
-  box-shadow: var(--ui-shadow-control-filled);
+  background: var(--danger-solid) var(--glass-light);
+  box-shadow: var(--glass-filled);
   color: var(--on-danger-solid);
 }
 
@@ -268,7 +272,7 @@ main:focus {
 
 .btn:disabled {
   cursor: not-allowed;
-  background: var(--ui-fill);
+  background: var(--ui-hover);
   box-shadow: none;
   color: var(--ui-ink-2);
 }
@@ -303,15 +307,15 @@ main:focus {
 
 @media (hover: hover) {
   .btn:not(:disabled):hover {
-    background: var(--ui-raised-hover);
+    background-color: var(--raised-hover);
   }
 
   .btn-primary:not(:disabled):hover {
-    background: var(--ui-strong-hover);
+    background-color: var(--ui-strong-hover);
   }
 
   .btn-danger:not(:disabled):hover {
-    background: var(--danger-solid);
+    background-color: var(--danger-solid);
     opacity: 0.9;
   }
 
@@ -327,16 +331,73 @@ main:focus {
 
 @media (prefers-reduced-motion: no-preference) {
   .btn:not(:disabled):active {
-    scale: 0.96;
+    scale: 0.97;
+    transition-duration: var(--move-press-in);
+  }
+
+  .icon-btn:active {
+    scale: 0.94;
+    transition-duration: var(--move-press-in);
   }
 }
 
-.copy.is-done .copy-mark {
+/* An arrow leans the way it points when the pointer is over what it belongs to. */
+.arrow-go .icon,
+.row-chevron .icon {
+  transition: translate var(--move-nudge);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .arrow-go:not(:disabled):hover .icon,
+  .row-press:hover .row-chevron .icon,
+  .subnav a:hover .row-chevron .icon {
+    translate: 2px 0;
+  }
+}
+
+/* Two states in one place, as wide as the wider: the old one leaves upwards, the new one comes
+   from below, and nothing beside them moves. */
+.swap {
+  display: inline-grid;
+}
+
+.swap > * {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  transition:
+    opacity 180ms ease,
+    translate var(--move-nudge),
+    filter 180ms ease;
+}
+
+.swap-to,
+.is-done .swap-from {
+  opacity: 0;
+  filter: blur(2px);
+}
+
+.swap-to {
+  translate: 0 0.4em;
+}
+
+.is-done .swap-from {
+  translate: 0 -0.4em;
+}
+
+.is-done .swap-to {
+  opacity: 1;
+  translate: none;
+  filter: none;
+}
+
+.copy-mark .swap-to {
   color: var(--ui-success);
 }
 
-.copy-mark {
-  display: inline-flex;
+/* "Copied" is the longer word; the button gives back the room it keeps for it. */
+.copy .copy-word {
+  margin-right: -0.5rem;
 }
 
 .icon-btn {
@@ -350,7 +411,10 @@ main:focus {
   background: transparent;
   color: var(--ui-ink-2);
   cursor: pointer;
-  transition: background-color var(--ui-duration-fast) var(--ui-ease);
+  transition:
+    background-color var(--move-hover),
+    color var(--move-hover),
+    scale var(--move-press);
 }
 
 .icon-btn-small {
@@ -432,14 +496,14 @@ select {
   height: var(--control);
   padding: 0 var(--space-3);
   border: 1px solid var(--field-edge);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--row-radius);
   background: var(--ui-surface);
   color: var(--ui-ink);
   font-size: var(--text-control);
   outline: none;
   transition:
-    border-color var(--ui-duration-fast) var(--ui-ease),
-    box-shadow var(--ui-duration-fast) var(--ui-ease);
+    border-color var(--move-hover),
+    box-shadow var(--move-hover);
 }
 
 input::placeholder {
@@ -520,7 +584,7 @@ input[type="checkbox"] {
   background: var(--ui-surface);
   appearance: none;
   cursor: pointer;
-  transition: background-color var(--ui-duration-fast) var(--ui-ease);
+  transition: background-color var(--move-hover);
 }
 
 input[type="checkbox"]:checked {
@@ -556,8 +620,8 @@ input.switch::before {
   border-radius: 50%;
   background: var(--field-edge);
   transition:
-    translate var(--ui-duration-fast) var(--ui-ease),
-    background-color var(--ui-duration-fast) var(--ui-ease);
+    translate 200ms var(--ease-travel),
+    background-color var(--move-hover);
 }
 
 input.switch:checked {
@@ -574,10 +638,10 @@ input.switch:checked::before {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 0.375rem 0.375rem 0.375rem var(--space-3);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-fill);
+  padding: 0.375rem 0.375rem 0.375rem var(--space-4);
+  border-radius: var(--field-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
 }
 
 .field-box code {
@@ -604,9 +668,7 @@ input.switch:checked::before {
   flex-direction: column;
   gap: var(--space-3);
   height: 100dvh;
-  padding: var(--space-3) var(--space-2);
-  border-right: 1px solid var(--ui-line);
-  background: var(--ui-sidebar);
+  padding: var(--space-4) var(--space-3);
 }
 
 .brand {
@@ -617,7 +679,8 @@ input.switch:checked::before {
   padding: 0 var(--space-2);
   border-radius: var(--ui-radius-small);
   color: var(--ui-ink);
-  font-weight: 600;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   text-decoration: none;
 }
 
@@ -633,10 +696,10 @@ input.switch:checked::before {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  height: var(--control-sm);
+  height: 2.25rem;
   padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--ui-radius-small);
+  border-radius: var(--row-radius);
   background: transparent;
   color: var(--ui-ink-2);
   font-size: var(--text-control);
@@ -644,13 +707,13 @@ input.switch:checked::before {
   text-decoration: none;
   cursor: pointer;
   transition:
-    background-color var(--ui-duration-fast) var(--ui-ease),
-    color var(--ui-duration-fast) var(--ui-ease);
+    background-color var(--move-hover),
+    color var(--move-hover);
 }
 
 .side-search {
-  border: 1px solid var(--ui-line);
-  background: var(--ui-surface);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
 }
 
 .side-search span:first-of-type,
@@ -665,7 +728,7 @@ input.switch:checked::before {
 }
 
 .side-link[aria-current="page"] {
-  background: var(--ui-sidebar-hover);
+  background: var(--ui-hover);
   color: var(--ui-ink);
   font-weight: 500;
 }
@@ -675,9 +738,13 @@ input.switch:checked::before {
 }
 
 @media (hover: hover) {
-  .side-link:hover,
+  .side-link:hover {
+    background: var(--ui-hover);
+    color: var(--ui-ink);
+  }
+
   .side-search:hover {
-    background: var(--ui-sidebar-hover);
+    background: var(--raised-hover);
     color: var(--ui-ink);
   }
 }
@@ -694,7 +761,7 @@ input.switch:checked::before {
   right: -3px;
   width: 0.4375rem;
   height: 0.4375rem;
-  border: 1px solid var(--ui-sidebar);
+  border: 1px solid var(--ui-bg);
   border-radius: 50%;
   background: var(--ui-danger);
 }
@@ -704,7 +771,13 @@ input.switch:checked::before {
 }
 
 .page {
+  --column: var(--page-width);
+
   min-width: 0;
+}
+
+.page-settings {
+  --column: calc(var(--page-width) + 13rem);
 }
 
 .page-head {
@@ -715,10 +788,21 @@ input.switch:checked::before {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: 3.5rem;
-  padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--ui-line);
+  min-height: 4.5rem;
+  /* The title starts where the column under it starts. */
+  padding: var(--space-2) max(var(--space-5), calc((100% - var(--column)) / 2 + var(--space-5)));
   background: var(--ui-bg);
+}
+
+/* What scrolls under a bar shows through it, softly, where the browser can. */
+@supports (backdrop-filter: blur(1px)) {
+  @media not (prefers-reduced-transparency: reduce) {
+    .page-head,
+    .tabbar {
+      background: color-mix(in oklch, var(--ui-bg) 82%, transparent);
+      backdrop-filter: var(--ui-island-glass-open);
+    }
+  }
 }
 
 .page-head h1 {
@@ -726,17 +810,18 @@ input.switch:checked::before {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  font-size: var(--text-control);
+  font-size: 1.125rem;
+  line-height: 1.5rem;
 }
 
 .page-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-6);
   width: 100%;
-  max-width: var(--page-width);
+  max-width: var(--column);
   margin-inline: auto;
-  padding: var(--space-5);
+  padding: var(--space-2) var(--space-5) var(--space-5);
 }
 
 .page-body > section {
@@ -745,17 +830,31 @@ input.switch:checked::before {
   gap: var(--space-3);
 }
 
-/* A page the person asked for moves into place; a redraw because data changed does not. */
+/* A page the person pressed for moves into place, one part after the other; a redraw because
+   data changed does not, and neither does a page opened with a key. A part of the same page
+   leaves what is already there alone. */
 @media (prefers-reduced-motion: no-preference) {
-  .page.is-entering .page-body {
-    animation: rise var(--ui-duration-base) var(--ui-ease) both;
+  .page.is-entering:not(.is-first, .is-part) .page-body > :not(.foot),
+  .page.is-part .settings-part > *,
+  .page.is-part .segmented ~ *,
+  .page.is-entering .lazy > :not(.skeleton) {
+    animation: rise var(--move-page) backwards;
+  }
+
+  .page.is-entering .page-body > :nth-child(2),
+  .page.is-part .settings-part > :nth-child(3) {
+    animation-delay: 40ms;
+  }
+
+  .page.is-entering .page-body > :nth-child(n + 3),
+  .page.is-part .settings-part > :nth-child(n + 4) {
+    animation-delay: 80ms;
   }
 }
 
 .eyebrow {
-  color: var(--ui-ink-2);
-  font-size: var(--text-control-sm);
-  font-weight: 500;
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
 }
 
 .foot {
@@ -790,23 +889,46 @@ input.switch:checked::before {
 
 /* --------------------------------------------------------- lists and rows */
 
-.list {
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-surface);
+/* A tile: a soft block with a glass edge. What belongs together sits on one. */
+.list,
+.pillar,
+.focus,
+.chart-area,
+.table-wrap,
+.empty-small,
+.pair-stage,
+.consent-check,
+.skeleton {
+  border-radius: var(--tile-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
 }
 
 .row {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 3.25rem;
-  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  min-height: 3.75rem;
+  padding: 0.625rem var(--space-4) 0.625rem var(--row-pad, var(--space-4));
 }
 
+.list {
+  --row-pad: 1.25rem;
+}
+
+/* The line between two rows runs from the text to the control, not to the edges. */
 .list > .row + .row,
 .list > li + li {
-  border-top: 1px solid var(--ui-line);
+  position: relative;
+}
+
+.list > .row + .row::before,
+.list > li + li::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-4) auto var(--row-pad);
+  height: 1px;
+  background: var(--ui-line);
 }
 
 .row-plain {
@@ -847,8 +969,9 @@ input.switch:checked::before {
   width: 2rem;
   height: 2rem;
   margin-left: calc(var(--space-1) * -1);
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-fill);
+  border-radius: var(--row-radius);
+  background: var(--raised);
+  box-shadow: var(--glass-control);
   color: var(--ui-ink-2);
 }
 
@@ -877,32 +1000,37 @@ input.switch:checked::before {
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 3.25rem;
-  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  min-height: 3.75rem;
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--row-pad, var(--space-4));
   border: 0;
-  border-radius: inherit;
+  border-radius: var(--tile-radius);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background-color var(--ui-duration-fast) var(--ui-ease);
+  position: relative;
 }
 
-.list > li:first-child,
-.list > li:first-child .row-press {
-  border-top-left-radius: calc(var(--ui-radius-card) - 1px);
-  border-top-right-radius: calc(var(--ui-radius-card) - 1px);
-}
-
-.list > li:last-child,
-.list > li:last-child .row-press {
-  border-bottom-left-radius: calc(var(--ui-radius-card) - 1px);
-  border-bottom-right-radius: calc(var(--ui-radius-card) - 1px);
+/* The highlight is a block of its own inside the tile, with corners that follow the tile's. */
+.row-press::before {
+  content: "";
+  position: absolute;
+  inset: var(--space-1);
+  border-radius: calc(var(--tile-radius) - var(--space-1));
+  background: transparent;
+  pointer-events: none;
+  transition: background-color var(--move-hover);
 }
 
 @media (hover: hover) {
-  .row-press:hover {
+  .row-press:hover::before {
     background: var(--ui-hover);
   }
+}
+
+/* A finger gets its answer at once. */
+.row-press:active::before {
+  background: var(--ui-hover);
+  transition-duration: 0ms;
 }
 
 .saved {
@@ -910,7 +1038,7 @@ input.switch:checked::before {
   color: var(--ui-success);
   font-size: var(--text-control-sm);
   opacity: 0;
-  transition: opacity var(--ui-duration-base) var(--ui-ease);
+  transition: opacity var(--move-hover);
 }
 
 .saved.is-on {
@@ -973,7 +1101,6 @@ input.switch:checked::before {
 /* ---------------------------------------------------------------- status */
 
 /* A mark and a word. The marks differ by shape, so colour is never the only cue. */
-.status,
 .badge,
 .sync {
   display: inline-flex;
@@ -985,7 +1112,6 @@ input.switch:checked::before {
   white-space: nowrap;
 }
 
-.status-dot,
 .badge-mark,
 .sync .dot {
   flex: none;
@@ -995,14 +1121,12 @@ input.switch:checked::before {
   border-radius: 50%;
 }
 
-.status.on_track .status-dot,
 .badge.is-ok .badge-mark,
 .sync .dot {
   border-color: var(--ui-success);
   background: var(--ui-success);
 }
 
-.status.attention .status-dot,
 .badge.is-warn .badge-mark,
 .sync.is-stale .dot {
   border-width: 2px;
@@ -1010,27 +1134,25 @@ input.switch:checked::before {
   background: transparent;
 }
 
-.status.off_track .status-dot,
 .badge.is-bad .badge-mark {
   border-color: var(--ui-danger);
   border-radius: 1px;
   background: var(--ui-danger);
 }
 
-.status.attention,
 .badge.is-warn {
   color: var(--ui-vivid-orange);
 }
 
-.status.off_track,
 .badge.is-bad {
   color: var(--ui-danger);
 }
 
 .badge:not(:has(.badge-mark)) {
-  padding: 0 0.375rem;
-  border-radius: var(--ui-radius-small);
-  background: var(--ui-fill);
+  padding: 0.0625rem 0.5rem;
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: var(--glass-control);
   font-weight: 500;
 }
 
@@ -1040,8 +1162,9 @@ input.switch:checked::before {
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-fill);
+  border-radius: var(--field-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
   max-width: none;
 }
 
@@ -1078,12 +1201,9 @@ input.switch:checked::before {
   display: none;
 }
 
-.chart-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
+.chart-compare {
+  align-self: flex-start;
+  margin-left: calc(var(--space-3) * -1);
 }
 
 .btn[aria-pressed="true"] {
@@ -1124,8 +1244,9 @@ input.switch:checked::before {
   width: 2.5rem;
   height: 2.5rem;
   margin-bottom: var(--space-2);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-fill);
+  border-radius: var(--field-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
   color: var(--ui-ink-2);
 }
 
@@ -1134,8 +1255,6 @@ input.switch:checked::before {
   flex-wrap: wrap;
   justify-content: center;
   padding: var(--space-5) var(--space-4);
-  border: 1px dashed var(--ui-line-2);
-  border-radius: var(--ui-radius-card);
   color: var(--ui-ink-2);
 }
 
@@ -1151,12 +1270,15 @@ input.switch:checked::before {
   min-height: var(--control-sm);
   margin-left: calc(var(--space-2) * -1);
   padding: 0 var(--space-2);
-  border-radius: var(--ui-radius-small);
+  border-radius: var(--row-radius);
   color: var(--ui-ink-2);
   font-size: var(--text-control-sm);
   font-weight: 500;
   list-style: none;
   cursor: pointer;
+  transition:
+    background-color var(--move-hover),
+    color var(--move-hover);
 }
 
 .more > summary::-webkit-details-marker {
@@ -1171,7 +1293,7 @@ input.switch:checked::before {
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   rotate: -45deg;
-  transition: rotate var(--ui-duration-fast) var(--ui-ease);
+  transition: rotate var(--move-nudge);
 }
 
 .more[open] > summary::after {
@@ -1199,21 +1321,25 @@ input.switch:checked::before {
 /* ------------------------------------------------- segmented and toolbar */
 
 .segmented {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-self: flex-start;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--ui-radius-control);
-  background: var(--ui-fill);
+  padding: 3px;
+  border-radius: calc(var(--row-radius) + 3px);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
 }
 
 .seg {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: 1.75rem;
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: var(--ui-radius-inner);
+  border-radius: var(--row-radius);
   background: transparent;
   color: var(--ui-ink-2);
   font-size: var(--text-control-sm);
@@ -1221,16 +1347,25 @@ input.switch:checked::before {
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
-  transition:
-    color var(--ui-duration-fast) var(--ui-ease),
-    background-color var(--ui-duration-fast) var(--ui-ease);
+  transition: color var(--move-hover);
 }
 
 .seg[aria-pressed="true"],
 .seg[aria-current="page"] {
-  background: var(--ui-raised);
-  box-shadow: var(--ui-shadow-control);
   color: var(--ui-ink);
+}
+
+/* The mark under the chosen one. slideMarks() in ui.js moves it over from the one before. */
+.seg[aria-pressed="true"]::before,
+.seg[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--raised);
+  box-shadow: var(--glass-control);
+  transform-origin: 0 50%;
 }
 
 .seg:focus-visible {
@@ -1274,8 +1409,8 @@ select.select-title {
   border-color: transparent;
   background-color: transparent;
   font-size: 1.25rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
 }
 
 @media (hover: hover) {
@@ -1301,21 +1436,59 @@ select.select-title {
 /* ------------------------------------------------------------------ chart */
 
 .chart-area {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   min-height: 20rem;
-  transition: opacity var(--ui-duration-fast) var(--ui-ease);
+  padding: var(--tile-pad);
+  transition: opacity var(--move-hover);
+}
+
+/* A kind of reading has the colour its pillar has on Today. */
+.chart-area {
+  --kind: var(--ui-accent);
+  --kind-pale: var(--ui-accent);
+}
+
+.chart-area[data-kind="sleep"],
+.pillar.is-sleep {
+  --kind: var(--hue-sleep);
+  --kind-pale: var(--hue-sleep-pale);
+}
+
+.chart-area[data-kind="activity"],
+.pillar.is-cardio {
+  --kind: var(--hue-activity);
+  --kind-pale: var(--hue-activity-pale);
+}
+
+.pillar.is-strength {
+  --kind: var(--hue-strength);
+  --kind-pale: var(--hue-strength-pale);
+}
+
+.chart-area[data-kind="recovery"],
+.pillar.is-recovery {
+  --kind: var(--hue-recovery);
+  --kind-pale: var(--hue-recovery-pale);
+}
+
+.chart-area[data-kind="heart"] {
+  --kind: var(--hue-heart);
+  --kind-pale: var(--hue-heart-pale);
 }
 
 .chart-area.is-loading {
   opacity: 0.5;
 }
 
+/* The value and its moment, and at the other side how it compares with what is usual. */
 .chart-stat {
   display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
 }
 
 .chart-values {
@@ -1333,29 +1506,75 @@ select.select-title {
 
 .chart-value strong {
   color: var(--ui-ink);
-  font-size: 2rem;
+  font-size: 2.25rem;
   font-weight: 600;
-  line-height: 2.25rem;
-  letter-spacing: -0.02em;
+  line-height: 2.5rem;
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
 }
 
-.chart-when,
-.chart-sum {
+.chart-when {
   color: var(--ui-ink-2);
   font-size: var(--text-control-sm);
   font-variant-numeric: tabular-nums;
+}
+
+.chart-against {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.chart-against b {
+  color: var(--ui-ink);
+  font-weight: 500;
+}
+
+/* Too narrow for both: always one under the other, so nothing jumps while a finger moves. */
+@container (width < 18rem) {
+  .chart-stat {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* What a line or an area in the chart means, as a small piece of it beside its value. */
+.sign {
+  display: inline-block;
+  flex: none;
+  width: 0.875rem;
+}
+
+.sign.is-band {
+  height: 0.5rem;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--kind) 22%, transparent);
+}
+
+.sign.is-average {
+  height: 0;
+  border-top: 1.5px dotted var(--kind);
 }
 
 .chart-host {
   min-width: 0;
 }
 
+/* The whole drawing answers to a finger. Up and down still scrolls the page. */
+.chart-scrub {
+  border-radius: var(--row-radius);
+  cursor: crosshair;
+  outline-offset: 0.5rem;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .chart {
   display: block;
   max-width: 100%;
   overflow: visible;
-  touch-action: pan-y;
 }
 
 .chart text {
@@ -1372,12 +1591,34 @@ select.select-title {
 .chart .cursor {
   stroke: var(--ui-ink-2);
   stroke-width: 1;
-  stroke-dasharray: 2 3;
+}
+
+.chart .average {
+  stroke: var(--kind);
+  stroke-width: 1.5;
+  stroke-dasharray: 0.1 4;
+  stroke-linecap: round;
+}
+
+.hue-pale {
+  stop-color: var(--kind-pale);
+}
+
+.hue-full {
+  stop-color: var(--kind);
+}
+
+/* What was usual: soft, behind everything. */
+.chart .band {
+  fill: var(--kind);
+  fill-opacity: 0.13;
+  stroke: none;
 }
 
 .chart .line {
   fill: none;
-  stroke-width: 1.75;
+  stroke: var(--series);
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -1385,12 +1626,12 @@ select.select-title {
 /* Each line has its own colour and its own dash, so they can be told apart without colour. */
 .chart .s0,
 .swatch.s0 {
-  --series: var(--ui-ink);
+  --series: var(--kind);
 }
 
 .chart .s1,
 .swatch.s1 {
-  --series: var(--ui-accent);
+  --series: var(--ui-ink);
 }
 
 .chart .s2,
@@ -1413,14 +1654,6 @@ select.select-title {
   --series: var(--ui-vivid-green);
 }
 
-.chart .line {
-  stroke: var(--series);
-}
-
-.chart .dot {
-  fill: var(--series);
-}
-
 .chart .line.s1 {
   stroke-dasharray: 6 3;
 }
@@ -1431,6 +1664,33 @@ select.select-title {
 
 .chart .line.s3 {
   stroke-dasharray: 8 3 2 3;
+}
+
+/* A reading is an open dot; the newest one, and the one under the pointer, is full and glows. */
+.chart .dot {
+  fill: var(--tile);
+  stroke: var(--series);
+  stroke-width: 1.5;
+}
+
+.chart .halo {
+  fill: var(--series);
+  fill-opacity: 0.22;
+}
+
+.chart .dot-ring {
+  fill: var(--series);
+  stroke: var(--tile);
+  stroke-width: 2;
+}
+
+/* With one bar chosen the others step back. */
+.chart .bar {
+  transition: opacity var(--move-hover);
+}
+
+.chart.is-chosen .bar:not(.is-chosen) {
+  opacity: 0.35;
 }
 
 .swatch {
@@ -1453,7 +1713,22 @@ select.select-title {
   .chart .reveal {
     transform-box: fill-box;
     transform-origin: left center;
-    animation: draw 0.6s var(--ui-ease) both;
+    animation: draw var(--move-draw) both;
+  }
+
+  .chart.is-first .band,
+  .chart.is-first .average {
+    animation: arrive var(--move-enter) both;
+  }
+
+  .chart.is-first .bar {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: grow var(--move-enter) both;
+  }
+
+  .chart.is-first .is-nights .bar {
+    transform-origin: center top;
   }
 }
 
@@ -1461,8 +1736,12 @@ select.select-title {
   max-height: 22rem;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+}
+
+.chart-area .empty-small {
+  flex: 1;
+  background: none;
+  box-shadow: none;
 }
 
 table {
@@ -1483,7 +1762,7 @@ td {
 thead th {
   position: sticky;
   top: 0;
-  background: var(--ui-surface);
+  background: var(--tile);
   color: var(--ui-ink-2);
   font-weight: 500;
 }
@@ -1503,14 +1782,11 @@ tbody tr:last-child > * {
   font-variant-numeric: tabular-nums;
 }
 
-.page-today .page-head h1 {
-  font-weight: 600;
-}
-
 .focus {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  padding: var(--tile-pad);
 }
 
 .focus li {
@@ -1532,86 +1808,163 @@ tbody tr:last-child > * {
 
 .pillars {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-surface);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
 }
 
 .pillar {
+  --kind: var(--ui-ink-2);
+
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  align-items: flex-start;
   min-width: 0;
-  padding: var(--space-4);
-}
-
-.pillar + .pillar {
-  border-left: 1px solid var(--ui-line);
-}
-
-.pillar-top {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
+  padding: var(--tile-pad);
 }
 
 .pillar-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
   font-weight: 500;
+}
+
+/* A tile that has its own chart is one link: all of it can be pressed. */
+.pillar:has(a) {
+  position: relative;
+  transition: scale var(--move-press);
+}
+
+a.pillar-name {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.pillar-name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--tile-radius);
+}
+
+a.pillar-name:focus-visible {
+  outline: none;
+}
+
+a.pillar-name:focus-visible::after {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 2px;
+}
+
+a.pillar-name .icon {
+  color: var(--ui-ink-2);
+  transition: translate var(--move-nudge);
+}
+
+@media (hover: hover) {
+  .pillar:hover a.pillar-name .icon {
+    translate: 0.125rem;
+  }
+}
+
+.pillar:has(a:active) {
+  scale: 0.985;
+  transition-duration: var(--move-press-in);
 }
 
 .pillar-value {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.375rem;
   color: var(--ui-ink-2);
-  font-size: var(--text-control-sm);
 }
 
 .pillar-value strong {
   color: var(--ui-ink);
-  font-size: 1.75rem;
+  font-size: 2rem;
   font-weight: 600;
-  line-height: 2rem;
-  letter-spacing: -0.02em;
+  line-height: 2.25rem;
+  letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
 
-.pillar-sub {
-  color: var(--ui-ink-2);
-  font-size: var(--text-control-sm);
+/* Half a phone: what the number is of goes under it, in every tile. */
+@container (width < 13rem) {
+  .pillar-value > span {
+    flex-basis: 100%;
+  }
 }
 
 .spark {
   display: block;
   width: 100%;
-  height: 2rem;
+  height: 3.5rem;
+  margin-top: var(--space-4);
+  overflow: visible;
 }
 
 svg.spark polyline {
   fill: none;
-  stroke: var(--ui-ink-2);
-  stroke-width: 1.5;
+  stroke: var(--kind);
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 
-.spark.dots {
+/* The newest value: a dot at the end of the line, ringed in the tile's own grey, with a glow. */
+svg.spark :is(.halo, .ring, .dot) {
+  fill: none;
+  stroke: var(--kind);
+  stroke-width: 9;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+svg.spark .halo {
+  stroke-opacity: 0.22;
+  stroke-width: 19;
+}
+
+svg.spark .ring {
+  stroke: var(--tile);
+  stroke-width: 13;
+}
+
+/* The seven days, each over its letter. The words under it say the same. */
+.spark.week {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 0.375rem;
 }
 
-.spark.dots i {
-  width: 0.5rem;
-  height: 0.5rem;
-  border: 1.5px solid var(--ui-ink-2);
-  border-radius: 50%;
+.spark.week > span {
+  display: grid;
+  flex: 1;
+  gap: 0.375rem;
+  justify-items: center;
+  color: var(--ui-ink-2);
+  font-size: 0.6875rem;
+  line-height: 1;
 }
 
-.spark.dots i.is-on {
-  background: var(--ui-ink);
-  border-color: var(--ui-ink);
+.spark.week i {
+  width: 100%;
+  height: 1.75rem;
+  border-radius: var(--ui-radius-small);
+  background: var(--ui-selected);
+}
+
+.spark.week .is-on i {
+  background: linear-gradient(to top, var(--kind-pale), var(--kind));
+}
+
+.spark.week > :last-child {
+  color: var(--ui-ink);
+  font-weight: 600;
 }
 
 .page-foot-action {
@@ -1622,25 +1975,45 @@ svg.spark polyline {
   margin-left: calc(var(--space-3) * -1);
 }
 
-/* The numbers of Today settle into place the first time they are shown. */
+/* The first look at Today: the tiles arrive one after the other and their lines are drawn. It
+   happens once. */
 @media (prefers-reduced-motion: no-preference) {
-  .page-today.is-first .pillar-value strong,
-  .page-today.is-first .focus li {
-    animation: settle var(--ui-duration-slow) var(--ui-ease) both;
+  .page-today.is-first .page-body > :not(section, .foot),
+  .page-today.is-first section > :not(.pillars),
+  .page-today.is-first .pillar {
+    animation: enter var(--move-enter) backwards;
   }
 
-  .page-today.is-first .pillar:nth-child(2) strong,
-  .page-today.is-first .focus li:nth-child(2) {
-    animation-delay: 40ms;
+  .page-today.is-first .focus {
+    animation-delay: var(--enter-step);
   }
 
-  .page-today.is-first .pillar:nth-child(3) strong,
-  .page-today.is-first .focus li:nth-child(3) {
-    animation-delay: 80ms;
+  .page-today.is-first section:has(.pillars) > .eyebrow {
+    animation-delay: calc(2 * var(--enter-step));
   }
 
-  .page-today.is-first .pillar:nth-child(4) strong {
-    animation-delay: 120ms;
+  .page-today.is-first .pillar {
+    animation-delay: calc((3 + var(--i, 0)) * var(--enter-step));
+  }
+
+  .page-today.is-first .spark {
+    animation: uncover var(--move-draw) calc((6 + var(--i, 0)) * var(--enter-step)) backwards;
+  }
+
+  .pillar:nth-child(2) {
+    --i: 1;
+  }
+
+  .pillar:nth-child(3) {
+    --i: 2;
+  }
+
+  .pillar:nth-child(4) {
+    --i: 3;
+  }
+
+  .page-today.is-first .page-foot-action {
+    animation-delay: calc(7 * var(--enter-step));
   }
 }
 
@@ -1661,10 +2034,6 @@ svg.spark polyline {
   align-items: start;
 }
 
-.page-settings .page-body {
-  max-width: calc(var(--page-width) + 13rem);
-}
-
 .subnav {
   position: sticky;
   top: 5rem;
@@ -1677,12 +2046,14 @@ svg.spark polyline {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  height: var(--control-sm);
+  height: 2.25rem;
   padding: 0 var(--space-2);
-  border-radius: var(--ui-radius-small);
+  border-radius: var(--row-radius);
   color: var(--ui-ink-2);
   text-decoration: none;
-  transition: background-color var(--ui-duration-fast) var(--ui-ease);
+  transition:
+    background-color var(--move-hover),
+    color var(--move-hover);
 }
 
 .subnav .nav-label {
@@ -1694,7 +2065,7 @@ svg.spark polyline {
 }
 
 .subnav a[aria-current="page"] {
-  background: var(--ui-selected);
+  background: var(--ui-hover);
   color: var(--ui-ink);
   font-weight: 500;
 }
@@ -1720,12 +2091,12 @@ svg.spark polyline {
 }
 
 .settings-part > section + section {
-  margin-top: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .part-title {
   font-size: 1.25rem;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   line-height: 1.75rem;
 }
 
@@ -1773,7 +2144,7 @@ svg.spark polyline {
 .flow .field > input,
 .flow .btn-block {
   height: 3.25rem;
-  border-radius: var(--ui-radius-card);
+  border-radius: var(--field-radius);
   font-size: 1rem;
 }
 
@@ -1786,9 +2157,9 @@ svg.spark polyline {
 }
 
 .flow h1 {
-  font-size: 1.5rem;
-  line-height: 2rem;
-  letter-spacing: -0.02em;
+  font-size: 1.75rem;
+  line-height: 2.25rem;
+  letter-spacing: -0.028em;
   outline: none;
 }
 
@@ -1799,10 +2170,23 @@ svg.spark polyline {
   margin-bottom: var(--space-2);
 }
 
-/* A new step moves into place under the mark, which stays where it is. */
+/* A new step eases in under the mark, which stays where it is: one part after the other, out of
+   a soft blur. The field already takes keys while it does. */
 @media (prefers-reduced-motion: no-preference) {
   .flow > :not(.flow-top, .legal) {
-    animation: rise var(--ui-duration-base) var(--ui-ease) both;
+    animation: enter var(--move-enter) backwards;
+  }
+
+  .flow > :nth-child(3) {
+    animation-delay: var(--enter-step);
+  }
+
+  .flow > :nth-child(4) {
+    animation-delay: calc(2 * var(--enter-step));
+  }
+
+  .flow > :nth-child(n + 5) {
+    animation-delay: calc(3 * var(--enter-step));
   }
 }
 
@@ -1817,11 +2201,11 @@ svg.spark polyline {
   height: 3.25rem;
   padding-right: 3px;
   border: 1px solid var(--field-edge);
-  border-radius: var(--ui-radius-card);
+  border-radius: var(--field-radius);
   background: var(--ui-surface);
   transition:
-    border-color var(--ui-duration-fast) var(--ui-ease),
-    box-shadow var(--ui-duration-fast) var(--ui-ease);
+    border-color var(--move-hover),
+    box-shadow var(--move-hover);
 }
 
 .flow .arrow-field input {
@@ -1857,6 +2241,7 @@ svg.spark polyline {
   width: 2.75rem;
   height: 2.75rem;
   padding: 0;
+  border-radius: var(--row-radius);
 }
 
 /* The error and the way out share a line, so nothing moves when a key is wrong. */
@@ -1903,8 +2288,8 @@ svg.spark polyline {
   color: var(--ui-ink-2);
   text-decoration-color: transparent;
   transition:
-    color var(--ui-duration-fast) var(--ui-ease),
-    text-decoration-color var(--ui-duration-fast) var(--ui-ease);
+    color var(--move-hover),
+    text-decoration-color var(--move-hover);
 }
 
 @media (hover: hover) {
@@ -1944,12 +2329,24 @@ svg.spark polyline {
   height: 0.1875rem;
   border-radius: 999px;
   background: var(--ui-line-2);
-  transition: background-color var(--ui-duration-base) var(--ui-ease);
+  overflow: hidden;
 }
 
-.progress .is-active,
-.progress .is-done {
+.progress .is-active::before,
+.progress .is-done::before {
+  content: "";
+  display: block;
+  height: 100%;
+  border-radius: inherit;
   background: var(--ui-ink);
+}
+
+/* The step just reached fills up. */
+@media (prefers-reduced-motion: no-preference) {
+  .progress .is-active::before {
+    transform-origin: 0 50%;
+    animation: draw var(--move-enter) backwards;
+  }
 }
 
 .consent-data {
@@ -1974,9 +2371,6 @@ svg.spark polyline {
 .consent-check {
   margin-top: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-surface);
   font-weight: 500;
 }
 
@@ -1995,7 +2389,7 @@ svg.spark polyline {
   align-items: stretch;
   gap: var(--space-3);
   padding: var(--space-4);
-  background: var(--ui-surface);
+  border-radius: var(--tile-radius);
 }
 
 .key-card code {
@@ -2019,8 +2413,6 @@ svg.spark polyline {
   display: grid;
   place-items: center;
   padding: var(--space-5);
-  border-radius: var(--ui-radius-card);
-  background: var(--ui-fill);
 }
 
 /* Paired: the code steps back and a tick takes its place. It happens once. */
@@ -2031,18 +2423,22 @@ svg.spark polyline {
   width: 3.5rem;
   height: 3.5rem;
   border-radius: 50%;
-  background: var(--ui-strong);
+  background: var(--ui-strong) var(--glass-light);
+  box-shadow: var(--glass-filled);
   color: var(--ui-on-strong);
   opacity: 0;
-  scale: 0.9;
+  scale: 0.8;
+  filter: blur(4px);
   transition:
-    opacity var(--ui-duration-slow) var(--ui-ease),
-    scale var(--ui-duration-slow) var(--ui-ease);
+    opacity 180ms ease,
+    filter var(--move-nudge),
+    scale var(--ui-duration-spring-y) var(--ui-ease-spring-y);
 }
 
 .pair-stage.is-done .pair-done {
   opacity: 1;
   scale: 1;
+  filter: none;
 }
 
 .pair-state {
@@ -2068,10 +2464,14 @@ svg.spark polyline {
   width: 12rem;
   max-width: 100%;
   padding: var(--space-2);
-  border-radius: var(--ui-radius-control);
+  border-radius: var(--field-radius);
   /* A code is read by a camera: always dark on white. */
   background: white;
-  transition: opacity var(--ui-duration-base) var(--ui-ease);
+  box-shadow: var(--glass-control);
+  transition:
+    opacity var(--move-nudge),
+    filter var(--move-nudge),
+    scale var(--move-nudge);
 }
 
 .qr svg {
@@ -2083,6 +2483,8 @@ svg.spark polyline {
 
 .pair-stage.is-done .qr {
   opacity: 0.2;
+  scale: 0.97;
+  filter: blur(3px);
 }
 
 .live {
@@ -2115,7 +2517,7 @@ svg.spark polyline {
 
 @media (prefers-reduced-motion: no-preference) {
   .pulse.waiting {
-    animation: breathe 1.2s var(--ui-ease) infinite alternate;
+    animation: breathe 1.2s var(--ease-travel) infinite alternate;
   }
 }
 
@@ -2159,19 +2561,17 @@ svg.spark polyline {
   max-height: min(42rem, calc(100dvh - 2rem));
   padding: 0;
   border: 0;
-  border-radius: var(--ui-radius-card);
+  border-radius: var(--tile-radius);
   background: var(--ui-popover);
-  box-shadow: var(--ui-shadow-overlay);
+  box-shadow: var(--glass-over);
   color: var(--ui-ink);
   opacity: 0;
   scale: 0.96;
   overscroll-behavior: contain;
   transition:
-    opacity var(--ui-duration-base) var(--ui-ease),
-    scale var(--ui-duration-base) var(--ui-ease),
-    translate var(--ui-duration-slow) var(--ui-ease),
-    overlay var(--ui-duration-slow) allow-discrete,
-    display var(--ui-duration-slow) allow-discrete;
+    opacity 180ms ease,
+    scale 320ms var(--ease-out),
+    translate var(--move-sheet);
 }
 
 .dialog[open] {
@@ -2187,18 +2587,20 @@ svg.spark polyline {
   }
 }
 
+/* It leaves faster than it came. ui.js takes it out after the same 180ms. */
 .dialog[open][data-closing] {
   opacity: 0;
-  scale: 0.96;
+  scale: 0.98;
+  transition:
+    opacity var(--move-leave),
+    scale var(--move-leave),
+    translate var(--move-leave);
 }
 
 .dialog::backdrop {
   background: var(--ui-scrim);
   opacity: 0;
-  transition:
-    opacity var(--ui-duration-base) var(--ui-ease),
-    overlay var(--ui-duration-slow) allow-discrete,
-    display var(--ui-duration-slow) allow-discrete;
+  transition: opacity 180ms ease;
 }
 
 .dialog[open]::backdrop {
@@ -2256,13 +2658,11 @@ svg.spark polyline {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-5);
-  border-top: 1px solid var(--ui-line);
+  padding: 0 var(--space-5) var(--space-5);
 }
 
 .is-alert .dialog-foot {
   padding: 0 var(--space-5) var(--space-5);
-  border-top: 0;
 }
 
 .sheet-status {
@@ -2275,6 +2675,12 @@ svg.spark polyline {
   width: min(35rem, calc(100vw - 2rem));
   max-height: min(26rem, calc(100dvh - 18vh - 1rem));
   margin-top: 0;
+}
+
+/* Opened with a key, many times a day: it is simply there. */
+.dialog.is-command,
+.dialog.is-command::backdrop {
+  transition: none;
 }
 
 .is-command .dialog-body {
@@ -2312,7 +2718,7 @@ input.command-input:focus-visible {
   padding: 0.375rem var(--space-2);
   color: var(--ui-ink-2);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .command-item {
@@ -2321,7 +2727,7 @@ input.command-input:focus-visible {
   gap: var(--space-3);
   height: var(--control);
   padding: 0 var(--space-3);
-  border-radius: var(--ui-radius-small);
+  border-radius: var(--row-radius);
   cursor: pointer;
 }
 
@@ -2370,26 +2776,31 @@ input.command-input:focus-visible {
   max-width: min(26rem, 100%);
   min-height: var(--control);
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
-  border-radius: var(--ui-radius-card);
+  border-radius: var(--field-radius);
   background: var(--ui-popover);
-  box-shadow: var(--ui-shadow-overlay);
+  box-shadow: var(--glass-over);
   color: var(--ui-ink);
   pointer-events: auto;
   transition:
-    opacity var(--ui-duration-base) var(--ui-ease),
-    translate var(--ui-duration-base) var(--ui-ease);
+    opacity 180ms ease,
+    translate var(--move-page),
+    scale var(--move-page);
 }
 
 @starting-style {
   .toast {
     opacity: 0;
-    translate: 0 0.5rem;
+    translate: 0 1rem;
+    scale: 0.96;
   }
 }
 
 .toast[data-closing] {
   opacity: 0;
-  translate: 0 0.25rem;
+  translate: 0 0.5rem;
+  transition:
+    opacity var(--move-leave),
+    translate var(--move-leave);
 }
 
 .toast-text {
@@ -2410,8 +2821,13 @@ input.command-input:focus-visible {
 .skeleton {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-card);
+}
+
+/* A quick answer never shows the grey rows. */
+@media (prefers-reduced-motion: no-preference) {
+  .lazy > .skeleton {
+    animation: arrive var(--move-hover) 120ms backwards;
+  }
 }
 
 .skeleton-row {
@@ -2419,12 +2835,8 @@ input.command-input:focus-visible {
   flex-direction: column;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 3.25rem;
-  padding: var(--space-2) var(--space-4);
-}
-
-.skeleton-row + .skeleton-row {
-  border-top: 1px solid var(--ui-line);
+  min-height: 3.75rem;
+  padding: var(--space-2) 1.25rem;
 }
 
 .skeleton-row span,
@@ -2433,7 +2845,7 @@ input.command-input:focus-visible {
   width: 9rem;
   height: 0.625rem;
   border-radius: 999px;
-  background: var(--ui-fill);
+  background: var(--ui-hover);
 }
 
 .skeleton-row span + span {
@@ -2449,15 +2861,16 @@ input.command-input:focus-visible {
 
 .skeleton-chart {
   height: 20rem;
-  border: 0;
-  background: var(--ui-fill);
+  border-radius: var(--field-radius);
+  background: var(--ui-hover);
+  box-shadow: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .skeleton-row span,
   .skeleton-text,
   .skeleton-chart {
-    animation: breathe 1s var(--ui-ease) infinite alternate;
+    animation: breathe 1s var(--ease-travel) infinite alternate;
   }
 }
 
@@ -2607,21 +3020,6 @@ input.command-input:focus-visible {
   }
 }
 
-/* Four pillars side by side need room. With less, two by two. */
-@media (max-width: 58rem) {
-  .pillars {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .pillar:nth-child(odd) {
-    border-left: 0;
-  }
-
-  .pillar:nth-child(n + 3) {
-    border-top: 1px solid var(--ui-line);
-  }
-}
-
 /* ------------------------------------------------------------------ phone */
 
 @media (max-width: 47.99rem) {
@@ -2643,8 +3041,8 @@ input.command-input:focus-visible {
     z-index: 20;
     display: flex;
     padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-    border-top: 1px solid var(--ui-line);
     background: var(--ui-bg);
+    box-shadow: var(--glass-ring);
   }
 
   .tab {
@@ -2662,7 +3060,20 @@ input.command-input:focus-visible {
     font-weight: 500;
     line-height: 1;
     text-decoration: none;
-    -webkit-tap-highlight-color: transparent;
+    transition: color var(--move-hover);
+  }
+
+  .tab .nav-icon {
+    transition: scale var(--move-press);
+  }
+
+  .tab:active {
+    color: var(--ui-ink);
+  }
+
+  .tab:active .nav-icon {
+    scale: 0.9;
+    transition-duration: var(--move-press-in);
   }
 
   .tab .nav-label {
@@ -2682,7 +3093,7 @@ input.command-input:focus-visible {
   }
 
   .page-head {
-    min-height: 3rem;
+    min-height: 3.5rem;
     padding-inline: var(--space-4);
     padding-top: max(var(--space-2), env(safe-area-inset-top, 0px));
   }
@@ -2692,7 +3103,8 @@ input.command-input:focus-visible {
   }
 
   .page-body {
-    padding: var(--space-4);
+    gap: var(--space-5);
+    padding: var(--space-2) var(--space-4) var(--space-4);
   }
 
   .toasts {
@@ -2743,23 +3155,25 @@ input.command-input:focus-visible {
   .subnav {
     position: static;
     gap: 0;
-    border: 1px solid var(--ui-line);
-    border-radius: var(--ui-radius-card);
-    background: var(--ui-surface);
+    padding: var(--space-1);
+    border-radius: var(--tile-radius);
+    background: var(--tile);
+    box-shadow: var(--glass-edge);
   }
 
   .subnav a,
   .subnav a[aria-current="page"] {
     height: 3.25rem;
-    padding: 0 var(--space-3) 0 var(--space-4);
-    border-radius: 0;
+    padding: 0 var(--space-3);
+    border-radius: calc(var(--tile-radius) - var(--space-1));
     background: transparent;
     color: var(--ui-ink);
     font-weight: 500;
   }
 
-  .subnav a + a {
-    border-top: 1px solid var(--ui-line);
+  .subnav a:active {
+    background: var(--ui-hover);
+    transition-duration: 0ms;
   }
 
   .subnav .row-chevron {
@@ -2800,7 +3214,7 @@ input.command-input:focus-visible {
     max-height: calc(100dvh - 2.5rem);
     margin: auto 0 0;
     padding-bottom: env(safe-area-inset-bottom, 0px);
-    border-radius: var(--ui-radius-card) var(--ui-radius-card) 0 0;
+    border-radius: var(--tile-radius) var(--tile-radius) 0 0;
     opacity: 1;
     scale: none;
     translate: 0 100%;
@@ -2840,10 +3254,37 @@ input.command-input:focus-visible {
 
 /* ----------------------------------------------------------------- motion */
 
+/* A page or a part of one. */
 @keyframes rise {
   from {
     opacity: 0;
-    translate: 0 0.25rem;
+    translate: 0 0.5rem;
+  }
+}
+
+/* A step of a flow, the first look at Today: out of a soft blur. */
+@keyframes enter {
+  from {
+    opacity: 0;
+    translate: 0 0.5rem;
+    filter: blur(4px);
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A line drawn from the left, with room for its stroke and the dot at its end. */
+@keyframes uncover {
+  from {
+    clip-path: inset(-0.5rem 100% -0.5rem -0.5rem);
+  }
+
+  to {
+    clip-path: inset(-0.5rem);
   }
 }
 
@@ -2854,16 +3295,15 @@ input.command-input:focus-visible {
   }
 }
 
-@keyframes settle {
-  from {
-    opacity: 0;
-    translate: 0 0.375rem;
-  }
-}
-
 @keyframes draw {
   from {
     transform: scaleX(0);
+  }
+}
+
+@keyframes grow {
+  from {
+    transform: scaleY(0);
   }
 }
 
@@ -2899,8 +3339,20 @@ input.command-input:focus-visible {
 }
 
 @media (forced-colors: active) {
+  .spark.week i {
+    border: 1px solid CanvasText;
+  }
+
+  .spark.week .is-on i,
+  .chart {
+    forced-color-adjust: none;
+  }
+
   .btn,
   .list,
+  .pillar,
+  .focus,
+  .chart-area,
   .dialog,
   .toast {
     border: 1px solid CanvasText;

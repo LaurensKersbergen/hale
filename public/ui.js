@@ -2,7 +2,7 @@
 // the keyboard shortcuts. Nothing here knows about health data or the server.
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline', 'line', 'text', 'rect', 'g', 'defs', 'clipPath']);
+const SVG_TAGS = new Set(['svg', 'path', 'circle', 'polyline', 'line', 'text', 'rect', 'g', 'defs', 'clipPath', 'linearGradient', 'stop']);
 
 // Builds DOM nodes without ever parsing strings as HTML.
 export function h(tag, props, ...children) {
@@ -17,7 +17,7 @@ export function h(tag, props, ...children) {
 }
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-// How long a dialog or toast takes to leave: the base speed of the motion tokens.
+// How long a dialog or toast takes to leave: --move-leave in brand.css.
 const LEAVE_MS = 180;
 
 // ------------------------------------------------------------------ icons
@@ -76,31 +76,51 @@ export async function busy(button, work) {
   }
 }
 
-// Copies and says so in place. The text of the button is what a screen reader hears.
+// Two states that take each other's place (.swap): the button they are in gets .is-done.
+const swap = (cls, from, to) => h('span', { cls: `swap ${cls}` }, h('span', { cls: 'swap-from' }, from), h('span', { cls: 'swap-to', 'aria-hidden': 'true' }, to));
+
+// Copies and says so in place. A screen reader hears it from the status at the end.
 export function copyButton(value, { label = 'Copy', cls = 'btn btn-small' } = {}) {
-  const text = h('span', {}, label);
-  const mark = h('span', { cls: 'copy-mark' }, icon('copy', 14));
-  const btn = h('button', { cls: `${cls} copy`, type: 'button' }, mark, text, h('span', { cls: 'visually-hidden', role: 'status' }));
+  const text = swap('copy-word', label, 'Copied');
+  const btn = h('button', { cls: `${cls} copy`, type: 'button' }, swap('copy-mark', icon('copy', 14), icon('check', 14)), text, h('span', { cls: 'visually-hidden', role: 'status' }));
   let timer = null;
   btn.addEventListener('click', async () => {
     clearTimeout(timer);
     try {
       await navigator.clipboard.writeText(typeof value === 'function' ? value() : value);
-      text.textContent = 'Copied';
-      mark.replaceChildren(icon('check', 14));
+      text.firstChild.textContent = label;
       btn.classList.add('is-done');
       btn.lastChild.textContent = 'Copied';
     } catch {
-      text.textContent = 'Select and copy';
+      text.firstChild.textContent = 'Select and copy';
     }
     timer = setTimeout(() => {
-      text.textContent = label;
-      mark.replaceChildren(icon('copy', 14));
+      text.firstChild.textContent = label;
       btn.classList.remove('is-done');
       btn.lastChild.textContent = '';
     }, 1800);
   });
   return btn;
+}
+
+// The mark under the chosen part of a .segmented slides over from the part chosen before, also
+// when the page was built again in between. Called after every change and every render; a group
+// that is no longer on the page is forgotten, so coming back to it moves nothing.
+const SLIDE = { duration: 320, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', pseudoElement: '::before' };
+let marks = new Map();
+export function slideMarks(still = false) {
+  const now = new Map();
+  for (const group of document.querySelectorAll('.segmented')) {
+    const on = group.querySelector('[aria-pressed="true"], [aria-current="page"]');
+    if (!on) continue;
+    const name = group.getAttribute('aria-label');
+    const from = marks.get(name);
+    const to = { x: on.offsetLeft, w: on.offsetWidth };
+    now.set(name, to);
+    if (still || !from || !to.w || from.x === to.x || reducedMotion()) continue;
+    on.animate([{ transform: `translateX(${from.x - to.x}px) scaleX(${from.w / to.w})` }, { transform: 'none' }], SLIDE);
+  }
+  marks = now;
 }
 
 export function copyField(label, value, { secret = false } = {}) {
@@ -146,7 +166,8 @@ export function openDialog(title, body, { onClose, actions, kind = 'sheet', focu
       dialog.remove();
       onClose?.();
     };
-    if (reducedMotion()) finish();
+    // The command menu is a key press away all day: it goes as it came, at once.
+    if (reducedMotion() || kind === 'command') finish();
     else setTimeout(finish, LEAVE_MS);
   };
   const heading = h('h2', { cls: hideTitle ? 'visually-hidden' : '', tabindex: '-1' }, title);
