@@ -106,11 +106,13 @@ const sum = (list, key) => {
 };
 const longest = (list) => list.reduce((best, w) => (!best || w.minutes > best.minutes ? w : best), null);
 const hardest = (list) => list.reduce((best, w) => (w.avg_hr != null && (!best || w.avg_hr > best.avg_hr) ? w : best), null);
-const point = (w, key) => (w ? { day: w.day, type: w.type, [key]: w[key] } : null);
+const beats = (w) => (w ? Math.round(w.avg_hr) : null);
+const point = (w, key, value = w?.[key]) => (w ? { day: w.day, type: w.type, [key]: value } : null);
 
 // What a period of training adds up to: per type the sessions, minutes, distance and energy
 // (null when no session of that type had one), the longest session and the highest average
-// heart rate, and the same for all types together.
+// heart rate, and the same for all types together. A source may send an average heart rate with
+// a dozen decimals: the hardest session is found with them and shown in whole beats.
 export function workoutStats(db, a = {}) {
   const { from, to } = range(db, a, 30);
   const shared = { profile: getProfile(db), prefs: db.all('SELECT metric, provider, device_type, rank FROM priorities'), curve: false };
@@ -126,10 +128,10 @@ export function workoutStats(db, a = {}) {
     distance_m: sum(own, 'distance_m'),
     energy_kcal: sum(own, 'energy_kcal'),
     longest_min: longest(own)?.minutes ?? null,
-    highest_avg_hr: hardest(own)?.avg_hr ?? null,
+    highest_avg_hr: beats(hardest(own)),
   });
   const types = [...groups].map(([type, own]) => ({ type, strength: own[0].strength, ...line(own) })).sort((x, y) => y.minutes - x.minutes || x.type.localeCompare(y.type));
-  return { from, to, types, total: line(list), longest: point(longest(list), 'minutes'), highest_avg_hr: point(hardest(list), 'avg_hr') };
+  return { from, to, types, total: line(list), longest: point(longest(list), 'minutes'), highest_avg_hr: point(hardest(list), 'avg_hr', beats(hardest(list))) };
 }
 
 export function workoutStatsText(db, a = {}) {

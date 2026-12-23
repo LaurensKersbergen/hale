@@ -496,6 +496,8 @@ export function sleepText(db, a = {}) {
 // --- workouts -------------------------------------------------------------------------------
 
 const DETAIL_COLUMNS = ['energy_kcal', 'distance_m', 'avg_hr', 'max_hr', 'elevation_m'];
+// A source may send these with a dozen decimals: whole beats, and one decimal for the rest.
+const shortDetail = (key, value) => (Number.isFinite(value) ? Number(value.toFixed(key.endsWith('_hr') ? 0 : 1)) : value);
 // What Hale works out from the heart rate readings inside a session (see workouts.js).
 const HEART_COLUMNS = ['moderate_min', 'vigorous_min', 'hr_curve'];
 
@@ -511,7 +513,7 @@ export function workoutsText(list, from, to, details) {
     const heart = w.heart || {};
     return {
       date: w.day, start: w.start_time, type: w.type, minutes: w.minutes, strength: w.strength ? 'yes' : 'no', source: w.source,
-      ...Object.fromEntries(DETAIL_COLUMNS.map((k) => [k, w.details[k] ?? heart[k]])),
+      ...Object.fromEntries(DETAIL_COLUMNS.map((k) => [k, shortDetail(k, w.details[k] ?? heart[k])])),
       moderate_min: heart.moderate_min, vigorous_min: heart.vigorous_min,
       hr_curve: (heart.curve || []).map(([minute, bpm]) => `${minute}:${bpm}`).join(' '),
       more: Object.keys(more).length ? JSON.stringify(more) : '',
@@ -555,10 +557,25 @@ export function sourcesReport(db, a = {}, now = Date.now() / 1000) {
   return { from, to, providers, scores };
 }
 
+// The devices of a provider as an assistant needs them: every name once, with the hardware seen
+// under it, the last to deliver first. Apple Health gives the same watch a new app id now and
+// then, and each of those is a source of its own in the archive (and in /api/sources).
+function deviceList(devices) {
+  const byName = new Map();
+  for (const d of [...devices].sort((x, y) => (y.last_seen ?? '').localeCompare(x.last_seen ?? ''))) {
+    // Names that look the same are the same: a soft hyphen or a no-break space does not show.
+    const name = (d.name || '').normalize('NFKC').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim() || '(unnamed)';
+    if (!byName.has(name)) byName.set(name, new Set());
+    const hardware = [d.device_type !== 'unknown' ? d.device_type : '', d.model].filter(Boolean).join(' ');
+    if (hardware) byName.get(name).add(hardware);
+  }
+  return [...byName].map(([name, hardware]) => (hardware.size ? `${name}: ${[...hardware].join(' / ')}` : name)).join('; ');
+}
+
 export function sourcesText(db, a = {}, now) {
   const r = sourcesReport(db, a, now);
   if (r.providers.length === 0) return 'Nothing has delivered data yet.';
-  const rows = r.providers.map((p) => ({ ...p, quiet: p.quiet ? 'yes' : 'no', devices: p.devices.map((d) => [d.name || '(unnamed)', d.device_type !== 'unknown' ? d.device_type : '', d.model].filter(Boolean).join(' ')).join('; ') }));
+  const rows = r.providers.map((p) => ({ ...p, quiet: p.quiet ? 'yes' : 'no', devices: deviceList(p.devices) }));
   const lines = [csv(['provider', 'last_delivery', 'last_ok', 'deliveries', 'errors', 'quiet', 'devices'], rows)];
   const quiet = r.providers.filter((p) => p.quiet).map((p) => p.provider);
   if (quiet.length) lines.push(`Nothing has arrived for two days (or ever) from: ${quiet.join(', ')}. Their latest numbers may be old.`);
