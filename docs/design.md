@@ -106,21 +106,27 @@ Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text
   - The form follows the reading. What adds up over a day (steps, minutes) is a bar from zero.
     What goes up and down (heart rate, weight) is a line on an axis that fits it. A night is a
     bar on a clock.
-  - The number is the newest value. Under a pointer, a finger or the arrow keys it becomes the
+  - The number is the headline number of the kind, in every range: the one on its tile and the one
+    an agent gives. The line under it says what it covers: "Last night", "7-day average", "Last 7 days",
+    or the day of the latest value. Under a pointer, a finger or the arrow keys it becomes the
     value there.
-  - One thing to hold it against, named once beside the number: the soft band of what was usual, or
-    the dotted average where there is no band. Never both. The band is the average of the 30 days
-    before each day (12 weeks in a year), one standard deviation either side.
+  - One thing to hold it against, named once beside the number: the target where the kind has one,
+    else the soft band of what was usual, else the dotted average. Never two. The band is the average
+    of the 60 days before each day, one standard deviation either side. Weight, lean mass and body
+    fat have neither: their line is the 7-day average and every reading is a dot around it.
   - A day that is still going on does not count in an average.
   - A screen reader gets every value in a table, and hears usual, above or below for each one,
     never good or bad.
   - With two sources, "Compare sources" gives each its own line, colour and dash.
 - **Pillar tiles** on Today: a name, a number with its target and one line. No verdict: Focus says
-  in words what to do. They open their own chart: `#/data/hrv` is the Data page on that kind.
-  Recovery shows HRV, or resting heart rate when that is what moved.
+  in words what to do. Two headings say what the numbers cover: "Last night" for sleep and
+  recovery, "Last 7 days" for cardio and strength. The line is that number day by day and ends on it. They open their own chart: `#/data/hrv` is the Data page on that kind.
+  Recovery shows HRV, or resting heart rate when that is further from usual.
 
-Names of kinds of readings come from `metricName`, names of sources from `providerName`,
-both in `core.js`. The server keeps its own codes; only the page's display is mapped.
+How a kind of reading is told (name, unit, decimals, headline number) is in `public/metrics.js` and
+nowhere else. The server uses the same file for what agents get, so do not write a unit or round a
+value in a component. Names of sources come from `providerName` in `core.js`; the server keeps its
+own codes for those.
 
 ## Flows
 

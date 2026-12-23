@@ -22,6 +22,17 @@ export const METRICS = {
 // to local midnight of the wake-up day (onset is negative before midnight).
 export const SLEEP_DAILY = ['sleep_min', 'sleep_deep_min', 'sleep_rem_min', 'sleep_awake_min', 'sleep_onset', 'sleep_wake'];
 
+// Kinds that say most when they are measured asleep, and the readings their night value comes
+// from. Resting heart rate is the average heart rate during sleep, on every device alike.
+export const NIGHT_VALUES = {
+  resting_hr: 'heart_rate',
+  hrv: 'hrv',
+  hrv_rmssd: 'hrv_rmssd',
+  respiratory_rate: 'respiratory_rate',
+  spo2: 'spo2',
+  wrist_temperature: 'wrist_temperature',
+};
+
 // Per-day values derived from heart rate (see intensity.js).
 export const INTENSITY_DAILY = ['intensity_min', 'intensity_vigorous_min'];
 

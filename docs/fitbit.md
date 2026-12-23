@@ -57,7 +57,7 @@ The web page does the same without a terminal: *Connections › Connect Fitbit*.
 | HRV | `hrv_rmssd`. Fitbit measures RMSSD, which cannot be compared with the SDNN in `hrv` |
 | Active zone minutes | `active_zone_min`, not `exercise_min` |
 | Cardio fitness | `vo2max` |
-| Resting heart rate, and the day values of HRV, SpO2, breathing rate and cardio fitness | Day values Fitbit computed (`provider_daily`), kept apart from what Olna computes |
+| Resting heart rate, and the day values of HRV, SpO2, breathing rate and cardio fitness | Day values Fitbit computed (`provider_daily`), kept apart from what Olna computes. For resting heart rate and HRV they fill the nights Olna has no readings of |
 | A night | An event, marked not final while Google still works on it. Its stages follow once it is final, so the briefing never judges half a night |
 | A workout | A workout with energy, distance and average heart rate |
 

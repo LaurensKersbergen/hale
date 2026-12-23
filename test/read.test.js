@@ -242,7 +242,7 @@ test('an MCP client can list and call the archive tools', async () => {
       assert.equal(r.isError, false, JSON.stringify(r));
       return r.content[0].text;
     };
-    assert.match(await text('list_metrics', {}), /^code,unit,agg,category,first_day,last_day,readings,providers\nheart_rate,bpm,avg,heart,2026-12-04,2026-12-04,2,/);
+    assert.match(await text('list_metrics', {}), /^code,name,unit,agg,category,first_day,last_day,readings,providers,headline\nheart_rate,Heart rate,bpm,avg,heart,2026-12-04,2026-12-04,2,/);
     assert.match(await text('get_metrics', { metrics: ['heart_rate'], bucket: 'hour', from: '2026-12-04', to: '2026-12-04' }), /Units: heart_rate in bpm\ntime,heart_rate\n2026-12-04 08:00,63$/);
     assert.match(await text('get_metrics', { metrics: ['heart_rate'], source: 'all', from: '2026-12-04', to: '2026-12-04' }), /day,heart_rate@Phone\n2026-12-04,63/);
     assert.match(await text('get_sleep', {}), /^No sleep between/);

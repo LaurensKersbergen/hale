@@ -15,7 +15,7 @@ The [hospital-to-home handover](vision.md) is a proposed use of the health memor
 | `sources` | Who measured it: `provider` (the name of the send link or connection), `name`, `device_type`, `device_model`, `manufacturer`, `software`, `app_id` |
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
 | `events` | Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle. `category`, `type`, `start`, `end`, `day`, `final` (0 while the provider may still add to it), `details` (JSON) |
-| `daily` | Day values **Olna computed** from `samples`: the pillar metrics, the two kinds of HRV, active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`), `sleep_nap_min` on a day with a nap, and `sleep_core_min`, the sleep a source staged as core |
+| `daily` | Day values **Olna computed** from `samples`: the pillar metrics, the two kinds of HRV, active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`), `sleep_nap_min` on a day with a nap, `sleep_night_min`, the night without its naps, and `sleep_core_min`, the sleep a source staged as core. `night` is 1 for a value measured during sleep (see Measured asleep) |
 | `frozen_daily` | The day values retention left behind when it removed their detail: `day`, `metric`. A value listed here is final (see Removing data) |
 | `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
@@ -119,9 +119,15 @@ An export is for reading the history without Olna. A backup is for restoring the
 - `node hale backup [file]` or `GET /api/backup`: a consistent copy of the database file. To restore, put it in the data folder as `hale.db`.
 - `node hale erase --yes`: removes all health data, the raw payloads and the delivery log included. The copy from before an upgrade goes with it. The profile, targets, keys and connections stay; removing the account takes those.
 
+## Measured asleep
+
+`resting_hr`, `hrv`, `hrv_rmssd`, `respiratory_rate`, `spo2` and `wrist_temperature` have a day value from the night that ended on that day: the average of the readings taken while asleep in its main block, from one source. `resting_hr` is worked out from `heart_rate`, at least five readings. Awake periods, naps and the rest of the day do not count, and a night that was only recorded as time in bed is no night. Such a value has `night` = 1 in `daily`.
+
+A day without a night keeps the average of its own readings, with `night` = 0. Within 60 days of a night such a day is left out of tables, charts and the briefing, because a value measured awake would read as a bad night. Its readings are still there in a bucket of an hour or shorter. Values of nights that were stored before schema 5 are worked out once after the upgrade; frozen ones stay as they are.
+
 ## Naps
 
-`sleep_min` is all sleep that counts towards a day, a nap included; the briefing reads it and it has not changed. `sleep_nap_min` tells the nap apart: blocks of sleep other than the main one that lie between 09:00 and 20:00 local time and are shorter than three hours. A day without a nap has no `sleep_nap_min` at all. A nap counts on the calendar day it was taken. Sleep that starts after 18:00 counts towards the `sleep_min` of the next day, and that has not changed: a nap between 18:00 and 20:00 is in the `sleep_nap_min` of its own day and in the `sleep_min` of the day after. `get_sleep` and `/api/sleep` show it as `nap_min`; `get_metrics` gives it when asked for by name.
+`sleep_min` is all sleep that counts towards a day, a nap included; the briefing takes its 7-day average from it. `sleep_night_min` is the same without the naps: the number of last night (`night_min` in `/api/sleep`). `sleep_nap_min` tells the nap apart: blocks of sleep other than the main one that lie between 09:00 and 20:00 local time and are shorter than three hours. A day without a nap has no `sleep_nap_min` at all. A nap counts on the calendar day it was taken. Sleep that starts after 18:00 counts towards the `sleep_min` of the next day, and that has not changed: a nap between 18:00 and 20:00 is in the `sleep_nap_min` of its own day and in the `sleep_min` of the day after. `get_sleep` and `/api/sleep` show it as `nap_min`; `get_metrics` gives it when asked for by name.
 
 `sleep_core_min` is the sleep a source staged as core (light). Sleep it did not stage (`asleep`, or only `in bed`) is in `sleep_min` and in no stage, so the stages can add up to less than the total. Like the nap it is in no default table: `/api/sleep` shows it as `core_min`, and `get_metrics` gives it when asked for by name. A night frozen before this value existed has none, and `core_min` is null there.
 

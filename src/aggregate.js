@@ -1,4 +1,4 @@
-import { INTENSITY_DAILY, METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
+import { INTENSITY_DAILY, METRICS, NIGHT_VALUES, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { addDays, dayStartLocal, localDay } from './time.js';
 import { appliesTo, preference } from './priorities.js';
 
@@ -74,6 +74,9 @@ export const NAP_DAILY = 'sleep_nap_min';
 // so this can be less than sleep_min - deep - REM. Like the nap it is in none of the default
 // tables, so those keep their columns.
 export const CORE_DAILY = 'sleep_core_min';
+
+// The night without its naps, which is what "last night" means. sleep_min has the naps as well.
+export const NIGHT_DAILY = 'sleep_night_min';
 
 const NAP_FROM = 9 * 3600;
 const NAP_UNTIL = 20 * 3600;
@@ -152,10 +155,12 @@ export function summarizeNight(day, all) {
   const { by, asleep, main, tz, naps } = found;
   const midnight = dayStartLocal(day);
   const napSeconds = naps.get(day) || 0;
+  const allNaps = [...naps.values()].reduce((a, b) => a + b, 0);
   const awake = by([SLEEP_STAGE.awake]).map(([a, b]) => [Math.max(a, main[0]), Math.min(b, main[1])]).filter(([a, b]) => b > a);
 
   return {
     sleep_min: unionSeconds(asleep) / 60,
+    [NIGHT_DAILY]: (unionSeconds(asleep) - allNaps) / 60,
     sleep_deep_min: unionSeconds(by([SLEEP_STAGE.deep])) / 60,
     sleep_rem_min: unionSeconds(by([SLEEP_STAGE.rem])) / 60,
     [CORE_DAILY]: unionSeconds(by([SLEEP_STAGE.core])) / 60,
@@ -193,24 +198,93 @@ function preferred(rows) {
   return rows.filter((r) => Math.floor(r.pref / 10) === top);
 }
 
+// The readings of one source: the preferred one, and when the user has no preference the one
+// with the most readings. Two devices averaged together would count the same moment twice.
+export function oneSourceOf(metric, rows, prefs) {
+  const bySource = new Map();
+  for (const r of rows) {
+    const key = `${r.provider ?? ''}\u0000${r.source}`;
+    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, metric, r) });
+    bySource.get(key).rows.push(r);
+  }
+  return [...bySource.values()].sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length)[0].rows;
+}
+
+// When the person was asleep in the night that ended on a day: { main, asleep } in epoch
+// seconds, or null. Time in bed is not sleep, and a nap is not a night.
+function nightOf(db, day, prefs) {
+  const rows = dayRows(db, 'sleep', day, prefs);
+  const found = rows.length ? sleepBlocks(rows) : null;
+  if (!found || found.by(ASLEEP).length === 0 || found.main[1] - found.main[0] < NAP_SHORTER_THAN) return null;
+  return { main: found.main, asleep: mergeIntervals(found.asleep) };
+}
+
+// A few heartbeats just before waking are not the heart rate of a night.
+const LEAST_HEART_READINGS = 5;
+
+// The average of the readings taken while asleep, from one source, or null when there are none.
+// Time awake in the night is left out.
+function nightValue(db, metric, night, prefs) {
+  if (!night) return null;
+  const from = NIGHT_VALUES[metric];
+  const heart = from === 'heart_rate';
+  const [start, end] = night.main;
+  const rows = db
+    .all(
+      `SELECT s.start, s.end, s.value, s.source, so.provider, so.device_type
+       FROM samples AS s LEFT JOIN sources so ON so.id = s.source_id
+       WHERE s.metric = ? AND s.start >= ? AND s.start <= ? AND s.unit IS NULL`,
+      // One reading can stand for the whole night and begin before it, like wrist temperature.
+      from, heart ? start : start - 12 * 3600, end,
+    )
+    .filter((r) => night.asleep.some(([a, b]) => r.start <= b && r.end >= a));
+  if (rows.length < (heart ? LEAST_HEART_READINGS : 1)) return null;
+  const own = oneSourceOf(from, rows, prefs);
+  if (heart && own.length < LEAST_HEART_READINGS) return null;
+  return own.reduce((sum, r) => sum + r.value, 0) / own.length;
+}
+
+// Every day value to work out again. Sleep that changed moves the edges of the night, so what was
+// measured in it is averaged again; a reading in the evening belongs to the day of waking up.
+function withNights(touched) {
+  const out = new Map([...touched].filter(([metric]) => METRICS[metric]).map(([metric, days]) => [metric, new Set(days)]));
+  const add = (metric, day) => {
+    if (!out.has(metric)) out.set(metric, new Set());
+    out.get(metric).add(day);
+  };
+  for (const [metric, from] of Object.entries(NIGHT_VALUES)) {
+    for (const day of touched.get('sleep') ?? []) add(metric, day);
+    for (const day of touched.get(from) ?? []) add(metric, day), add(metric, addDays(day, 1));
+  }
+  return out;
+}
+
 // Rebuilds the per-day values for every (metric, day) touched by an ingest. Frozen day values
-// are left as they are (frozenValues).
+// are left as they are (frozenValues). heart_rate and the other kinds in NIGHT_VALUES may be
+// among the touched ones: they have a value for the night only.
 export function recompute(db, touched) {
   const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
   const frozen = frozenValues(db);
-  const upsert = (day, metric, value) =>
+  const upsert = (day, metric, value, night = 0) =>
     frozen(day, metric) ||
     db.run(
-      'INSERT INTO daily (day, metric, value) VALUES (?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value',
+      'INSERT INTO daily (day, metric, value, night) VALUES (?, ?, ?, ?) ON CONFLICT(day, metric) DO UPDATE SET value = excluded.value, night = excluded.night',
       day,
       metric,
       value,
+      night,
     );
   const remove = (day, metric) => frozen(day, metric) || db.run('DELETE FROM daily WHERE day = ? AND metric = ?', day, metric);
 
-  for (const [metric, days] of touched) {
+  const nights = new Map();
+  const night = (day) => {
+    if (!nights.has(day)) nights.set(day, nightOf(db, day, prefs));
+    return nights.get(day);
+  };
+
+  for (const [metric, days] of withNights(touched)) {
     const def = METRICS[metric];
-    if (def.kind === 'sleep') {
+    if (def?.kind === 'sleep') {
       const rowsOf = new Map();
       const rows = (day) => {
         if (!rowsOf.has(day)) rowsOf.set(day, dayRows(db, metric, day, prefs));
@@ -221,16 +295,18 @@ export function recompute(db, touched) {
       const napDays = new Set();
       for (const day of days) {
         napDays.add(day).add(addDays(day, -1));
-        const night = rows(day).length ? summarizeNight(day, rows(day)) : null;
+        const made = rows(day).length ? summarizeNight(day, rows(day)) : null;
         for (const key of SLEEP_DAILY) {
-          if (night) upsert(day, key, night[key]);
+          if (made) upsert(day, key, made[key]);
           else remove(day, key);
         }
-        // A night frozen before core sleep was a day value has none that could be marked frozen.
+        // A night frozen before these two were day values has none that could be marked frozen.
         // Its readings are gone, or half gone while retention runs, so it goes by the total.
         if (frozen(day, 'sleep_min')) continue;
-        if (night) upsert(day, CORE_DAILY, night[CORE_DAILY]);
-        else remove(day, CORE_DAILY);
+        for (const key of [CORE_DAILY, NIGHT_DAILY]) {
+          if (made) upsert(day, key, made[key]);
+          else remove(day, key);
+        }
       }
       for (const day of napDays) {
         if (frozen(day, NAP_DAILY)) continue;
@@ -242,6 +318,15 @@ export function recompute(db, touched) {
     }
     for (const day of days) {
       if (frozen(day, metric)) continue;
+      const asleep = metric in NIGHT_VALUES ? nightValue(db, metric, night(day), prefs) : null;
+      if (asleep != null) {
+        upsert(day, metric, asleep, 1);
+        continue;
+      }
+      if (!def) {
+        remove(day, metric);
+        continue;
+      }
       let rows = dayRows(db, metric, day, prefs);
       if (def.kind !== 'sum') rows = preferred(rows);
       if (rows.length === 0) {
@@ -262,7 +347,7 @@ export function recompute(db, touched) {
 // Recomputes the day values of some pillar metrics after the priorities changed. Only days
 // where more than one source reported can come out differently. Returns how many days it did.
 export function recomputeFor(db, metrics) {
-  const wanted = [...new Set(metrics)].filter((m) => METRICS[m]);
+  const wanted = [...new Set(metrics)].filter((m) => METRICS[m] || Object.values(NIGHT_VALUES).includes(m));
   if (wanted.length === 0) return 0;
   const touched = new Map();
   let days = 0;
@@ -283,12 +368,14 @@ export function recomputeFor(db, metrics) {
 
 // Naps exist as a day value since version 2.3. For the nights that were already stored they
 // are worked out once, in slices; the other sleep values come out as they were. Level 2 is
-// the nap on its own calendar day, level 3 adds core sleep. Day values that retention has frozen in the meantime are
+// the nap on its own calendar day, level 3 adds core sleep, level 4 the night without its naps
+// and what was measured during it (NIGHT_VALUES). Day values that retention has frozen in the meantime are
 // skipped by recompute, so this can share the server with a retention run.
-export const NAPS_LEVEL = 3;
+export const NAPS_LEVEL = 4;
 export function* napBackfillSteps(db, slice = 40) {
   if (db.getSetting('derived_naps', 0) >= NAPS_LEVEL) return;
-  const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'sleep'").map((r) => r.day);
+  // The newest first: those are the ones people look at.
+  const days = db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'sleep' ORDER BY day DESC").map((r) => r.day);
   for (let i = 0; i < days.length; i += slice) {
     const part = days.slice(i, i + slice);
     db.tx(() => recompute(db, new Map([['sleep', new Set(part)]])));

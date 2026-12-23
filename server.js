@@ -5,6 +5,7 @@ import { openAccounts } from './src/accounts.js';
 import { createSecrets, loadMasterKeys, weakKey } from './src/secrets.js';
 import { createApp, VERSION } from './src/app.js';
 import { startScheduler } from './src/scheduler.js';
+import { napBackfillSteps } from './src/aggregate.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
 import { createSends, defaultWorkers } from './src/sends.js';
@@ -86,7 +87,10 @@ if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when
 const scheduler = startScheduler({ people: accounts, secrets, sends, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
 // Day values that are new in this version, for readings stored before it. In slices, so the
 // server answers its health check meanwhile. One person after the other.
-accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id, db }).finished).catch(() => {});
+accounts.each((db, user) => Promise.all([
+  startJob('day values for stored readings', backfillSteps(db), { owner: user.id, db }).finished,
+  startJob('nights in stored readings', napBackfillSteps(db), { owner: user.id, db }).finished,
+])).catch(() => {});
 
 const server = createServer(app);
 server.requestTimeout = 120_000;

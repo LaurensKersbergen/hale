@@ -73,17 +73,18 @@ node hale briefing        # the same briefing your agents get
 
 | Pillar | What is measured | Default target |
 | --- | --- | --- |
-| Sleep | duration, deep sleep, REM, regularity of bedtime | 7 hours or more per night |
-| Cardio | exercise minutes, steps, and VO₂max and its trend | 150 minutes per week, 8,000 steps per day, VO₂max not declining |
+| Sleep | last night, the average of the last 7 days, deep sleep, REM, regularity of bedtime | 7 hours or more per night |
+| Cardio | exercise minutes, steps, and VO₂ max and its trend | 150 minutes per week, 8,000 steps per day, VO₂ max not declining |
 | Strength | days with a strength workout | 2 per week |
-| Recovery | HRV and resting heart rate against your own 60-day baseline | within your baseline |
+| Recovery | HRV and resting heart rate during last night's sleep, against your own last 60 days | within your usual range |
 
 Cardio is one pillar with three measures: the training itself, everyday movement, and the fitness they add up to. Its status is that of the measure that is furthest behind, and its advice is about that measure.
 
 **The pillars do not depend on one brand of device.** Brands define their own numbers, so Olna leans on what they measure the same way:
 
 - **Exercise minutes** come from your device when it counts them. When it does not, Olna counts active minutes itself from heart rate: a minute counts when its average heart rate is at 64% of your maximum or more. Tell it your birth year or your maximum heart rate with `node hale profile birth_year=1986`. When a device that counts minutes has sent none for a week, heart rate takes over by itself; to use heart rate regardless, add `exercise_minutes_from=heart_rate`. Minutes from heart rate are a floor: a device that samples every few minutes at rest misses most of a walk it did not record as a workout.
-- **Resting heart rate** is taken from the day value your device reports when Olna has no readings to work it out from.
+- **Resting heart rate** is your average heart rate while you slept, worked out by Olna from the readings, so it means the same on every device. It is therefore not the number Apple Health calls resting heart rate. Without heart rate during your sleep, the day value your device reports is used.
+- **What is measured asleep** counts for the day you woke up: HRV, resting heart rate, breathing rate, blood oxygen and wrist temperature. Time awake in the night is left out, and so is the rest of the day. Days without a night do not stand among days with one, because a heart beats faster awake. A watch that is always off at night still gives a value per day; then the average of 7 days is held against your baseline.
 - **HRV** comes in two kinds that cannot be compared, SDNN and RMSSD. The pillar follows the kind your readings are of and compares it with a baseline of that same kind. After a change of device the baseline starts again, and the briefing says so and gives no verdict until it has 14 days.
 
 The archive holds more than the briefing shows. For example, an assistant can ask for weight, body fat, waist measurements or nutrition if you’ve synced them. You choose which of the [supported Apple Health categories](#the-iphone-app) the iPhone app can read.
@@ -93,10 +94,10 @@ Where the targets come from:
 - Sleep: 7 hours or more per night for adults (consensus of the American Academy of Sleep Medicine and the Sleep Research Society, 2015). Regularity counts separately: irregular sleep timing is associated with higher mortality independent of duration (Windred et al., *Sleep*, 2024).
 - Cardio, exercise minutes: 150 to 300 minutes of moderate activity a week (WHO guideline, 2020).
 - Cardio, steps: mortality risk falls until roughly 8,000 to 10,000 steps a day under 60 and 6,000 to 8,000 above (Paluch et al., *Lancet Public Health*, 2022).
-- Cardio, VO₂max: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
+- Cardio, VO₂ max: cardiorespiratory fitness is one of the strongest predictors of lifespan, with no upper limit to the benefit (Mandsager et al., *JAMA Network Open*, 2018).
 - Strength: muscle-strengthening activity on at least 2 days a week (WHO guideline, 2020).
 - Active minutes from heart rate: moderate intensity is 64 to 76% of maximum heart rate and vigorous 77% and up (American College of Sports Medicine, *Guidelines for Exercise Testing and Prescription*). Without a maximum of your own, 208 minus 0.7 times your age is used (Tanaka et al., *Journal of the American College of Cardiology*, 2001).
-- Recovery: the thresholds for HRV (10 and 20 percent below your baseline) and resting heart rate (3 and 6 beats above) are rules of thumb that flag a deviation from your own normal, not clinical limits.
+- Recovery: your usual range is the average of the 60 nights before, one standard deviation either side, once there are 14. HRV below it or a resting heart rate above it asks for attention; twice as far from the average means rest. Breathing rate, wrist temperature and blood oxygen are mentioned only when they are that far off. Without readings from the night the limits are 10 and 20 percent below your baseline for HRV and 3 and 6 beats above it for resting heart rate. All of these flag a deviation from your own normal; they are not clinical limits. Measuring in sleep, judging each morning and comparing with 60 days is how [Bevel](https://www.bevel.health) describes its recovery; Bevel does not publish how it turns that into a score, so Olna gives the measurements and no score.
 
 You can change the targets under *Settings*, or with `node hale targets`.
 
@@ -112,15 +113,26 @@ A briefing looks like this (sample data):
 Longevity briefing for Fri 2026-12-04 (last sync less than an hour ago)
 
 FOCUS TODAY
-1. Sleep: 7-night average is 6h19 against a 7h target. Lights out by 22:40 tonight to get 7h before your usual 05:55 wake-up.
-2. Strength: plan 1 strength session before the week ends (3 days left incl. today); last one was 3 days ago.
+1. Sleep: 7-day average is 6h19 of 7h. Lights out by 22:40 tonight to get 7h before your usual 05:55 wake-up.
+2. Strength: plan 1 strength session. 1 of 2 strength days in the last 7 days; the last one was 3 days ago.
 
 PILLARS
-[ATTENTION] Sleep: last night 6h34 (deep 1h19, REM 1h33); 7-night average 6h19 over 7 nights (target ≥7h); bedtime around 23:33 ±29 min
-[ATTENTION] Cardio: 149 exercise min in the last 7 days (target 150/week), this week so far 90; 7-day average 7282 steps/day (target 8000), today so far 1655; VO2max 46.2 ml/kg/min (+2.2% vs two to five months ago)
-[ATTENTION] Strength: 1 strength day in the last 7 days (target 2/week); last session 3 days ago
-[ATTENTION] Recovery: HRV 7-day average 56 ms (-15% vs 60-day baseline 65); resting HR 55 bpm (+2 vs baseline 53)
+[ATTENTION] Sleep: last night 6h34 (deep 1h19, REM 1h33); 7-day average 6h19 a night (target 7h); bedtime around 23:33 ±29 min
+[ATTENTION] Cardio: 158 exercise minutes in the last 7 days (target 150 in 7 days); 7-day average 7,282 steps a day (target 8,000), today so far 5,724; VO₂ max 46.2 ml/kg/min on 2026-12-02 (30-day average +2.2% vs two to five months ago)
+[ATTENTION] Strength: 1 strength day in the last 7 days (target 2 in 7 days); last session 3 days ago
+[ATTENTION] Recovery: HRV last night 57 ms, below your usual 61–68 (7-day average 57); resting heart rate last night 54 bpm, above your usual 50–53 (7-day average 53)
 ```
+
+**Every assistant and app gives the same number.** Each kind of reading has one name, one unit, one precision and one headline number, and that number says what it covers:
+
+| Kind | Headline number |
+| --- | --- |
+| What is measured asleep (sleep, HRV, resting heart rate, breathing rate, wrist temperature) | last night, with your target or usual range |
+| What goes up and down, or adds up every day (heart rate, steps, energy) | the average of the last 7 days; for what adds up, the 7 full days before today |
+| What you do now and then (exercise minutes, cycling, swimming) | the total of the last 7 days |
+| What is measured now and then (weight, VO₂ max, body fat) | the latest value, with its day |
+
+`list_metrics` and `/api/metric-types` give it for every kind, `get_metrics` and `get_sleep` repeat it under a table that reaches today, and the web page opens its charts with it. Targets for a week are held against the last 7 days, also in what is left to do. An app of your own can show `headline.text` as it is.
 
 The MCP address serves it in two ways, so it works for agents with and without MCP:
 
@@ -458,6 +470,8 @@ src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights
 src/intensity.js     active minutes counted from heart rate, and the profile they need
 src/briefing.js      the four pillars, targets and today's focus
+src/headlines.js     the one number that stands for each kind of reading
+public/metrics.js    what every kind is called, its unit and precision, for the server and the page
 src/mcp.js           MCP server (Streamable HTTP, stateless; versions 2024-11-05 to 2026-07-28)
 src/oauth.js         agents that sign in: grants, tokens, registered clients and the rules they follow
 src/client-metadata.js  fetching a client's metadata document, guarded

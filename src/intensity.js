@@ -12,9 +12,8 @@
 // What this cannot see: a device that only samples every few minutes at rest reports few
 // minutes of a brisk walk it did not record as a workout. Minutes from heart rate are
 // therefore a floor, and usually lower than a brand's own count.
-import { frozenValues, recompute } from './aggregate.js';
+import { frozenValues, oneSourceOf, recompute } from './aggregate.js';
 import { INTENSITY_DAILY } from './metrics.js';
-import { preference } from './priorities.js';
 
 export const MODERATE = 0.64;
 export const VIGOROUS = 0.77;
@@ -82,18 +81,9 @@ export function activeMinutes(readings, maxHr) {
   return { active, vigorous };
 }
 
-// The heart rate of a day or a session comes from one source: the preferred one, and when the
-// user has no preference the one with the most readings. Two devices averaged together would
-// count a minute twice and smooth away the peaks.
-export function oneSource(rows, prefs) {
-  const bySource = new Map();
-  for (const r of rows) {
-    const key = `${r.provider ?? ''}\u0000${r.source}`;
-    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, 'heart_rate', r) });
-    bySource.get(key).rows.push(r);
-  }
-  return [...bySource.values()].sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length)[0].rows;
-}
+// The heart rate of a day or a session comes from one source: two devices averaged together
+// would also smooth away the peaks.
+export const oneSource = (rows, prefs) => oneSourceOf('heart_rate', rows, prefs);
 
 // Works out the active minutes of the given days again (all days with heart rate when none
 // are given) and stores them as day values. Without a maximum heart rate there is nothing to

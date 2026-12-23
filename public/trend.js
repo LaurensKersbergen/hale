@@ -28,7 +28,8 @@ export function niceTicks(min, max, count = 3) {
 export const weekOf = (t) => t - ((new Date(t).getUTCDay() + 6) % 7) * DAY;
 
 // Days as weeks. What adds up over a day (steps) becomes the average day of that week, so a week
-// that has only just begun does not look like a bad one.
+// that has only just begun does not look like a bad one. `total` adds the days up instead, for what
+// is counted per week.
 export function byWeek(points, agg) {
   const weeks = new Map();
   for (const p of points) {
@@ -36,14 +37,27 @@ export function byWeek(points, agg) {
     if (!weeks.has(t)) weeks.set(t, []);
     if (p.v != null) weeks.get(t).push(p.v);
   }
-  const one = { last: (l) => l.at(-1), max: (l) => Math.max(...l), min: (l) => Math.min(...l) }[agg] || mean;
+  const one = { total: (l) => l.reduce((sum, v) => sum + v, 0), last: (l) => l.at(-1), max: (l) => Math.max(...l), min: (l) => Math.min(...l) }[agg] || mean;
   return [...weeks].map(([t, list]) => ({ t, v: list.length ? one(list) : null }));
+}
+
+// The number of a tile, day by day: the average of the seven days up to each one, or their total.
+// The line it makes ends on the number beside it.
+export function rolling(points, { total = false, end } = {}) {
+  const list = known(points);
+  if (!list.length) return [];
+  const out = [];
+  for (let t = list[0].t + (total ? 6 * DAY : 0); t <= (end ?? list.at(-1).t); t += DAY) {
+    const week = list.filter((p) => p.t > t - 7 * DAY && p.t <= t).map((p) => p.v);
+    if (week.length) out.push({ t, v: total ? week.reduce((sum, v) => sum + v, 0) : mean(week) });
+  }
+  return out;
 }
 
 // What was usual at each point: the average of the readings in the `span` before it, and one
 // standard deviation either side. The point itself is left out, so a bad day cannot widen the
 // range it is held against. Null until there are `least` readings to go by.
-export function usual(points, { span = 30 * DAY, least = 7 } = {}) {
+export function usual(points, { span = 60 * DAY, least = 7 } = {}) {
   const list = known(points);
   return points.map(({ t }) => {
     const before = list.filter((p) => p.t < t && p.t >= t - span).map((p) => p.v);

@@ -1,4 +1,4 @@
-import { METRICS, DAILY_METRICS } from './metrics.js';
+import { METRICS, DAILY_METRICS, NIGHT_VALUES } from './metrics.js';
 import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
 import { preference } from './priorities.js';
 
@@ -29,7 +29,28 @@ export function requestedDay(db, value, name, now) {
   return value;
 }
 
-// [{ day, value }] for one metric, inclusive range, oldest first.
+// A heart beats slower asleep than awake, so a day measured awake cannot stand among nights: it
+// would read as a bad night. Within this many days of a night, only nights count.
+const NIGHTS_REACH = 60;
+// [{ day, night, ... }], oldest first, without the days measured awake that have a night near them.
+export function nightsOnly(db, metric, rows, from, to) {
+  const nights = db.all('SELECT day FROM daily WHERE metric = ? AND night = 1 AND day >= ? AND day <= ? ORDER BY day', metric, addDays(from, -NIGHTS_REACH), addDays(to, NIGHTS_REACH)).map((r) => r.day);
+  if (!nights.length) return rows;
+  let next = 0;
+  return rows.filter((r) => {
+    if (r.night) return true;
+    while (next < nights.length && nights[next] < r.day) next++;
+    return !(nights[next] <= addDays(r.day, NIGHTS_REACH)) && !(nights[next - 1] >= addDays(r.day, -NIGHTS_REACH));
+  });
+}
+
+// The day values Hale computed for one metric: [{ day, value, night }], oldest first.
+export function ownDays(db, metric, from, to) {
+  const rows = db.all('SELECT day, value, night FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
+  return metric in NIGHT_VALUES ? nightsOnly(db, metric, rows, from, to) : rows;
+}
+
+// [{ day, value, night }] for one metric, inclusive range, oldest first.
 // For a few vitals a provider's own day value is as good as one Hale would work out, and
 // some providers send nothing else. Those fill the days Hale has no value of its own for.
 const PROVIDER_FILLS = new Set(['resting_hr', 'hrv_rmssd']);
@@ -37,7 +58,7 @@ const PROVIDER_FILLS = new Set(['resting_hr', 'hrv_rmssd']);
 // Only the briefing asks for the fill: a table of day values stays what Hale computed, and
 // what a provider computed is read as such (computed_by: provider).
 export function series(db, metric, from, to, { fill = false } = {}) {
-  const own = db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
+  const own = ownDays(db, metric, from, to);
   if (!fill || !PROVIDER_FILLS.has(metric)) return own;
   const theirs = db.all(
     `SELECT p.day, p.value, so.provider, so.device_type FROM provider_daily p LEFT JOIN sources so ON so.id = p.source_id
@@ -46,15 +67,16 @@ export function series(db, metric, from, to, { fill = false } = {}) {
   );
   if (theirs.length === 0) return own;
   const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
-  const ownDays = new Set(own.map((r) => r.day));
+  const have = new Set(own.map((r) => r.day));
   const byDay = new Map(own.map((r) => [r.day, r]));
   const rankOfDay = new Map();
   for (const r of theirs) {
-    if (ownDays.has(r.day)) continue;
+    if (have.has(r.day)) continue;
     const rank = preference(prefs, metric, r);
     if (!rankOfDay.has(r.day) || rank < rankOfDay.get(r.day)) {
       rankOfDay.set(r.day, rank);
-      byDay.set(r.day, { day: r.day, value: r.value });
+      // Providers give these for the night, as Hale does.
+      byDay.set(r.day, { day: r.day, value: r.value, night: 1 });
     }
   }
   return [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));

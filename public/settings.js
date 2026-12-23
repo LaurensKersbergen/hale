@@ -7,10 +7,10 @@ import { profileSection, keepingRows, serverSection, peopleSection } from './vie
 // behind "Advanced"; what removes things sits at the end.
 
 const TARGETS = [
-  ['sleep_hours', 'Sleep', 'hours per night', { step: 0.25, min: 5, max: 10 }],
-  ['aerobic_min_week', 'Cardio', 'exercise minutes per week', { step: 10, min: 30, max: 1500 }],
-  ['steps', 'Cardio', 'steps per day', { step: 500, min: 1000, max: 40000 }],
-  ['strength_days_week', 'Strength', 'days per week', { step: 1, min: 1, max: 7 }],
+  ['sleep_hours', 'Sleep', 'hours a night', { step: 0.25, min: 5, max: 10 }],
+  ['aerobic_min_week', 'Exercise minutes', 'every 7 days', { step: 10, min: 30, max: 1500 }],
+  ['steps', 'Steps', 'a day', { step: 500, min: 1000, max: 40000 }],
+  ['strength_days_week', 'Strength', 'days in every 7', { step: 1, min: 1, max: 7 }],
 ];
 
 // The parts, in the order of the list. People is there for the admin of a server with several.

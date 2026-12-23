@@ -11,7 +11,7 @@
 // the next run removes them and freezes the day values they gave.
 import { recompute } from './aggregate.js';
 import { recomputeIntensity } from './intensity.js';
-import { METRICS } from './metrics.js';
+import { METRICS, NIGHT_VALUES } from './metrics.js';
 import { localDay } from './time.js';
 
 const LAST_RUN = 'retention_last';
@@ -167,7 +167,7 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     const heartRateDays = new Set();
     for (const r of db.all(`SELECT DISTINCT metric, day FROM samples WHERE ${theirs}`, ...arg)) {
       if (r.metric === 'heart_rate') heartRateDays.add(r.day);
-      if (!METRICS[r.metric]) continue;
+      if (!METRICS[r.metric] && !Object.values(NIGHT_VALUES).includes(r.metric)) continue;
       if (!touched.has(r.metric)) touched.set(r.metric, new Set());
       touched.get(r.metric).add(r.day);
     }

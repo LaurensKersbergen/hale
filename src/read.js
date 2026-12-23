@@ -1,9 +1,11 @@
-import { DAILY_METRICS, METRICS, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
+import { PILLAR_KINDS, metric as kindOf, metricName } from '../public/metrics.js';
+import { DAILY_METRICS, METRICS, NIGHT_VALUES, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { addDays, dayDiff, dayStartLocal, hhmm, weekdayIndex } from './time.js';
-import { clampDays, display, metricsTable, requestedDay } from './query.js';
-import { listTypes } from './registry.js';
+import { clampDays, display, metricsTable, nightsOnly, ownDays, requestedDay, today } from './query.js';
+import { headlines } from './headlines.js';
+import { KNOWN_TYPES, listTypes } from './registry.js';
 import { syncStatus } from './archive.js';
-import { CORE_DAILY, NAP_DAILY, dedupedPieces, samplePref } from './aggregate.js';
+import { CORE_DAILY, NAP_DAILY, NIGHT_DAILY, dedupedPieces, samplePref } from './aggregate.js';
 import { listPriorities, preference } from './priorities.js';
 
 // What the agents read, shared by the MCP tools and the REST endpoints: the kinds that have
@@ -29,14 +31,19 @@ const EVENT_DETAILS_CHARS = 1000;
 // 25,000 tokens of a tool's answer in the conversation, and rows of numbers take about a token
 // per two characters. The REST endpoints have limits of their own (MAX_ROWS, MAX_EVENTS).
 export const ANSWER_CHARS = 48_000;
-// Every day value Hale computes. The nap and core sleep are in none of the default tables:
+// Every day value Hale computes. The nap, core sleep and the night without naps are in none of the default tables:
 // asking for them by name, or /api/sleep, shows them.
-const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY, CORE_DAILY];
+const DAY_VALUES = [...DAILY_METRICS, NAP_DAILY, CORE_DAILY, NIGHT_DAILY];
 const SOURCES_HELP = 'source must be best, all or the name of a provider';
 
 const iso = (t) => (t == null ? null : new Date(t * 1000).toISOString().slice(0, 16) + 'Z');
 const local = (t, tz, length = 16) => new Date((t + tz * 60) * 1000).toISOString().slice(0, length).replace('T', ' ');
-const round = (v) => Number(v.toFixed(2));
+// As precise as the kind is worth reading, whatever the bucket: 57 ms is never 57.25 ms in another
+// answer. Parts of a day that adds up keep two decimals, so that together they are that day.
+const roundFor = (metric, type, bucket) => {
+  const digits = type?.agg === 'sum' && bucket in STEP ? 2 : kindOf(metric, type).exact;
+  return (v) => Number(v.toFixed(digits));
+};
 
 function csvCell(v) {
   const s = v == null ? '' : String(v);
@@ -76,8 +83,15 @@ export function metricTypes(db) {
     if (!providers.has(r.metric)) providers.set(r.metric, new Set());
     providers.get(r.metric).add(r.provider || 'unknown');
   }
-  return listTypes(db).map((t) => ({
+  const list = listTypes(db);
+  // A pillar can stand on day values alone: exercise minutes counted from heart rate, or a resting
+  // heart rate only the provider worked out. It is a kind with a number like the others.
+  const pillars = KNOWN_TYPES.filter((t) => PILLAR_KINDS.includes(t.code) && !list.some((l) => l.code === t.code));
+  const lead = headlines(db, [...list.map((t) => ({ ...t, last_day: t.last })), ...pillars], (code, from, to) => dayValues(db, code, from, to));
+  const bare = pillars.filter((t) => lead.has(t.code)).map((t) => ({ ...t, readings: 0, first: null, last: null }));
+  return [...list, ...bare].map((t) => ({
     code: t.code,
+    name: metricName(t.code),
     unit: t.unit,
     agg: t.agg,
     category: t.category,
@@ -85,14 +99,20 @@ export function metricTypes(db) {
     last_day: t.last,
     readings: t.readings,
     providers: [...(providers.get(t.code) || [])].sort(),
+    headline: lead.get(t.code) ?? null,
   }));
+}
+
+// The values per day of one kind from its best source, as get_metrics gives them.
+function dayValues(db, code, from, to) {
+  return readings(db, { metrics: [code], from, to }).rows.filter((r) => typeof r[code] === 'number').map((r) => ({ day: r.day, value: r[code] }));
 }
 
 export function metricTypesText(db) {
   const list = metricTypes(db);
   if (list.length === 0) return 'No readings yet.';
-  const rows = list.map((t) => ({ ...t, providers: t.providers.join('+') }));
-  return `${csv(['code', 'unit', 'agg', 'category', 'first_day', 'last_day', 'readings', 'providers'], rows)}\n(agg is how readings add up to a day: sum, avg, max, min or last)`;
+  const rows = list.map((t) => ({ ...t, providers: t.providers.join('+'), headline: t.headline?.text }));
+  return `${csv(['code', 'name', 'unit', 'agg', 'category', 'first_day', 'last_day', 'readings', 'providers', 'headline'], rows)}\n(agg is how readings add up to a day: sum, avg, max, min or last. headline is the number to give for a kind, with the period it covers; the briefing and the Olna page give the same one.)`;
 }
 
 // --- ranges ---------------------------------------------------------------------------------
@@ -268,7 +288,7 @@ export function readings(db, a = {}) {
       continue;
     }
     const pillar = DAY_VALUES.includes(metric);
-    const type = types.get(metric) || (pillar ? { code: metric, unit: unitOfPillar(metric), agg: 'avg' } : null);
+    const type = types.get(metric) || (pillar ? { code: metric, unit: unitOfPillar(metric), agg: metric.startsWith('intensity_') ? 'sum' : 'avg' } : null);
     if (!type) throw new RangeError(`Unknown metric "${metric}".${similar(metric, [...new Set([...types.keys(), ...DAY_VALUES])])} list_metrics shows the kinds that have data.`);
     units[metric] = type.unit;
     // The day values Hale computed for the pillars (steps, sleep_min, ...) are what the briefing
@@ -276,7 +296,7 @@ export function readings(db, a = {}) {
     if (pillar && source === 'best' && !(bucket in STEP)) {
       addColumn(metric);
       const acc = new Map();
-      for (const r of db.all('SELECT day, value FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to)) {
+      for (const r of ownDays(db, metric, from, to)) {
         const key = bucketKey(bucket, { day: r.day });
         if (!acc.has(key)) acc.set(key, cell());
         take(acc.get(key), r.value, Date.parse(r.day + 'T00:00:00Z'));
@@ -300,6 +320,21 @@ export function readings(db, a = {}) {
     const sameUnit = grouped ? rows : rows.filter((r) => r.unit == null);
     leftOut += grouped ? otherUnit : rows.length - sameUnit.length;
     let use = sameUnit;
+    // Breathing rate and the like: a day has the average of the night that ended on it, when there
+    // is one. The days without come from their readings.
+    if (grouped && source === 'best' && metric in NIGHT_VALUES) {
+      addColumn(metric);
+      const byDay = new Map(bestPerDay(use, metric, prefs).map((g) => [g.day, { day: g.day, value: settle({ ...g, last: g.last }, type.agg), night: 0 }]));
+      for (const r of ownDays(db, metric, from, to)) byDay.set(r.day, r);
+      const acc = new Map();
+      for (const r of nightsOnly(db, metric, [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1)), from, to)) {
+        const key = bucketKey(bucket, { day: r.day });
+        if (!acc.has(key)) acc.set(key, cell());
+        take(acc.get(key), r.value, Date.parse(r.day));
+      }
+      for (const [key, c] of acc) put(key, metric, roundFor(metric, type, bucket)(settle(c, type.agg)));
+      continue;
+    }
     // Additive kinds below a day are cut from the same merge as the day value: each instant
     // counts once, from the preferred source recording it, so the hours add up to the day.
     const merged = source === 'best' && type.agg === 'sum' && bucket in STEP;
@@ -320,7 +355,7 @@ export function readings(db, a = {}) {
     if (acc.size === 0 && source !== 'all') addColumn(metric);
     for (const column of [...acc.keys()].sort()) {
       addColumn(column);
-      for (const [key, c] of acc.get(column)) put(key, column, round(settle(c, type.agg)));
+      for (const [key, c] of acc.get(column)) put(key, column, roundFor(metric, type, bucket)(settle(c, type.agg)));
     }
   }
 
@@ -355,7 +390,7 @@ function providerDay(db, metric, from, to, source, prefs, units, addColumn, put)
   for (const r of use.sort((a, b) => a.source_id - b.source_id)) {
     const column = source === 'all' ? `${metric}@${labels.get(r.source_id)}` : metric;
     addColumn(column);
-    put(r.day, column, round(r.value));
+    put(r.day, column, roundFor(metric)(r.value));
   }
 }
 
@@ -363,6 +398,20 @@ const unitText = (units) => {
   const list = Object.entries(units).filter(([m, u]) => u && m !== 'sleep').map(([m, u]) => `${m} in ${u}`);
   return list.length ? `. Units: ${list.join(', ')}` : '';
 };
+
+// Under a table: the number that stands for each kind in it, so nobody has to work out another
+// average from the rows, and a word about a day that is not over. Only for a table that reaches
+// today: about March the rows are the answer.
+function toldAs(db, t) {
+  if (t.to !== today(db) || t.bucket in STEP || (t.source ?? 'best') !== 'best' || t.computed_by === 'provider') return [];
+  const codes = t.columns.slice(1).filter((c) => !/^sleep_./.test(c) || c === 'sleep_min');
+  const types = new Map(db.all('SELECT code, unit, agg FROM metric_types').map((x) => [x.code, x]));
+  const kinds = codes.map((code) => types.get(code) ?? { code, unit: unitOfPillar(code) ?? '', agg: code.startsWith('intensity_') ? 'sum' : 'avg' }).map((x) => ({ ...x, last_day: null }));
+  const lead = headlines(db, kinds, (code, from, to) => dayValues(db, code, from, to));
+  const adding = kinds.filter((x) => x.agg === 'sum' && t.rows.at(-1)?.[x.code] != null).map((x) => x.code);
+  const open = adding.length && (t.bucket ?? t.group) === 'day' && t.rows.at(-1).day === t.to ? [`${t.to} is not over: ${adding.join(', ')} so far.`] : [];
+  return [...open, ...(lead.size ? [`Headline numbers, the same as in the briefing: ${[...lead].map(([code, l]) => `${metricName(code)} ${l.text}`).join('; ')}.`] : [])];
+}
 
 // The days a kind has values for at all, for an answer that has none of it.
 function whenElse(db, metric, computedBy) {
@@ -384,7 +433,7 @@ function noReadings(db, a, from, to) {
 
 // The table of an answer, cut to what fits, and the line that says how to go on.
 function tableLines(t) {
-  const { text, shown } = fitRows(t.columns, t.rows);
+  const { text, shown } = fitRows(t.columns, t.rows, { around: t.bucket in STEP ? 1500 : 3500 });
   if (shown === t.total_rows) return [text];
   const last = String(t.rows[shown - 1][t.columns[0]]);
   // The last day shown may be there in part, so the next answer starts with it again.
@@ -415,6 +464,7 @@ export function readingsText(db, a = {}) {
   if (stages.length) t.rows = t.rows.map((r) => ({ ...r, ...Object.fromEntries(stages.filter((c) => r[c] != null).map((c) => [c, STAGE_NAME[r[c]] ?? r[c]])) }));
   const stageText = stages.length ? '. sleep is the stage that starts at that time (inbed, awake, core, deep, rem, or asleep when the source did not say which)' : '';
   const lines = [`${t.from} to ${t.to}, bucket ${t.bucket}, ${how}${unitText(t.units)}${stageText}${howAddedUp(db, t)}`, ...tableLines(t)];
+  lines.push(...toldAs(db, t));
   if (t.left_out) lines.push(`${t.left_out} readings in another unit than their kind were left out.`);
   lines.push(...missingText(db, a, t.columns, t.rows));
   return lines.join('\n');
@@ -426,7 +476,7 @@ export function pillarText(db, a = {}) {
   if (t.rows.length === 0) return noReadings(db, a, t.from, t.to);
   const units = Object.fromEntries(t.columns.slice(1).map((m) => [m, METRICS[m]?.unit ?? unitOfPillar(m)]));
   const note = t.group === 'day' ? '' : ` (per-day averages by ${t.group})`;
-  return [`${t.from} to ${t.to}${note}${unitText(units)}`, ...tableLines({ ...t, total_rows: t.rows.length }), ...missingText(db, a, t.columns, t.rows)].join('\n');
+  return [`${t.from} to ${t.to}${note}${unitText(units)}`, ...tableLines({ ...t, total_rows: t.rows.length }), ...toldAs(db, t), ...missingText(db, a, t.columns, t.rows)].join('\n');
 }
 
 // --- sleep ----------------------------------------------------------------------------------
@@ -434,16 +484,16 @@ export function pillarText(db, a = {}) {
 // Nights from Hale's own day values, each with what a provider reported for it. A report is
 // not final while the provider may still add to it. onset and wake are clock times; onset_at and
 // wake_at are the same moments with their date, in local time like a report's start and end.
-// core_min is null for a night whose readings were removed before core sleep was a day value.
+// core_min and night_min are null for a night whose readings were removed before those were day values.
 export function sleepNights(db, a = {}) {
   const { from, to } = range(db, a, 7);
   const nights = new Map();
   const night = (day) => {
-    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, deep_min: null, rem_min: null, core_min: null, awake_min: null, nap_min: null, onset: null, wake: null, onset_at: null, wake_at: null, provider_reports: [] });
+    if (!nights.has(day)) nights.set(day, { day, sleep_min: null, night_min: null, deep_min: null, rem_min: null, core_min: null, awake_min: null, nap_min: null, onset: null, wake: null, onset_at: null, wake_at: null, provider_reports: [] });
     return nights.get(day);
   };
-  const names = { sleep_min: 'sleep_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', [CORE_DAILY]: 'core_min', sleep_awake_min: 'awake_min', [NAP_DAILY]: 'nap_min' };
-  const wanted = [...SLEEP_DAILY, NAP_DAILY, CORE_DAILY];
+  const names = { sleep_min: 'sleep_min', [NIGHT_DAILY]: 'night_min', sleep_deep_min: 'deep_min', sleep_rem_min: 'rem_min', [CORE_DAILY]: 'core_min', sleep_awake_min: 'awake_min', [NAP_DAILY]: 'nap_min' };
+  const wanted = [...SLEEP_DAILY, NAP_DAILY, CORE_DAILY, NIGHT_DAILY];
   for (const r of db.all(`SELECT day, metric, value FROM daily WHERE metric IN (${wanted.map(() => '?').join(',')}) AND day >= ? AND day <= ?`, ...wanted, from, to)) {
     const n = night(r.day);
     if (names[r.metric]) n[names[r.metric]] = Math.round(r.value);
@@ -481,15 +531,16 @@ export function sleepText(db, a = {}) {
   }
   const rows = [];
   for (const n of nights) {
-    const base = { day: n.day, sleep_min: n.sleep_min, deep_min: n.deep_min, rem_min: n.rem_min, awake_min: n.awake_min, nap_min: n.nap_min, onset: n.onset, wake: n.wake };
+    const base = { day: n.day, night_min: n.night_min ?? n.sleep_min, sleep_min: n.sleep_min, deep_min: n.deep_min, rem_min: n.rem_min, awake_min: n.awake_min, nap_min: n.nap_min, onset: n.onset, wake: n.wake };
     if (n.provider_reports.length === 0) rows.push(base);
     for (const p of n.provider_reports) {
       rows.push({ ...base, provider: p.provider, type: p.type, start: p.start, end: p.end, final: p.final ? 'yes' : 'no', details: Object.keys(p.details).length ? JSON.stringify(p.details) : '' });
     }
   }
-  const { text, shown } = fitRows(['day', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows, { newest: true });
-  const lines = [`Nights from ${from} to ${to}. The first columns are Olna's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours, which is part of sleep_min as well). The columns from provider are what a provider reported for that night.`, text, ...olderLeftOut('rows', rows, shown, (r) => r.day)];
+  const { text, shown } = fitRows(['day', 'night_min', 'sleep_min', 'deep_min', 'rem_min', 'awake_min', 'nap_min', 'onset', 'wake', 'provider', 'type', 'start', 'end', 'final', 'details'], rows, { newest: true });
+  const lines = [`Nights from ${from} to ${to}. The first columns are Olna's own numbers from the stage readings (a night counts on the day you woke up, onset and wake are local times; night_min is the sleep of the night, the number to give for a night; nap_min is sleep in the daytime, between 09:00 and 20:00 and shorter than three hours; sleep_min is both together). The columns from provider are what a provider reported for that night.`, text, ...olderLeftOut('rows', rows, shown, (r) => r.day)];
   if (nights.some((n) => n.provider_reports.some((p) => !p.final))) lines.push('final = no: the provider may still change that night.');
+  lines.push(...toldAs(db, { to, columns: ['day', 'sleep_min'], rows: [], group: 'day' }));
   return lines.join('\n');
 }
 
