@@ -71,6 +71,8 @@ Rules that keep the numbers honest:
 
 Optional headers describe the delivery and end up in `sync_runs`: `X-Hale-Sync-Type` (`live`, `historical`, `import`, `fetch`), `X-Hale-Sync-Cause` (what started it), `X-Hale-Sync-Session` (one id for all requests of one sync).
 
+The body may be gzipped, with `Content-Encoding: gzip`. A server that takes it says so in its answer to pairing and to every send: `Accept-Encoding: gzip`. A body is at most 32 MB, before and after unpacking.
+
 The reply: `{ ok, received: { <kind>: n }, deleted?, skipped?, warnings: [], message }`. `skipped` is `{ count, from, to, reason }`: readings for day values that retention has frozen (see Removing data) are counted there and not stored; `from` and `to` are the first and last day they were for.
 
 Two providers can send the same workout (same start and type). The one that delivered it first stays its owner: only that provider updates or deletes it, and another may only add details when the owner sent none. Forgetting the owner removes the workout even if another source also sent it; replaying that other source brings it back.

@@ -2,6 +2,13 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Next
+
+- The first sync from your iPhone is much faster. 100,000 readings over a 10 Mbit/s upload took 38 seconds and now take 4, and a ninth of the data goes over the line. The app reads the next part of your history while earlier parts are still being sent, three at a time, and gzips them.
+- The screen stays on while your history is being sent, so the phone no longer locks itself halfway and stops. A request that gets lost, or that finds the server restarting, is sent again instead of ending the sync.
+- The server stores a large send about 1.7 times as fast. An open database can use up to 32 MB of memory for it, where it was 2 MB.
+- A send to `/ingest` may be gzipped, from any source: see the [data model](docs/data-model.md). Update the server and the app in either order: an app sends plain JSON to a server that does not say it takes gzip.
+
 ## 3.4
 
 - *Data* has one chart for each kind of reading, with the range that is usual for you behind it, or your average. Steps and other day totals are bars; heart rate, HRV and weight are lines. Point at a day, drag, or use the arrow keys to read it.

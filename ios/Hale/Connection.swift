@@ -1,5 +1,8 @@
 import Foundation
 import Security
+#if canImport(zlib)
+import zlib
+#endif
 
 /// The server this phone sends to, and the write-only token it received when pairing.
 struct Connection: Codable, Equatable {
@@ -123,6 +126,56 @@ struct Delivery: Sendable {
     let session: String
 }
 
+/// Makes a request body smaller. Health data as JSON shrinks to about a ninth, and on a phone the
+/// upload is what takes the time.
+enum Gzip {
+    /// Nil when it cannot be done here; the body then goes out as it is.
+    static func pack(_ data: Data) -> Data? {
+        #if canImport(zlib)
+        guard !data.isEmpty else { return nil }
+        var stream = z_stream()
+        // Level 1: the higher ones take up to six times as long and save another tenth.
+        // 16 on top of the window size asks for gzip instead of zlib's own wrapper.
+        guard deflateInit2_(&stream, 1, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { return nil }
+        defer { deflateEnd(&stream) }
+        var packed = Data(count: Int(deflateBound(&stream, uLong(data.count))))
+        let room = packed.count
+        let result = data.withUnsafeBytes { (input: UnsafeRawBufferPointer) in
+            packed.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+                stream.next_in = UnsafeMutablePointer(mutating: input.bindMemory(to: Bytef.self).baseAddress)
+                stream.avail_in = uInt(data.count)
+                stream.next_out = output.bindMemory(to: Bytef.self).baseAddress
+                stream.avail_out = uInt(room)
+                return deflate(&stream, Z_FINISH)
+            }
+        }
+        guard result == Z_STREAM_END else { return nil }
+        packed.removeSubrange(Int(stream.total_out)...)
+        return packed
+        #else
+        return nil
+        #endif
+    }
+}
+
+/// The servers that said they take a gzipped send, in their answer to pairing or to a send. An
+/// older server does not say so and would refuse one. Not kept between starts of the app: the
+/// first send then goes out plain, and its answer settles it.
+private final class GzipServers: @unchecked Sendable {
+    static let shared = GzipServers()
+    private let lock = NSLock()
+    private var known = Set<URL>()
+
+    func contains(_ server: URL) -> Bool { lock.withLock { known.contains(server) } }
+    /// What a server's answer said it takes: its Accept-Encoding header, nil when it had none.
+    func note(_ server: URL, _ encodings: String?) {
+        let takesGzip = encodings?.lowercased().contains("gzip") ?? false
+        lock.withLock {
+            if takesGzip { known.insert(server) } else { known.remove(server) }
+        }
+    }
+}
+
 /// The requests this app makes: pairing, sending measurements, and saying goodbye.
 enum Server {
     private struct PairReply: Decodable {
@@ -147,12 +200,17 @@ enum Server {
 
     static func pair(_ link: PairingLink, deviceName: String) async throws -> Connection {
         let body = try JSONSerialization.data(withJSONObject: ["code": link.code, "name": deviceName])
-        let (data, status) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil, session: patient)
+        let (data, status, takes) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil, session: patient)
         guard status == 200, let reply = try? JSONDecoder().decode(PairReply.self, from: data) else {
             throw HaleError.message(message(from: data) ?? "The server did not accept this code (status \(status)).")
         }
+        GzipServers.shared.note(link.server, takes)
         return Connection(server: link.server, token: reply.token)
     }
+
+    /// How long to wait before each new try of a request that carries history. Years of it take
+    /// hundreds of requests, and one that is lost on the way must not end the whole sync.
+    private static let pauses: [Double] = [1, 2, 4, 8]
 
     /// Returns only when the server has stored the batch. The caller remembers its progress
     /// after that and not before, so nothing is lost when a request fails halfway.
@@ -163,13 +221,42 @@ enum Server {
             "X-Hale-Sync-Cause": delivery.cause.rawValue,
             "X-Hale-Sync-Session": delivery.session,
         ]
-        let (data, status) = try await post(connection.server.appendingPathComponent("ingest"), body: body, token: connection.token, headers: headers)
-        // Only the server's own "I do not know this token". A 403 can come from anything in
-        // between, such as the sign-in page of a hotel network, and is an ordinary failure.
-        if status == 401 { throw HaleError.revoked }
-        guard (200..<300).contains(status) else {
-            throw HaleError.message(message(from: data) ?? "The server refused the data (status \(status)).")
+        var pauses = (delivery.historical ? Server.pauses : [])[...]
+        while true {
+            let status: Int
+            let problem: HaleError
+            do {
+                let (data, answer) = try await deliver(body, headers: headers, over: connection)
+                if (200..<300).contains(answer) { return }
+                // Only the server's own "I do not know this token". A 403 can come from anything in
+                // between, such as the sign-in page of a hotel network, and is an ordinary failure.
+                if answer == 401 { throw HaleError.revoked }
+                status = answer
+                problem = HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
+            } catch let error as HaleError where error != .revoked {
+                status = 0
+                problem = error
+            }
+            // No answer, too busy, or restarting. Any other answer would be the same next time.
+            guard [0, 429, 502, 503, 504].contains(status), let pause = pauses.popFirst() else { throw problem }
+            try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
         }
+    }
+
+    /// One request with a batch, gzipped when the server takes that.
+    private static func deliver(_ body: Data, headers: [String: String], over connection: Connection) async throws -> (Data, Int) {
+        let url = connection.server.appendingPathComponent("ingest")
+        if GzipServers.shared.contains(connection.server), let packed = Gzip.pack(body) {
+            let (data, status, _) = try await post(url, body: packed, token: connection.token, headers: headers.merging(["Content-Encoding": "gzip"]) { $1 })
+            // The server was replaced by an older one since it said so: send it plain after all.
+            guard status == 400 || status == 415 else { return (data, status) }
+            GzipServers.shared.note(connection.server, nil)
+        }
+        let (data, status, takes) = try await post(url, body: body, token: connection.token, headers: headers)
+        if (200..<300).contains(status) {
+            GzipServers.shared.note(connection.server, takes)
+        }
+        return (data, status)
     }
 
     /// Tells the server that this phone is leaving, so it stops listing a phone that will never
@@ -185,7 +272,8 @@ enum Server {
         }
     }
 
-    private static func post(_ url: URL, body: Data, token: String?, headers: [String: String] = [:], session: URLSession = .shared) async throws -> (Data, Int) {
+    /// The answer: its body, its status, and the encodings the server takes in a request.
+    private static func post(_ url: URL, body: Data, token: String?, headers: [String: String] = [:], session: URLSession = .shared) async throws -> (Data, Int, String?) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
@@ -199,7 +287,8 @@ enum Server {
         request.httpBody = body
         do {
             let (data, response) = try await session.data(for: request)
-            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            let http = response as? HTTPURLResponse
+            return (data, http?.statusCode ?? 0, http?.value(forHTTPHeaderField: "Accept-Encoding"))
         } catch {
             // iOS took back the background time this sync was running on. That is not a
             // problem with the server, and the next sync carries on from the same place.

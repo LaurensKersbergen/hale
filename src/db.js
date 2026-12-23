@@ -369,6 +369,10 @@ function copyBeforeUpgrade(db, path) {
 const FOLD_GIVE_UP_MS = 10 * 60_000;
 const FOLD_EVERY_MS = 250;
 
+// Per open database: 32 MB of pages in memory, and 16 MB of write-ahead log before it is folded.
+const CACHE_KB = 32 * 1024;
+const LOG_PAGES = 4096;
+
 export function openDb(path) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const existed = path !== ':memory:' && existsSync(path);
@@ -377,6 +381,10 @@ export function openDb(path) {
   // secure_delete: what is removed is overwritten with zeros in the file, not just marked as
   // free space. It has to be asked for on every connection.
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
+  // A phone sending years of history adds rows all over the indexes. With SQLite's own 2 MB
+  // of cache and 4 MB of log most of that send went into reading pages back and folding the
+  // log into the file after every request. The cache is a ceiling, filled only by what is used.
+  db.exec(`PRAGMA cache_size = -${CACHE_KB}; PRAGMA wal_autocheckpoint = ${LOG_PAGES};`);
   db.exec(SCHEMA);
   const stored = db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get();
   migrate(db, stored ? Number(JSON.parse(stored.value)) : SCHEMA_VERSION);

@@ -7,6 +7,50 @@ import HealthKit
 import Security
 import UIKit
 
+/// Answers chosen deliveries of history in place of the server, which never sees them.
+final class Refusals: URLProtocol {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var countdown = 0
+    nonisolated(unsafe) private static var status = 0
+    nonisolated(unsafe) private static var _given = 0
+    nonisolated(unsafe) private static var counted = Set<Data>()
+    static var given: Int { lock.withLock { _given } }
+
+    /// Refuses the nth delivery of history from now with this status, and no other.
+    static func refuse(_ nth: Int, with code: Int) { lock.withLock { countdown = nth; status = code; _given = 0; counted = [] } }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard request.value(forHTTPHeaderField: "X-Hale-Sync-Type") == "historical", request.value(forHTTPHeaderField: "X-Refused") == nil else { return false }
+        return lock.withLock {
+            // URLSession may ask more than once about one request; only the chosen one is answered.
+            guard countdown > 0 else { return false }
+            // On Linux it asks twice about every request, which must not count as two.
+            if let body = request.httpBody, !counted.insert(body).inserted { return false }
+            countdown -= 1
+            return countdown == 0
+        }
+    }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Refusals.lock.withLock { Refusals._given += 1 }
+        // Late, so that the deliveries that left after this one are stored before it fails.
+        #if canImport(Darwin)
+        Thread.sleep(forTimeInterval: 1)
+        answer()
+        #else
+        // Here every request of a session starts on one queue: sleeping on it would hold up the others.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { self.answer() }
+        #endif
+    }
+    private func answer() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: Refusals.lock.withLock { Refusals.status }, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"error":"Refused by the check."}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 @main @MainActor
 struct Check {
     static var failures = 0
@@ -42,6 +86,9 @@ struct Check {
 
     static func main() async {
         setvbuf(stdout, nil, _IONBF, 0)
+        // Before the first request: on Linux a session keeps the list from when it was made, and
+        // asks what was registered first.
+        _ = URLProtocol.registerClass(Refusals.self)
         base = CommandLine.arguments[1]
         let ownerKey = CommandLine.arguments[2]
         let health = FakeHealth.shared
@@ -56,6 +103,39 @@ struct Check {
         expect(PairingLink(server: "hale.example.com", code: "ABCD 2345")?.server.absoluteString == "https://hale.example.com", "a typed public address becomes https")
         expect(PairingLink(server: "mac-mini.local:4319", code: "x")?.server.scheme == "http", "a .local name becomes http")
         expect(PairingLink(text: "https://example.com/?s=x&c=y") == nil && PairingLink(text: "hale://pair?s=x") == nil && PairingLink(server: "", code: "x") == nil, "anything else is refused")
+
+        print("1b. Dates and request bodies")
+        var wrongDates: [String] = []
+        for name in ["Europe/Amsterdam", "America/Los_Angeles", "Asia/Kathmandu", "Australia/Lord_Howe", "America/St_Johns", "UTC"] {
+            let zone = TimeZone(identifier: name)!
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = zone
+            formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssXXXXX"
+            // From 1970 to 2100 in steps that hit every hour and month, and the hours around the
+            // ends of years and of February.
+            var moments = (0..<4000).map { Double($0) * 1_025_999.37 }
+            for year in [2000, 2023, 2024, 2025, 2100] {
+                for text in ["\(year)-01-01T00:00:00Z", "\(year)-03-01T00:00:00Z"] {
+                    let edge = ISO8601DateFormatter().date(from: text)!.timeIntervalSince1970
+                    moments += (-30...30).map { edge + Double($0) * 1800 - 0.5 }
+                }
+            }
+            for moment in moments {
+                let date = Date(timeIntervalSince1970: moment)
+                if Stamp.string(date, in: zone) != formatter.string(from: date) { wrongDates.append("\(name) \(moment): \(Stamp.string(date, in: zone)) is not \(formatter.string(from: date))") }
+            }
+        }
+        expect(wrongDates.isEmpty, "dates are written exactly as DateFormatter writes them, in six time zones", "\(wrongDates.count) wrong, such as \(wrongDates.prefix(3))")
+        let long = Data(String(repeating: "{\"type\":\"HKQuantityTypeIdentifierHeartRate\",\"value\":61}", count: 5000).utf8)
+        let packed = Gzip.pack(long)
+        #if canImport(zlib)
+        expect(packed != nil && packed!.count < long.count / 9 && packed!.prefix(2) == Data([0x1f, 0x8b]), "a request body is gzipped", "\(long.count) -> \(packed?.count ?? -1)")
+        #else
+        print("  --    zlib is not installed here: request bodies go out plain")
+        expect(packed == nil, "without zlib nothing claims to be gzipped")
+        #endif
 
         print("2. Pairing that cannot work")
         await model.pair(PairingLink(server: base, code: "WRNG2345")!)
@@ -106,7 +186,7 @@ struct Check {
         quantity(.dietaryProtein, 30, at(dayA, 13))
         quantity(.dietaryCalcium, 200, at(dayA, 13))
         health.add(HKCategorySample(type: HKCategoryType(.mindfulSession), value: 0, start: at(dayA, 21), end: at(dayA, 21, 10)))
-        // Enough heart rate variability readings to need seven requests of 2000.
+        // Enough heart rate variability readings to need several requests of 5000.
         var hrvByDay: [String: [Double]] = [:]
         for i in 0..<12_000 {
             let when = at(dayA, 12).addingTimeInterval(-Double(i) * 200)
@@ -164,9 +244,13 @@ struct Check {
         let (_, pairing) = await call("POST", "/api/pairing", body: [:])
         let link = PairingLink(text: pairing["link"] as? String ?? "")
         expect(link != nil, "the app understands the server's pairing link", "\(pairing)")
+        // One delivery of history finds the server restarting. It is sent again, and nobody notices.
+        Refusals.refuse(3, with: 503)
         await model.pair(link!)
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         expect(model.problem == nil, "no problem reported", "\(String(describing: model.problem))")
+        expect(Refusals.given == 1, "although the server was away for one request, which was sent again", "\(Refusals.given)")
+        expect(UIApplication.shared.keptAwake == 1 && !UIApplication.shared.isIdleTimerDisabled, "the screen stayed on while the history was sent, and may go off again", "\(UIApplication.shared.keptAwake)")
         expect(model.connection?.token.hasPrefix("hale_w_") == true, "the phone holds a write-only token")
         expect(FakeKeychain.shared.count == 1 && FakeKeychain.shared.accessibility == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "the connection is in the Keychain, readable after first unlock, this device only")
         expect(ConnectionStore.load() == (model.connection), "the stored connection reads back identically")
@@ -174,7 +258,9 @@ struct Check {
         // A new feed first walks to the end of what Health has, to find the anchor of this moment
         // (served), and then sends the history from the newest sample back (historyServed). The
         // sample on the edge of two requests is sent in both.
-        expect(health.served == individual, "every individual sample was passed exactly once on the way to the anchor", "served \(health.served), expected \(individual)")
+        // Samples from the last days show it where to start walking, so it never passes all of them.
+        let passed = health.served
+        expect(passed < individual, "the way to the anchor starts at the newest samples, not at the beginning", "served \(passed) of \(individual)")
         let historyRead = health.historyServed
         expect(historyRead >= individual && historyRead <= individual + 10, "the history was read once, newest first", "read \(historyRead), expected \(individual) plus the edges")
         // Meals are the one feed Health cannot wake the app for: their nutrients do that.
@@ -219,7 +305,7 @@ struct Check {
         expect(["heart_rate", "respiratory_rate", "dietary_protein", "mindful_min"].map { got[$0] ?? 0 } == [3, 1, 1, 1], "kinds outside the briefing arrive: heart rate, breathing, food, mindful minutes", "\(got)")
         expect(got["active_energy"] == 1 && got["exercise_min"] == 1, "active energy arrives as one hourly total, merged by Apple Health, and each total is sent once", "\(got)")
         expect(got["dietary_calcium"] == 1, "a kind the server has no name for is kept as well", "\(got)")
-        expect((got["hrv"] ?? 0) >= 12_000 && runs.allSatisfy { size($0) <= 2000 }, "with the app open a request carries at most 2000 records", "\(runs.map(size))")
+        expect((got["hrv"] ?? 0) >= 12_000 && runs.allSatisfy { size($0) <= 5000 }, "with the app open a request carries at most 5000 records", "\(runs.map(size))")
         let sorts = Set(runs.map { text($0, "kind") })
         expect(runs.allSatisfy(isDescribed) && sorts == ["live", "historical"], "every delivery says whether it is history or new, what caused it, and which sync it belongs to", "\(runs.prefix(3))")
         func source(_ name: String) async -> [String: Any] {
@@ -251,7 +337,7 @@ struct Check {
 
         print("5. Syncing again sends nothing twice")
         await model.sync()
-        expect(health.served == individual && health.historyServed == historyRead, "no sample was read a second time", "served \(health.served), history \(health.historyServed)")
+        expect(health.served == passed && health.historyServed == historyRead, "no sample was read a second time", "served \(health.served), history \(health.historyServed)")
         rows = await values()
         expect(number(rows, dayA, "steps") == 2000 && number(rows, dayA, "sleep_min") == 450, "the totals on the server did not change")
 
@@ -263,7 +349,7 @@ struct Check {
         await health.deliverInBackground()
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         rows = await values()
-        expect(health.served == individual + 1 && health.historyServed == historyRead, "only the new weigh-in was read", "served \(health.served), history \(health.historyServed)")
+        expect(health.served == passed + 1 && health.historyServed == historyRead, "only the new weigh-in was read", "served \(health.served), history \(health.historyServed)")
         expect(number(rows, dayA, "weight") == 77.6 && number(rows, dayA, "steps") == 2400, "the server has the new weight and step total", "\(String(describing: rows[a]))")
         runs = await deliveries(after: seen)
         expect(!runs.isEmpty && runs.allSatisfy { text($0, "kind") == "live" && text($0, "cause") == "observer" }, "the server knows Apple Health woke the app for it", "\(runs)")
@@ -281,7 +367,7 @@ struct Check {
         func readings(_ status: [String: Any]) -> Int { ((status["archive"] as? [String: Any])?["readings"] as? NSNumber)?.intValue ?? -1 }
         expect(removals(runs) == 2 && readings(after6b) == readings(before6b) - 2, "the server removed the same two readings", "\(runs) \(readings(before6b)) -> \(readings(after6b))")
         expect(number(rows, dayA, "weight") == 78.0, "and the day's weight is the earlier weigh-in again", "\(String(describing: rows[a]))")
-        expect(health.served == individual + 1, "nothing else was read for it", "served \(health.served)")
+        expect(health.served == passed + 1, "nothing else was read for it", "served \(health.served)")
 
         print("6c. An entry removed from the cycle log")
         seen = newest(await deliveries())
@@ -319,6 +405,12 @@ struct Check {
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         rows = await values()
         expect(model.problem == nil && number(rows, dayA, "steps") == 2400 && health.historyServed == historyBefore9, "in the background only what is new is sent, also when Apple Health wakes the app: it gets its answer without waiting for the history", "history \(health.historyServed - historyBefore9)")
+        // By the thirtieth delivery only the HRV readings are left, several of them on their way at
+        // once. One is refused for good while newer and older ones are stored: the sync stops, and
+        // the next one has to go back for the part that is missing.
+        Refusals.refuse(30, with: 500)
+        await model.sync(.backgroundProcessing)
+        expect(Refusals.given == 1 && model.problem == "Refused by the check.", "a delivery the server refuses ends the sync and says why", "\(Refusals.given) \(String(describing: model.problem))")
         await model.sync(.backgroundProcessing)
         UIApplication.shared.applicationState = .active
         rows = await values()
@@ -326,11 +418,11 @@ struct Check {
         // Two samples and the cycle entry were removed from Health in the meantime, and none comes
         // back: one was added and three are gone, so one fewer is read than the first time.
         let cycleAfter9 = await logged("menstrual_cycle")
-        expect(model.problem == nil && health.served == 2 * individual - 1 && cycleAfter9.isEmpty, "the full history is sent again", "served \(health.served)")
+        expect(model.problem == nil && health.historyServed - historyBefore9 >= individual - 2 && cycleAfter9.isEmpty, "the full history is sent again", "served \(health.served)")
         expect(number(rows, dayA, "steps") == 2400 && number(rows, dayA, "sleep_min") == 450 && number(rows, dayA, "weight") == 78.0, "and the server's numbers are unchanged: resending never double counts", "\(String(describing: rows[a]))")
         runs = await deliveries(after: seen)
         got = arrived(runs)
-        expect((got["hrv"] ?? 0) >= 12_000 && got["heart_rate"] == 2 && runs.allSatisfy { size($0) <= 500 }, "in the background a request carries at most 500 records", "\(runs.map(size)) \(got)")
+        expect((got["hrv"] ?? 0) >= 12_000 && got["heart_rate"] == 2 && runs.allSatisfy { size($0) <= 500 }, "all of it arrives, the refused part too, and in the background a request carries at most 500 records", "\(runs.map(size)) \(got)")
 
         print("10. iOS runs out of background time during a sync")
         expect(UIApplication.shared.openTasks.isEmpty, "no background time is held between syncs", "\(UIApplication.shared.openTasks)")
