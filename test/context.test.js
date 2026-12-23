@@ -76,7 +76,7 @@ test('the context never grows past its limit, and cuts the profile where it matt
   assert.ok(c.text.length <= CONTEXT_MAX, String(c.text.length));
   assert.ok(c.text.length > CONTEXT_MAX - 200, 'the room is used');
   assert.equal(c.shortened, true);
-  assert.match(c.text, /The profile is shortened here; get_profile \(or the resource olna:\/\/profile\) has all of it\./);
+  assert.match(c.text, /The profile is shortened here; get_profile \(or the resource olna:\/\/profile\) has all of it, and recall finds every memory\./);
   for (const heading of ['### About me', '### Goals', '### Conditions and medication', '### How I want advice', '### Targets']) assert.ok(c.text.includes(heading), heading);
   assert.ok(c.text.trimEnd().endsWith('.'), 'the last line is whole');
   // Each section keeps a fair share, and a cut ends with an ellipsis.
@@ -331,7 +331,8 @@ test('resources and prompts follow what the caller may read, and say so when ref
         if (allowed) {
           const t = read.result.contents[0].text;
           assert.equal(t.includes(GOAL), uri !== 'olna://briefing/today' && !uri.startsWith('olna://briefing/') && may('profile'), `${areas} ${uri}`);
-          assert.equal(t.includes('Fitbit'), uri === 'olna://context' && may('sources'), `${areas} ${uri} sources`);
+          // A quiet source is named in the context, and in the profile's "From your data".
+          assert.equal(t.includes('Fitbit'), (uri === 'olna://context' || uri === 'olna://profile') && may('sources'), `${areas} ${uri} sources`);
         } else {
           assert.equal(read.error.code, -32602, `${areas} ${uri}`);
           assert.match(read.error.message, /^Not allowed: the user has not let this agent read .+ The user can change what it may read in Olna, under Connections\.$/);

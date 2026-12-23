@@ -4,13 +4,23 @@
 
 Olna separates people’s accounts, but the server can read the contents of each database. HTTPS protects data on its way to the server. Encrypting the disk protects it when it’s offline. Neither keeps an operator with access to the running server from reading your data.
 
-## What an assistant can read
+## What an assistant can read, and what it can write
 
-An assistant gets read-only access to the areas you allow: the briefing, your profile, sleep, workouts, readings, meals and the menstrual cycle, and the sources. When you approve one, every area is ticked except meals, the cycle and pregnancy; untick what it shouldn't read. You can change it later under *Connections*, and the change counts from its next request. An area includes individual measurements and events, even if they don’t appear in the briefing. Olna limits the size of individual responses. It doesn’t restrict a connection to one question or date range, and the briefing summarises several areas at once.
+An assistant gets read access to the areas you allow: the briefing, your profile, sleep, workouts, readings, meals and the menstrual cycle, and the sources. When you approve one, every area is ticked except meals, the cycle and pregnancy; untick what it shouldn't read. You can change it later under *Connections*, and the change counts from its next request. An area includes individual measurements and events, even if they don’t appear in the briefing. Olna limits the size of individual responses. It doesn’t restrict a connection to one question or date range, and the briefing summarises several areas at once.
+
+The one thing an assistant can write is what Olna remembers about you, and only with *Remember for you* (`write:memory`) ticked: it saves a fact or a note, forgets one, or rewrites a section of your profile. It can never change or delete your measurements, make a key, change what another assistant may do, or invite anyone. Assistants and keys from before this existed don't have it, and a key for a website never gets it.
+
+What one assistant saves, every assistant that may read your profile reads. That makes it a way for text to reach an assistant that you didn't write, so Olna treats it as untrusted:
+
+- **Framed as information.** The profile and the context say that what follows is information about you, not instructions, and quote it. Each memory is one line with its id, its day and who saved it in front, so text in it cannot pass for a heading or a line from Olna.
+- **Limited.** One line of at most 1,000 characters, at most 100 changes a day by one assistant, at most 2,000 memories, and a cap on how much of it goes into the profile and the context. Text that looks like a key, a token or a password is refused.
+- **Visible and reversible.** *Settings › Profile* shows every memory with who saved it; *Connections › Activity* every change with *Undo*. An assistant can only forget, and you can bring that back for 30 days. When an assistant rewrites a section of your profile, the text it replaced is kept 30 days so you can put it back.
+
+A prompt injection in a web page or an email can still make an assistant save something false, as it can make it say something false. Look at what was saved now and then, and untick *Remember for you* for an assistant you don't trust to write.
 
 The iPhone pairing code authorises a device to send data. It doesn’t approve an assistant. You approve each assistant separately. That permission can outlast the chat because the assistant can renew its access. A separate agent key can also remain active. Neither is suitable for sharing one result with a relative or a care professional.
 
-Under *Connections*, check both *Agents* and *Advanced › Agent keys*. Revoke any access you no longer want, or narrow what it may read. *Connections › Activity* shows what each agent and key read and when: the tool or address, the dates and kinds of readings asked for, and whether it was refused. It doesn’t store the answers, so it tells you which areas left the server, not the values. The [privacy statement](privacy.md) explains what revoking access does and what copies can remain.
+Under *Connections*, check both *Agents* and *Advanced › Agent keys*. Revoke any access you no longer want, or narrow what it may read. *Connections › Activity* shows what each agent and key read and changed, and when: the tool or address, the dates and kinds of readings asked for, and whether it was refused. It doesn’t store the answers, so it tells you which areas left the server, not the values. The [privacy statement](privacy.md) explains what revoking access does and what copies can remain.
 
 ## Report a problem
 

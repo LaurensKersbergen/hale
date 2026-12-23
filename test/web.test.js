@@ -12,6 +12,7 @@ import { openAccounts } from '../src/accounts.js';
 import { ingest } from '../src/ingest.js';
 import { createSecrets, newKey } from '../src/secrets.js';
 import { demoPayload } from '../scripts/demo.js';
+import { getMemory, remember } from '../src/memory.js';
 
 // These tests drive the real page in a real browser. A machine without Playwright or Chrome
 // skips them, so `npm test` still passes there; the reason is printed.
@@ -48,7 +49,7 @@ async function boot() {
   ingest(db, { samples: hr('Forerunner', 70, 'watch') }, { now, provider: 'garmin' });
   const server = createServer(createApp({ db, auth, secrets: createSecrets({ current: newKey() }) }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { base: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
+  return { base: `http://127.0.0.1:${server.address().port}`, close: () => server.close(), db };
 }
 
 test('the page shows what the server can do', { skip: skip || false }, async (t) => {
@@ -232,6 +233,28 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.press('textarea[name=goals]', 'Tab');
     await page.getByText('Removed', { exact: true }).first().waitFor();
     assert.equal((await (await page.request.get(app.base + '/api/profile')).json()).sections.goals.text, '');
+  });
+
+  await t.test('what agents saved is listed with who saved it, as text, and can be forgotten and brought back', async () => {
+    const coach = { kind: 'agent', ref: 7, name: 'Coach <img src=x onerror="window.injected = 2">' };
+    const fact = remember(app.db, { kind: 'fact', section: 'health', text: 'Knee <b>surgery</b> in 2019' }, { by: coach }).memory;
+    remember(app.db, { kind: 'note', text: 'Felt rested after the long weekend' }, { by: coach });
+    await go('settings/profile');
+    const list = page.locator('#memories');
+    await list.waitFor();
+    assert.equal(await list.locator('li').count(), 2);
+    const first = list.locator('li', { hasText: 'Knee' });
+    assert.equal(await first.locator('.row-name').innerText(), 'Knee <b>surgery</b> in 2019');
+    assert.match(await first.locator('.row-sub').innerText(), /^Fact · Conditions and medication · saved by Coach <img src=x onerror="window.injected = 2">/);
+    assert.deepEqual([await page.evaluate(() => window.injected), await page.locator('main img, main b').count()], [undefined, 0]);
+    await first.getByRole('button', { name: /^Forget/ }).click();
+    await page.locator('#memories-forgotten').waitFor({ state: 'attached' });
+    assert.equal(getMemory(app.db, fact.id).forgotten_at != null, true);
+    await page.getByText(/^Forgotten \(1\)/).click();
+    await page.locator('#memories-forgotten li').getByRole('button', { name: /^Restore/ }).click();
+    await page.locator('#memories-forgotten').waitFor({ state: 'detached' });
+    assert.equal(getMemory(app.db, fact.id).forgotten_at, null);
+    assert.equal(await page.locator('#memories li').count(), 2);
   });
 
   await t.test('keeping and leaving, and the server', async () => {
@@ -740,7 +763,10 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal(await page.title(), 'Olna');
     assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
     const text = await page.locator('main').innerText();
-    assert.match(text, /It cannot: change, add or delete anything/);
+    assert.match(text, /It cannot: change or delete your health data, or connect anything/);
+    // Remembering is a box of its own, ticked for a new agent; the person can untick it.
+    assert.match(text, /It may also\s+Remember for you/);
+    assert.equal(await page.locator('#consent-area-write-memory').isChecked(), true);
     // A box for each area. Meals, the cycle and pregnancy are for the person to tick.
     assert.match(text, /Meals, the menstrual cycle and pregnancy/);
     assert.equal(await page.locator('#consent-area-events').isChecked(), false);
@@ -770,7 +796,7 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     await page.getByRole('button', { name: 'Manage agents' }).click();
     const row = page.locator('#connected-agents .conn');
     assert.equal(await row.locator('.conn-name').innerText(), NAME);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · connected \w+ \d+, \d{4} · last used just now/);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · may remember · connected \w+ \d+, \d{4} · last used just now/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     // What it may read is changed in place, and counts for the token it holds.
     await row.getByRole('button', { name: /^What .* may read$/ }).click();
@@ -778,14 +804,18 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     await access.getByText('It has not read anything yet.').waitFor();
     assert.equal(await access.locator('input[name=events]').isChecked(), false);
     await access.locator('input[name=sleep]').uncheck();
+    // Remembering was ticked when it was approved; taking it away is one box too.
+    assert.equal(await access.locator('input[name="write:memory"]').isChecked(), true);
+    await access.locator('input[name="write:memory"]').uncheck();
     await access.getByRole('button', { name: 'Save' }).click();
     await access.getByText('Saved').waitFor();
     const tools = async () => (await (await read()).json()).result.tools.map((t) => t.name);
     assert.equal((await tools()).includes('get_sleep'), false);
+    assert.equal((await tools()).includes('remember'), false);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     await access.getByRole('button', { name: 'Close' }).click();
     await page.waitForFunction(() => document.querySelectorAll('dialog').length === 1);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources/);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources · connected/);
     // Revoking asks first. Cancel leaves the agent working.
     const asked = page.locator('dialog.is-alert');
     await row.getByRole('button', { name: /^Revoke/ }).click();

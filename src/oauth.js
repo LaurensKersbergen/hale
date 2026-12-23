@@ -7,7 +7,7 @@
 // a new pair, and a refresh token that shows up a second time ends the whole grant.
 import { createHash, randomBytes } from 'node:crypto';
 import { safeEqual, sha256, tidy } from './auth.js';
-import { checkAreas, grantedAreas, scopeOf } from './permissions.js';
+import { checkAreas, checkWrites, grantedAreas, grantedWrites, scopeOf } from './permissions.js';
 
 export const ACCESS_TTL = 3600;
 export const REFRESH_TTL = 60 * 86400;
@@ -252,9 +252,10 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
 
   return {
     // A person approved a client: the grant and its first pair of tokens.
-    //   areas  what the person allowed it to read (permissions.js); null is everything
-    issue({ clientId, clientName, resource, areas = null }, now = Date.now()) {
-      const scope = scopeOf(checkAreas(areas));
+    //   areas   what the person allowed it to read (permissions.js); null is everything
+    //   writes  what the person allowed it to write, such as ["memory"]; nothing by default
+    issue({ clientId, clientName, resource, areas = null, writes = [] }, now = Date.now()) {
+      const scope = scopeOf(checkAreas(areas), checkWrites(writes));
       return db.tx(() => {
         prune(now);
         const id = Number(db.run('INSERT INTO oauth_grants (client_id, client_name, resource, scope, created) VALUES (?, ?, ?, ?, ?)', clientId, clientName, resource, scope, seconds(now)).lastInsertRowid);
@@ -272,7 +273,8 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
       if (!row || row.expires <= seconds(now) || !safeEqual(row.resource, resource)) return null;
       if (!row.last_used || seconds(now) - row.last_used > 60) db.tryRun('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
       const areas = grantedAreas(row.scope);
-      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id, ...(areas ? { areas } : {}) };
+      const writes = grantedWrites(row.scope);
+      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id, ...(areas ? { areas } : {}), ...(writes.length ? { writes } : {}) };
     },
 
     // Trades a refresh token for a new pair. The old one is spent; seeing it again means two
@@ -324,16 +326,21 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
     // never held up by a limit that others filled.
     knowsRefresh: (token) => typeof token === 'string' && REFRESH_RE.test(token) && Boolean(find(token, 'refresh')),
 
-    // areas: null for everything.
+    // areas: null for everything. writes: what it may write, [] for nothing.
     list(now = Date.now()) {
       db.tx(() => prune(now));
-      return db.all('SELECT id, client_name AS name, client_id, created, last_used, scope FROM oauth_grants ORDER BY id').map((row) => ({ ...row, areas: grantedAreas(row.scope) }));
+      return db.all('SELECT id, client_name AS name, client_id, created, last_used, scope FROM oauth_grants ORDER BY id').map((row) => ({ ...row, areas: grantedAreas(row.scope), writes: grantedWrites(row.scope) }));
     },
 
-    // The person changes what an agent may read. It counts from its next request, and the
-    // next token answer says so. True when there is such an agent.
-    limit(id, areas) {
-      return db.run('UPDATE oauth_grants SET scope = ? WHERE id = ?', scopeOf(checkAreas(areas)), id).changes > 0;
+    // The person changes what an agent may read (areas) or write (writes). What is not given
+    // stays as it is. It counts from its next request, and the next token answer says so.
+    // True when there is such an agent.
+    limit(id, areas, writes) {
+      const row = db.get('SELECT scope FROM oauth_grants WHERE id = ?', id);
+      if (!row) return false;
+      const reads = areas === undefined ? grantedAreas(row.scope) : checkAreas(areas);
+      const writing = writes === undefined ? grantedWrites(row.scope) : checkWrites(writes);
+      return db.run('UPDATE oauth_grants SET scope = ? WHERE id = ?', scopeOf(reads, writing), id).changes > 0;
     },
 
     revokeAll() {

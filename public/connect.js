@@ -221,19 +221,26 @@ const KEYS = {
 
 // ------------------------------------------------------- what an agent may read
 
-// A box for each area an agent can read, with its name in plain words. Used on the approval
-// screen and to change what an agent or a key reads later.
-//   areas    [{ area, name, detail, checked }]
-//   onChange called with the ticked areas whenever a box changes
-// Answers { el, value }: value() is the list of ticked areas.
+// A box for each area an agent can read, with its name in plain words, and below those a box
+// for each thing it may write (write: true, such as "write:memory"). Used on the approval
+// screen and to change what an agent or a key may do later.
+//   areas    [{ area, name, detail, checked, write }]
+//   onChange called with the ticked read areas whenever a box changes
+// Answers { el, value, reads, writes }: value() is every ticked box, reads() the read areas,
+// writes() what it may write, without "write:" (["memory"]).
 export function areaChoices(areas, { id = 'area', onChange } = {}) {
-  const boxes = areas.map((a) => h('input', { type: 'checkbox', id: `${id}-${a.area}`, name: a.area, checked: Boolean(a.checked), onchange: () => onChange?.(value()) }));
-  const value = () => boxes.filter((b) => b.checked).map((b) => b.name);
-  const el = h('fieldset', { cls: 'area-choices' },
-    h('legend', { cls: 'field-label' }, 'It may read'),
-    areas.map((a, i) => h('label', { cls: 'check', for: boxes[i].id }, boxes[i], h('span', { cls: 'area-choice' }, h('strong', {}, a.name), h('span', { cls: 'hint' }, a.detail)))),
+  const boxes = areas.map((a) => h('input', { type: 'checkbox', id: `${id}-${a.area.replace(':', '-')}`, name: a.area, checked: Boolean(a.checked), onchange: () => onChange?.(reads()) }));
+  const ticked = (write) => boxes.filter((b, i) => b.checked && Boolean(areas[i].write) === write).map((b) => b.name);
+  const reads = () => ticked(false);
+  const writes = () => ticked(true).map((name) => name.replace(/^write:/, ''));
+  const value = () => [...reads(), ...ticked(true)];
+  const choice = (i) => h('label', { cls: 'check', for: boxes[i].id }, boxes[i], h('span', { cls: 'area-choice' }, h('strong', {}, areas[i].name), h('span', { cls: 'hint' }, areas[i].detail)));
+  const indexes = (write) => areas.map((a, i) => (Boolean(a.write) === write ? i : -1)).filter((i) => i >= 0);
+  const el = h('div', { cls: 'stack' },
+    h('fieldset', { cls: 'area-choices' }, h('legend', { cls: 'field-label' }, 'It may read'), indexes(false).map(choice)),
+    indexes(true).length > 0 && h('fieldset', { cls: 'area-choices' }, h('legend', { cls: 'field-label' }, 'It may also'), indexes(true).map(choice)),
   );
-  return { el, value };
+  return { el, value, reads, writes };
 }
 
 // "sleep, workouts and readings", or "everything".
@@ -244,18 +251,31 @@ function readsText(list) {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-// One line of the activity log: what was read, by whom and when, and whether it was refused.
+// One line of the activity log: what was read or changed, by whom and when, and whether it was
+// refused. A change an agent made has an Undo button.
 const HOW = { mcp: 'MCP', rest: 'API', link: 'text link' };
 function activityRow(e, { withName = true } = {}) {
-  const area = (state.status.areas || []).find((a) => a.area === e.area)?.name;
-  const outcome = e.outcome === 'refused' ? 'Refused' : e.outcome === 'error' ? 'Failed' : bytes(e.bytes);
+  const area = e.write ? 'Changed what it remembers' : (state.status.areas || []).find((a) => a.area === e.area)?.name;
+  const outcome = e.outcome === 'refused' ? 'Refused' : e.outcome === 'error' ? 'Failed' : e.write ? (e.undone ? 'Undone' : 'Changed') : bytes(e.bytes);
   const how = e.how === 'link' ? HOW.link : `${HOW[e.how] ?? e.how} ${e.what}`;
+  const undo = e.write && !e.undone && e.outcome === 'ok' && h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': `Undo: ${e.summary || e.what}` }, 'Undo');
+  if (undo) {
+    undo.addEventListener('click', () => busy(undo, async () => {
+      try {
+        const { done } = await api(`/api/activity/${e.id}/undo`, { method: 'POST', body: {} });
+        toast(done);
+        undo.replaceWith(h('span', { cls: 'row-sub' }, 'Undone'));
+      } catch (err) {
+        toast(err.message, { error: true });
+      }
+    }));
+  }
   return h('li', { cls: 'row' },
     h('div', { cls: 'row-main' },
       rowName(area ?? e.what),
       rowSub([withName && e.who.name, e.summary, how, ago(e.at)].filter(Boolean).join(' · ')),
     ),
-    h('span', { cls: e.outcome === 'ok' ? 'row-sub' : 'badge is-warn' }, e.outcome !== 'ok' && h('span', { cls: 'badge-mark', 'aria-hidden': 'true' }), outcome),
+    undo || h('span', { cls: e.outcome === 'ok' ? 'row-sub' : 'badge is-warn' }, e.outcome !== 'ok' && h('span', { cls: 'badge-mark', 'aria-hidden': 'true' }), outcome),
   );
 }
 
@@ -270,7 +290,7 @@ function activityList(who = null, { withName = !who } = {}) {
 }
 
 export function openActivity() {
-  openDialog('Activity', h('div', { cls: 'stack' }, h('p', { cls: 'hint' }, 'What agents and keys read, newest first. Olna keeps this for 400 days. It shows what was asked for, never the answer.'), activityList()));
+  openDialog('Activity', h('div', { cls: 'stack' }, h('p', { cls: 'hint' }, 'What agents and keys read and changed, newest first. Olna keeps this for 400 days. It shows what was asked for, never the answer. What an agent saved can be undone here.'), activityList()));
 }
 
 // What one agent or key may read, and what it read lately. A key made for a website keeps its
@@ -285,7 +305,9 @@ function openAccess(item, kind, redraw) {
   if (item.limited_to) {
     part = h('p', {}, `Made for a website: it reads ${item.limited_to.join(', ')} through the API, and nothing else. Change the list with `, h('code', {}, `node hale allow ${id} <list>`), '.');
   } else {
-    const choices = areaChoices((state.status.areas || []).map((a) => ({ ...a, checked: item.areas == null || item.areas.includes(a.area) })), {
+    // What it may write is a box of its own below the areas, unticked unless it was allowed.
+    const writes = (state.status.writes || []).map((w) => ({ ...w, checked: (item.writes || []).includes(w.area.replace(/^write:/, '')) }));
+    const choices = areaChoices([...(state.status.areas || []).map((a) => ({ ...a, checked: item.areas == null || item.areas.includes(a.area) })), ...writes], {
       id: `access-${id}`,
       onChange: (list) => {
         save.disabled = list.length === 0;
@@ -297,7 +319,8 @@ function openAccess(item, kind, redraw) {
       e.preventDefault();
       busy(save, async () => {
         try {
-          await api(kind === 'agent' ? `/api/oauth/grants/${item.id}` : `/api/tokens/${item.id}`, { method: 'PUT', body: { areas: choices.value() } });
+          const writing = choices.writes();
+          await api(kind === 'agent' ? `/api/oauth/grants/${item.id}` : `/api/tokens/${item.id}`, { method: 'PUT', body: { areas: choices.reads(), writes: writing.length ? writing : 'none' } });
           flash(note, 'Saved');
           await redraw();
         } catch (err) {
@@ -333,10 +356,11 @@ function accessRow(name, meta, revoke, redraw, manage = null) {
   return h('li', { cls: 'row conn' }, h('div', { cls: 'row-main conn-main' }, h('div', { cls: 'row-name conn-name' }, name), h('div', { cls: 'row-sub conn-meta' }, meta)), access, button);
 }
 // A read key made for a website (node hale read-key) says what it is limited to.
-const canDo = (t) => (t.scope === 'write' ? 'Can only send data' : t.limited_to ? `Can only read ${t.limited_to.join(', ')}` : `Can read ${readsText(t.areas)}`);
+const remembers = (x) => ((x.writes || []).length ? ' · may remember' : '');
+const canDo = (t) => (t.scope === 'write' ? 'Can only send data' : t.limited_to ? `Can only read ${t.limited_to.join(', ')}` : `Can read ${readsText(t.areas)}${remembers(t)}`);
 const tokenRow = (t, redraw) => accessRow(t.name, `${canDo(t)} · ${t.last_used ? `active ${ago(t.last_used)}` : 'not used yet'}`, () => api(`/api/tokens/${t.id}`, { method: 'DELETE' }), redraw, t.scope === 'read' ? () => openAccess(t, 'key', redraw) : null);
 // Agents that signed in: the name the app gave, what it may read, when it connected, when it last read.
-const agentRow = (a, redraw) => accessRow(a.name, `Can read ${readsText(a.areas)} · connected ${dateText(a.created)} · ${a.last_used ? `last used ${ago(a.last_used)}` : 'not used yet'}`, () => api(`/api/oauth/grants/${a.id}`, { method: 'DELETE' }), redraw, () => openAccess(a, 'agent', redraw));
+const agentRow = (a, redraw) => accessRow(a.name, `Can read ${readsText(a.areas)}${remembers(a)} · connected ${dateText(a.created)} · ${a.last_used ? `last used ${ago(a.last_used)}` : 'not used yet'}`, () => api(`/api/oauth/grants/${a.id}`, { method: 'DELETE' }), redraw, () => openAccess(a, 'agent', redraw));
 
 // A sheet whose list is drawn again after something in it changes. Closing it redraws the page.
 function listSheet(title, draw, actions) {
@@ -459,7 +483,7 @@ export function renderConnections() {
         agents.length ? `${plural(agents.length, 'agent')} · ${newest(agents, 'last_used') ? `last used ${ago(newest(agents, 'last_used'))}` : 'not used yet'}` : 'None connected',
         agents.length ? act('Manage', 'Manage agents', openAgents) : act('Connect', 'Connect agent', openConnectAgent)),
       fitbit.row,
-      item('activity', 'Activity', 'What agents and keys read, and when', act('Show', 'Show activity', openActivity)),
+      item('activity', 'Activity', 'What agents and keys read and changed, and when', act('Show', 'Show activity', openActivity)),
     ),
     fitbit.note,
     h('details', { cls: 'more', id: 'advanced', open: advancedOpen, ontoggle: (e) => (advancedOpen = e.target.open) },
