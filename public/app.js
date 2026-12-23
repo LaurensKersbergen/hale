@@ -15,6 +15,10 @@ let cleanup = null;
 // Things a page starts (timers, observers) and must stop when it is drawn again.
 const cleanups = [];
 let lastSnapshot = '';
+// What the server said the last time everything was loaded because something had changed, and
+// when everything was last loaded.
+let lastRevision = null;
+let loadedAt = 0;
 // Today moves into place once, the first time it is shown.
 let todaySeen = false;
 
@@ -30,6 +34,7 @@ async function load() {
     api('/api/health').catch(() => null),
     api('/api/me').catch(() => null),
   ]);
+  loadedAt = Date.now();
   Object.assign(state, { status, briefing, health, me, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
   // Uptime and memory change all the time, so only what a person would act on is compared.
   return JSON.stringify([status, briefing.pillars, briefing.focus, briefing.stale, health?.problems, health?.providers]);
@@ -727,9 +732,31 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   void document.body.offsetHeight;
   requestAnimationFrame(() => requestAnimationFrame(() => doc.classList.remove('no-transitions')));
 });
-setInterval(() => {
-  if (state.status && document.visibilityState === 'visible' && root.querySelector('.shell')) refresh().catch(() => {});
-}, 20000);
+// An open page keeps up with what arrives. It asks one small question, and loads again only
+// when something changed. What changes as time passes, such as a source that has gone quiet or
+// a disk that fills up, is not in that answer, so everything is loaded now and then anyway.
+const LOOK_EVERY = 20_000;
+const LOAD_ANYWAY = 5 * 60_000;
+let looking = false;
+async function look() {
+  if (looking || !state.status || document.visibilityState !== 'visible' || !root.querySelector('.shell')) return;
+  looking = true;
+  try {
+    // Asked before loading: what arrives in between is then seen the next time. No answer is
+    // treated as a change, so loading finds out what is wrong.
+    const revision = (await api('/api/changes').catch(() => null))?.revision ?? null;
+    if (revision !== null && revision === lastRevision && Date.now() - loadedAt < LOAD_ANYWAY) return;
+    await refresh();
+    lastRevision = revision;
+  } catch {
+    // The next look tries again.
+  } finally {
+    looking = false;
+  }
+}
+setInterval(look, LOOK_EVERY);
+// Someone who comes back to the page does not wait for the next look.
+document.addEventListener('visibilitychange', look);
 
 installShortcuts({
   menu: openMenu,

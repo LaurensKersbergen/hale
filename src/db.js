@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,6 +22,15 @@ CREATE TABLE IF NOT EXISTS samples (
   PRIMARY KEY (metric, start, end, source, provider)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
+
+-- How many readings there are of each kind from each source (counts.js), so that nobody has
+-- to read the whole archive to know.
+CREATE TABLE IF NOT EXISTS reading_counts (
+  metric    TEXT NOT NULL,
+  source_id INTEGER NOT NULL,
+  n         INTEGER NOT NULL,
+  PRIMARY KEY (metric, source_id)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS workouts (
   start    INTEGER NOT NULL,
@@ -218,7 +227,7 @@ CREATE INDEX IF NOT EXISTS oauth_tokens_grant ON oauth_tokens (grant_id);
 export const SCHEMA_VERSION = 4;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
-export const DATA_TABLES = ['samples', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
+export const DATA_TABLES = ['samples', 'reading_counts', 'workouts', 'daily', 'frozen_daily', 'events', 'provider_daily', 'provider_scores', 'sync_runs', 'raw', 'sources'];
 
 // The readings a day value is made from, as SQL over the name of the day value: the sleep
 // values come from sleep, the active minutes from heart rate, the others from their own metric.
@@ -417,7 +426,25 @@ function prepare(db) {
   );
   for (const t of KNOWN_TYPES) seed.run(t.code, t.unit, t.agg, t.category);
   db.prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(SCHEMA_VERSION));
-  db.exec(`PRAGMA user_version = ${PREPARED()}`);
+  countReadings(db);
+}
+
+// Counts the readings from the readings themselves, and marks the database as prepared by
+// this version. In one transaction: a send that comes in meanwhile, through another process,
+// is counted here or adds itself afterwards, never both.
+function countReadings(db) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Another process that opened the same file has done it already.
+    if (db.prepare('PRAGMA user_version').get().user_version !== PREPARED()) {
+      db.exec('DELETE FROM reading_counts; INSERT INTO reading_counts (metric, source_id, n) SELECT metric, source_id, COUNT(*) FROM samples GROUP BY metric, source_id;');
+      db.exec(`PRAGMA user_version = ${PREPARED()}`);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 export function openDb(path) {
@@ -453,6 +480,8 @@ export function openDb(path) {
   if (copiedTo) setSetting(UPGRADED_AT, Math.floor(Date.now() / 1000));
   // A copy from an upgrade long ago goes whenever the database is opened.
   else if (existed) removeUpgradeCopy(path, { upgradedAt: getSetting(UPGRADED_AT, null) });
+
+  const opened = randomUUID();
 
   // --- the write-ahead log after a removal -------------------------------------------------
   // What is removed is overwritten in the file, but the write-ahead log next to it can still
@@ -511,6 +540,10 @@ export function openDb(path) {
     },
     getSetting,
     setSetting,
+    // A text that is another one after anything was written to this database: through this
+    // connection (total_changes) or another one, such as a process that stores sends
+    // (data_version). Neither reads a row. After opening the file again it is always another.
+    revision: () => `${opened}.${prep('PRAGMA data_version').get().data_version}.${prep('SELECT total_changes() AS n').get().n}`,
     // Call this after anything is removed: it empties the write-ahead log, so the removed
     // rows are in no file any more. True when that is done. While a download still reads,
     // it tries again until the reader is finished, for at most giveUpMs; after that it

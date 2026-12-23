@@ -848,3 +848,54 @@ test('consent for health data comes first: before the page, and before an agent 
 
   await t.test('the page asked the server for nothing it refuses', () => assert.deepEqual(failed, []));
 });
+
+test('an open page asks what changed, and loads again only when something did', { skip: skip || false }, async (t) => {
+  const db = openDb(':memory:');
+  const auth = createAuth(db, KEY);
+  const steps = (value) => ingest(db, { samples: [{ metric: 'steps', start: Math.floor(Date.now() / 1000) - 60, end: Math.floor(Date.now() / 1000) - 30, value, source: 'Watch' }] });
+  steps(100);
+  const server = createServer(createApp({ db, auth }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  // The page's own clock, so that twenty seconds pass at once.
+  await page.clock.install();
+  await page.goto(`${base}/#key=${KEY}`);
+  await page.waitForSelector('.shell');
+  let asked = [];
+  page.on('requestfinished', (r) => asked.push(new URL(r.url()).pathname));
+  // What the page asks for when this much time passes.
+  const during = async (ms) => {
+    asked = [];
+    const answered = page.waitForResponse('**/api/changes');
+    await page.clock.fastForward(ms);
+    await answered;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(150);
+    return [...asked].sort();
+  };
+  const everything = ['/api/briefing', '/api/changes', '/api/health', '/api/me', '/api/metrics', '/api/status', '/api/workouts'];
+
+  assert.deepEqual(await during(20_000), everything, 'the first look has nothing to compare with');
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  steps(4321);
+  assert.deepEqual(await during(20_000), everything);
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  // What only time changes is seen as well.
+  assert.deepEqual(await during(5 * 60_000), everything);
+  // No answer to the question is a reason to look.
+  await page.route('**/api/changes', (route) => route.fulfill({ status: 500, json: {} }));
+  assert.deepEqual(await during(20_000), everything);
+  await page.unroute('**/api/changes');
+  // Coming back to the page looks at once.
+  asked = [];
+  const answered = page.waitForResponse('**/api/changes');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await answered;
+});

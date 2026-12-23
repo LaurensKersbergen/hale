@@ -4,6 +4,9 @@ What you can do with each version of Olna, newest first. The history of the repo
 
 ## Unreleased
 
+- *Today* and *Data* open at once in a large archive. With three million readings the page kept the server busy for nearly five seconds every time it looked for something new, and nobody else got an answer meanwhile; now that takes a few milliseconds. The first start of this version counts your readings once, about a second for every million.
+- The page opens faster on a slow connection: a first visit takes about a third less time, and coming back loads 17 KB where it was 301. Files and answers go over the line compressed, for apps and assistants too, and a file your browser already has is not sent again.
+- An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.
 - *Connect agent* has *Steps for your app*: choose Claude, ChatGPT, Claude Code, Codex, Cursor, VS Code, Gemini CLI or one of ten others, and the page shows what to do, with your address already in the command or config. Cursor, VS Code, LM Studio and Goose have a button that adds Olna in one click. The MCP address is still the first thing on the screen.
 - When your server has no public HTTPS address, the page says which apps can still reach it (those on your computer) and which need [Make it reachable](README.md#make-it-reachable) first.
 - `node hale connect` lists the apps, and `node hale connect cursor` (or any other) prints the steps, command, config or one-click link for this server. `--json` gives the same to a script. `node hale connect fitbit` still connects Fitbit.
