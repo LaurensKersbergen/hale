@@ -2,9 +2,10 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Unreleased
+## 3.2
 
-- A website or an app that shows a few kinds of data can have a read key for just those: `node hale read-key Website sleep,workouts,hrv,resting_hr`. It reads them through `/api/metrics`, `/api/sleep` and `/api/workouts` and gets `403` everywhere else, MCP and the briefing included. *Connections* shows what each such key may read.
+- A website or an app that shows a few kinds of data can have a read key for just those: `node hale read-key Website sleep,workouts,hrv,resting_hr`. It reads them through `/api/metrics`, `/api/sleep` and `/api/workouts` and gets `403` everywhere else, MCP and the briefing included. *Connections* shows what each such key may read, and `node hale status` lists it under Readers.
+- Sign-in, joining and pairing each ask one thing. Sign in is one field; joining with a code, a lost key and where the owner key is kept are behind *No key?*. An invitation link asks only for a name. Pairing leads with the code, with help one tap away.
 
 ## 3.1
 
