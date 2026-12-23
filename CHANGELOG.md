@@ -9,6 +9,19 @@ What you can do with each version of Olna, newest first. The history of the repo
 - The server stores a large send about 1.7 times as fast. An open database can use up to 32 MB of memory for it, where it was 2 MB.
 - A send to `/ingest` may be gzipped, from any source: see the [data model](docs/data-model.md). Update the server and the app in either order: an app sends plain JSON to a server that does not say it takes gzip.
 
+## 3.4
+
+- *Data* has one chart for each kind of reading, with the range that is usual for you behind it, or your average. Steps and other day totals are bars; heart rate, HRV and weight are lines. Point at a day, drag, or use the arrow keys to read it.
+- Sleep has a chart: when you fell asleep and woke up, each night. It used to show an error.
+- *Today* is quieter: each pillar is a number with your target and its last month, and opens its chart. The tags such as "Needs attention" are gone; *Focus* says what to do. Recovery shows your resting heart rate when that is what moved.
+- The list of values under a chart is now there for screen readers only.
+- Tiles, buttons and dialogs have a new look and move more smoothly, in light and dark. With reduced motion on, nothing moves.
+
+## 3.3.1
+
+- Heart rates in the workouts an assistant reads are whole beats, and distance and energy have at most one decimal, also when a watch sends a dozen.
+- `get_sources` lists each device once, with the hardware seen under its name and the last to deliver first. The Health app gives the same watch a new id now and then, and each used to be listed. *Sources*, `/api/sources` and `node hale sources` still show them all.
+
 ## 3.3
 
 For an assistant that reads your data over MCP:

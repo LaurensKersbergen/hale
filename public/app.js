@@ -1,6 +1,8 @@
-import { api, state, hooks, refresh, num, signed, hm, plural, shiftDay, ago, metricName, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
-import { h, icon, kbd, MOD, busy, copyButton, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
+import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, metricName, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
+import { h, icon, kbd, MOD, busy, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
 import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent } from './connect.js';
+import { spark } from './chart.js';
+import { DAY } from './trend.js';
 import { renderData, renderSources } from './views.js';
 import { renderSettings, settingsPages } from './settings.js';
 
@@ -22,7 +24,7 @@ async function load() {
   const [status, briefing, series, workouts, health, me] = await Promise.all([
     api('/api/status'),
     api('/api/briefing'),
-    api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,resting_hr'),
+    api('/api/metrics?days=90&metrics=sleep_min,steps,exercise_min,vo2max,hrv,hrv_rmssd,resting_hr'),
     api('/api/workouts?days=7'),
     // The page works without it, so a failing health check must not lock anyone out.
     api('/api/health').catch(() => null),
@@ -41,6 +43,12 @@ function route() {
   return PAGES.includes(page) ? { page, part: part || null } : { page: 'today', part: null };
 }
 const go = (hash) => (location.hash === hash ? render(true) : (location.hash = hash));
+// A page opened with a key or from the command menu is there at once: nothing moves into place.
+let still = false;
+const goStill = (hash) => {
+  still = true;
+  go(hash);
+};
 
 // ------------------------------------------------- the papers, and consent
 
@@ -417,83 +425,67 @@ function renderOnboarding() {
 
 // ------------------------------------------------------------------ today
 
-function sparkline(values) {
-  if (values.length < 2) return h('span', { cls: 'spark' });
-  const w = 120;
-  const ht = 32;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, ht - 3 - ((v - min) / span) * (ht - 6)]);
-  return h('svg', { cls: 'spark', viewBox: `0 0 ${w} ${ht}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
-    h('polyline', { points: pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ') }),
-  );
+// The last seven days as blocks: a day that counted has the colour.
+function weekBlocks() {
+  const end = state.briefing.date;
+  return h('span', { cls: 'spark week', 'aria-hidden': 'true' }, [-6, -5, -4, -3, -2, -1, 0].map((n) => {
+    const day = shiftDay(end, n);
+    return h('span', { cls: state.strengthDays.has(day) ? 'is-on' : '' }, h('i', {}), new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { weekday: 'narrow' }));
+  }));
 }
 
-function weekDots() {
-  const today = state.briefing.date;
-  return h('span', { cls: 'spark dots', 'aria-hidden': 'true' }, [-6, -5, -4, -3, -2, -1, 0].map((n) => h('i', { cls: state.strengthDays.has(shiftDay(today, n)) ? 'is-on' : '' })));
-}
+const pointsOf = (metric) => state.series.filter((r) => r[metric] != null).map((r) => ({ t: Date.parse(`${r.day}T00:00:00Z`), v: r[metric] }));
+// The last month as a line.
+const monthOf = (points) => {
+  const since = Date.parse(`${state.briefing.date}T00:00:00Z`) - 29 * DAY;
+  return spark(points.filter((p) => p.t >= since));
+};
 
-const seriesOf = (metric, last = 30) => state.series.map((r) => r[metric]).filter((v) => v != null).slice(-last);
-
-// Aerobic work is judged per week, so its trend line is a rolling 7-day total rather than spiky single days.
-function rollingWeek(metric, last = 30) {
-  const byDay = new Map(state.series.filter((r) => r[metric] != null).map((r) => [r.day, r[metric]]));
-  const first = [...byDay.keys()].sort()[0];
+// Aerobic work is judged per week, so its line is a rolling 7-day total rather than spiky single days.
+function rollingWeek(metric) {
+  const byDay = new Map(pointsOf(metric).map((p) => [p.t, p.v]));
+  const first = Math.min(...byDay.keys());
+  const end = Date.parse(`${state.briefing.date}T00:00:00Z`);
   const out = [];
-  for (let n = -(last - 1); n <= 0; n++) {
-    const day = shiftDay(state.briefing.date, n);
-    if (!first || shiftDay(day, -6) < first) continue;
-    let sum = 0;
-    for (let k = -6; k <= 0; k++) sum += byDay.get(shiftDay(day, k)) ?? 0;
-    out.push(sum);
-  }
+  for (let t = first + 6 * DAY; t <= end; t += DAY) out.push({ t, v: [0, 1, 2, 3, 4, 5, 6].reduce((sum, n) => sum + (byDay.get(t - n * DAY) ?? 0), 0) });
   return out;
 }
 
-const nightLabel = (day) =>
-  day === state.briefing.date ? 'Last night' : `Night of ${new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+// Recovery is judged on two measures. The tile shows HRV, or resting heart rate when that is what
+// moved: the number, the line and the chart behind it are always of the same one.
+const step = (moved, some, much) => (moved >= much ? 2 : moved >= some ? 1 : 0);
+const recoveryBy = (f) =>
+  f.hrv_7d_ms == null || step(f.resting_hr_delta ?? 0, 3, 6) > step(-(f.hrv_change_pct ?? 0), 10, 20) ? 'resting_hr' : f.hrv_kind === 'rmssd' ? 'hrv_rmssd' : 'hrv';
 
+// One tile, one number, one chart.
 const PILLARS = {
   sleep: {
-    value: (f) => [hm(f.avg_7d_min), 'avg per night'],
-    sub: (f) => [`${nightLabel(f.last_night_date)} ${hm(f.last_night_min)}`, f.bedtime_avg && `bedtime ${f.bedtime_avg}${f.bedtime_sd_min != null ? ` ± ${f.bedtime_sd_min} min` : ''}`],
-    chart: () => sparkline(seriesOf('sleep_min')),
+    to: () => 'sleep',
+    value: (f, goal) => [hm(f.avg_7d_min), `of ${num(goal.sleep_hours, goal.sleep_hours % 1 ? 1 : 0)}h a night`],
+    chart: () => monthOf(pointsOf('sleep_min')),
   },
   cardio: {
-    value: (f) =>
-      f.exercise_min_7d != null ? [num(f.exercise_min_7d), 'min in 7 days']
-      : f.steps_avg_7d != null ? [num(f.steps_avg_7d), 'steps per day']
-      : f.steps_today != null ? [num(f.steps_today), 'steps today']
+    to: (f) => (f.exercise_min_7d != null ? 'exercise_min' : f.steps_avg_7d != null || f.steps_today != null ? 'steps' : 'vo2max'),
+    value: (f, goal) =>
+      f.exercise_min_7d != null ? [num(f.exercise_min_7d), `of ${num(goal.aerobic_min_week)} min a week`]
+      : f.steps_avg_7d != null ? [num(f.steps_avg_7d), `of ${num(goal.steps)} steps a day`]
+      : f.steps_today != null ? [num(f.steps_today), `of ${num(goal.steps)} steps today`]
       : [num(f.vo2max, 1), metricName('vo2max')],
-    sub: (f) => {
-      const steps = f.steps_avg_7d != null ? `${num(f.steps_avg_7d)} steps a day` : f.steps_today != null && `${num(f.steps_today)} steps today`;
-      const fitness = f.vo2max != null && `${metricName('vo2max')} ${num(f.vo2max, 1)}`;
-      if (f.exercise_min_7d != null) return [steps, fitness];
-      if (steps) return [fitness];
-      return [f.vo2max_change_pct != null ? `${signed(f.vo2max_change_pct, 1)}% vs 2–5 months ago` : 'Trend needs more history'];
+    chart: (f) => {
+      const by = PILLARS.cardio.to(f);
+      return monthOf(by === 'exercise_min' ? rollingWeek(by) : pointsOf(by));
     },
-    chart: () => (seriesOf('exercise_min').length > 1 ? sparkline(rollingWeek('exercise_min')) : sparkline(seriesOf('steps'))),
   },
   strength: {
-    value: (f) => [String(f.last_7d_days), f.last_7d_days === 1 ? 'day in 7 days' : 'days in 7 days'],
-    sub: (f) => [f.days_since_last == null ? 'No session on record' : f.days_since_last === 0 ? 'Trained today' : `Last session ${plural(f.days_since_last, 'day')} ago`],
-    chart: () => weekDots(),
+    value: (f, goal) => [String(f.last_7d_days), `of ${plural(goal.strength_days_week, 'day')} a week`],
+    chart: () => weekBlocks(),
   },
   recovery: {
-    value: (f) => (f.hrv_7d_ms != null ? [num(f.hrv_7d_ms), `ms ${metricName('hrv')}`] : [num(f.resting_hr_7d), 'bpm resting']),
-    sub: (f) => [
-      f.hrv_change_pct != null ? `${signed(f.hrv_change_pct)}% vs your baseline` : f.hrv_7d_ms != null && 'Baseline needs 14 days',
-      f.hrv_7d_ms != null && f.resting_hr_7d != null && `resting heart rate ${f.resting_hr_7d}${f.resting_hr_delta != null ? ` (${signed(Math.round(f.resting_hr_delta))})` : ''}`,
-    ],
-    chart: () => sparkline(seriesOf(seriesOf('hrv').length > 1 ? 'hrv' : 'resting_hr')),
+    to: recoveryBy,
+    value: (f) => (recoveryBy(f) === 'resting_hr' ? [num(f.resting_hr_7d), 'bpm resting'] : [num(f.hrv_7d_ms), `ms ${metricName('hrv')}`]),
+    chart: (f) => monthOf(pointsOf(recoveryBy(f))),
   },
 };
-
-const STATUS_LABEL = { on_track: 'On track', attention: 'Needs attention', off_track: 'Off track', info: 'No target', no_data: 'No data yet' };
-// A status is a mark and a word. The mark differs by shape, so colour is never the only cue.
-const statusMark = (status) => h('span', { cls: `status ${status}` }, h('span', { cls: 'status-dot', 'aria-hidden': 'true' }), STATUS_LABEL[status]);
 
 // What needs attention: what the server's health check found, and an address that is public
 // but not protected. Shown on Today; every other page shows a dot on the Today tab.
@@ -555,12 +547,12 @@ function renderToday() {
   const cells = b.pillars.map((p) => {
     const def = PILLARS[p.id];
     const live = p.status !== 'no_data' && p.facts;
-    const [value, unit] = live ? def.value(p.facts) : ['–', ''];
-    return h('li', { cls: `pillar ${p.status}` },
-      h('div', { cls: 'pillar-top' }, h('span', { cls: 'pillar-name' }, p.name), statusMark(p.status)),
+    const [value, unit] = live ? def.value(p.facts, b.targets) : ['–', 'No data yet'];
+    const to = live && def.to?.(p.facts);
+    return h('li', { cls: `pillar is-${p.id}` },
+      to ? h('a', { cls: 'pillar-name', href: `#/data/${to}` }, p.name, icon('chevron', 14)) : h('span', { cls: 'pillar-name' }, p.name),
       h('div', { cls: 'pillar-value' }, h('strong', {}, value), h('span', {}, unit)),
-      live ? def.chart() : h('span', { cls: 'spark' }),
-      h('div', { cls: 'pillar-sub' }, live ? def.sub(p.facts).filter(Boolean).join(' · ') : 'No recent measurements'),
+      live ? def.chart(p.facts) : h('span', { cls: 'spark' }),
     );
   });
 
@@ -607,7 +599,7 @@ function openShortcuts() {
 }
 
 function openMenu() {
-  const to = (hash) => () => go(hash);
+  const to = (hash) => () => goStill(hash);
   openCommandMenu([
     ...NAV.map(([id, label, glyph, key]) => ({ group: 'Go to', label, icon: glyph, keys: ['G', key.toUpperCase()], run: to(hashOf(id)) })),
     { group: 'Go to', label: 'Sources: deliveries', icon: 'sources', run: to('#/sources/deliveries'), words: 'log runs' },
@@ -624,6 +616,7 @@ function openMenu() {
 
 // entering: the person asked for this page (a link, a key), so it may move into place. A
 // redraw because data changed does not move.
+let lastPage = null;
 function render(entering = false) {
   if (askingConsent) return;
   cleanup?.();
@@ -642,8 +635,9 @@ function render(entering = false) {
       h('span', { cls: 'nav-label' }, label),
       id === 'today' && needs && current !== 'today' && h('span', { cls: 'visually-hidden' }, ', needs attention'),
     );
-  const body = current === 'data' ? renderData() : current === 'sources' ? renderSources(part) : current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings(part) : renderToday();
-  if (entering) body.classList.add('is-entering');
+  const body = current === 'data' ? renderData(part) : current === 'sources' ? renderSources(part) : current === 'connections' ? renderConnections() : current === 'settings' ? renderSettings(part) : renderToday();
+  // Between two parts of one page only the part moves; what is around it stays where it is.
+  if (entering && !still) body.classList.add(current === lastPage ? 'is-part' : 'is-entering');
   root.replaceChildren(
     h('div', { cls: 'shell' },
       h('button', { cls: 'btn skip-link', type: 'button', onclick: () => root.querySelector('main')?.focus() }, 'Skip to content'),
@@ -657,6 +651,9 @@ function render(entering = false) {
       h('nav', { cls: 'tabbar', 'aria-label': 'Main' }, NAV.map((item) => link('tab', item))),
     ),
   );
+  slideMarks(still);
+  lastPage = current;
+  still = false;
   // Not a stop for the Tab key, but a place focus can be sent to.
   root.querySelector('main')?.setAttribute('tabindex', '-1');
 }
@@ -737,7 +734,7 @@ setInterval(() => {
 installShortcuts({
   menu: openMenu,
   help: openShortcuts,
-  go: Object.fromEntries(NAV.map(([id, , , key]) => [key, () => go(hashOf(id))])),
+  go: Object.fromEntries(NAV.map(([id, , , key]) => [key, () => goStill(hashOf(id))])),
   // Only where there is a page to move around in: not while signing in or in a flow.
   ready: () => Boolean(root.querySelector('.shell')),
 });

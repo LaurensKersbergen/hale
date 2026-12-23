@@ -268,3 +268,39 @@ test('another website cannot use the session of the browser, an assistant with a
     server.close();
   }
 });
+
+test('a heart rate a watch sent with a dozen decimals is shown in whole beats', () => {
+  const db = openDb(':memory:');
+  send(db, {
+    workouts: [
+      { type: 'Running', start: at(2, '07:00'), end: at(2, '08:00'), id: 'a', avg_hr: 168.23661486006625, max_hr: 181.7, distance_m: 7100.123456, energy_kcal: 412.98765 },
+      { type: 'Running', start: at(1, '07:00'), end: at(1, '08:00'), id: 'b', avg_hr: 168.4 },
+      { type: 'Yoga', start: at(1, '09:00'), end: at(1, '09:30'), id: 'c' },
+    ],
+  }, 'iPhone');
+  const summary = ok(db, 'get_workouts', { days: 7, summary: true });
+  assert.match(summary, /\nRunning,no,2,120,7100\.1,413,60,168\n/);
+  assert.match(summary, /\nYoga,no,1,30,,,30,\n/);
+  // The hardest session is still the one that was hardest before rounding.
+  assert.match(summary, new RegExp(`Highest average heart rate: 168 bpm, Running on ${day(1)}\\.`));
+  assert.match(ok(db, 'get_workouts', { days: 7, details: true }), /,413,7100\.1,168,182,,/);
+});
+
+test('a device is listed once, however many times the Health app renamed it inside', () => {
+  const db = openDb(':memory:');
+  const seen = (ago, name, device_type, model, app) =>
+    db.run('INSERT INTO sources (provider, name, device_type, device_model, app_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)', 'iPhone', name, device_type, model, app, NOW - ago, NOW - ago);
+  seen(900, 'Watch of Sam', 'watch', 'Watch2,7', 'health.1');
+  seen(800, 'Watch of Sam', 'watch', 'Watch2,7', 'health.2');
+  seen(60, 'Watch\u00a0of Sam', 'watch', 'Watch7,12', 'health.3');
+  seen(700, 'Watch of Sam', 'phone', 'iPhone18,1', 'health.4');
+  seen(500, 'Satu\u00adration', 'unknown', '', 'sat');
+  seen(400, 'Saturation', 'unknown', '', 'sat.2');
+  seen(300, 'KS Fit', 'unknown', '', 'ks');
+  seen(200, 'KS Fit C2', 'unknown', '', 'ks.2');
+  seen(130, '', 'unknown', '', 'none');
+  const text = ok(db, 'get_sources', {});
+  assert.match(text, /"Watch of Sam: watch Watch7,12 \/ phone iPhone18,1 \/ watch Watch2,7; \(unnamed\); KS Fit C2; KS Fit; Saturation"/);
+  // The archive keeps each of them.
+  assert.equal(db.get('SELECT COUNT(*) AS n FROM sources').n, 9);
+});

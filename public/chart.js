@@ -1,115 +1,247 @@
-// A line chart drawn as SVG, with no library. It gets the same rows the table below it shows,
-// so the picture and its text alternative can never disagree.
+// The charts, drawn as SVG with no library. They get the same values the words and the table
+// beside them show, so a picture and its text can never disagree. The sums are in trend.js.
+import { h } from './ui.js';
+import { DAY, niceTicks, strokes } from './trend.js';
 
 const SERIES_CLASSES = ['s0', 's1', 's2', 's3', 's4', 's5'];
+const f = (n) => n.toFixed(1);
+let ids = 0;
 
 // "2026-12-05 14:00" and "2026-12-05" are both read as UTC; only the spacing between points matters.
 export const timeOf = (label) => Date.parse(String(label).replace(' ', 'T') + (String(label).length <= 10 ? 'T00:00:00Z' : ':00Z'));
 
-// Round tick values: 1, 2, 5 times a power of ten, so the axis reads "60, 70, 80" and not "61.3, 68.9".
-function niceTicks(min, max, count = 4) {
-  if (min === max) {
-    const pad = Math.abs(min) * 0.1 || 1;
-    min -= pad;
-    max += pad;
+const dateLabel = (t, options) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', ...options });
+
+// Dates under a chart, as often as they fit and always under a day that is there: weekdays for a
+// week, months for a year, days for what is between.
+function dates(t0, t1, room, x) {
+  const span = t1 - t0;
+  if (span > 200 * DAY) {
+    const starts = [];
+    const d = new Date(t0);
+    for (let m = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); m <= t1; m = Date.UTC(new Date(m).getUTCFullYear(), new Date(m).getUTCMonth() + 1, 1)) starts.push(m);
+    const every = Math.ceil(starts.length / Math.max(2, Math.floor(room / 48)));
+    return starts.filter((_, i) => i % every === 0).map((t) => ({ x: x(t), text: dateLabel(t, { month: 'short' }) }));
   }
-  const raw = (max - min) / count;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw);
-  const first = Math.floor(min / step) * step;
-  const ticks = [];
-  for (let v = first; v <= max + step * 0.999; v += step) ticks.push(Number(v.toFixed(10)));
-  return ticks.slice(0, 8);
+  const days = Math.round(span / DAY);
+  const week = days <= 7;
+  const every = Math.max(1, Math.ceil((days + 1) / Math.max(2, week ? Math.floor(room / 40) : Math.min(5, Math.floor(room / 88)))));
+  const last = Math.floor(t1 / DAY) * DAY;
+  const out = [];
+  for (let t = last; t >= t0 - 1; t -= every * DAY) out.unshift({ x: x(t), text: dateLabel(t, week ? { weekday: 'short' } : { month: 'short', day: 'numeric' }) });
+  return out;
 }
 
-const short = (n) => (Math.abs(n) >= 10000 ? `${Math.round(n / 1000)}k` : Number(n.toFixed(Math.abs(n) < 10 ? 1 : 0)).toLocaleString('en-US'));
+// Light behind a colour: from the pale end of its hue at the bottom to the full one at the top.
+const fade = (id, extra = {}) =>
+  h('linearGradient', { id, x1: 0, y1: 1, x2: 0, y2: 0, ...extra }, h('stop', { offset: 0, cls: 'hue-pale' }), h('stop', { offset: 1, cls: 'hue-full' }));
 
-let clips = 0;
-
-// series: [{ name, points: [{ t, v }] }] with v null for a gap. Returns an <svg> element.
-//   animate  the lines are drawn in from the left, once
-//   onPoint  called with the index of the row under the pointer, or null when it leaves
-export function lineChart(h, { series, width, height = 240, bucket, label, animate = false, onPoint }) {
-  const pad = { l: 44, r: 12, t: 12, b: 26 };
-  const all = series.flatMap((s) => s.points.filter((p) => p.v != null));
-  const ts = all.map((p) => p.t);
-  const vs = all.map((p) => p.v);
-  const t0 = Math.min(...ts);
-  const t1 = Math.max(...ts);
-  const yt = niceTicks(Math.min(...vs), Math.max(...vs));
-  const y0 = yt[0];
-  const y1 = yt[yt.length - 1];
-  const x = (t) => pad.l + (t1 === t0 ? (width - pad.l - pad.r) / 2 : ((t - t0) / (t1 - t0)) * (width - pad.l - pad.r));
-  const y = (v) => pad.t + (1 - (v - y0) / (y1 - y0 || 1)) * (height - pad.t - pad.b);
-  const f = (n) => n.toFixed(1);
-
-  const grid = yt.map((v) => [
-    h('line', { cls: 'grid', x1: pad.l, x2: width - pad.r, y1: f(y(v)), y2: f(y(v)) }),
-    h('text', { x: pad.l - 6, y: f(y(v) + 4), 'text-anchor': 'end' }, short(v)),
+// What every chart has: quiet lines across, their values at the right where the newest reading
+// is, dates below, at most one dotted line to hold them against, and a way to go through
+// the values with a pointer, a finger or the arrow keys.
+//   at          the x of every value, in order
+//   say(i)      the words for value i, for a screen reader
+//   onPoint(i)  value i is chosen, or null when nothing is
+function frame({ width, height, pad, y, ticks, tickText, dateMarks, average, label, at, say, onPoint, marks, defs, animate, line = true }) {
+  const right = width - pad.r;
+  const grid = ticks.map((v) => [
+    h('line', { cls: 'grid', x1: 0, x2: right, y1: f(y(v)), y2: f(y(v)) }),
+    h('text', { x: width, y: f(y(v) + 4), 'text-anchor': 'end' }, tickText(v)),
   ]);
-
-  // Labels below the line: the hour or the day, as often as fits.
-  const fit = Math.max(2, Math.floor((width - pad.l - pad.r) / 84));
-  const when = (t) => {
-    const d = new Date(t);
-    return bucket === 'hour'
-      ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-      : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(bucket === 'week' ? { year: '2-digit' } : {}), timeZone: 'UTC' });
-  };
-  const labels = Array.from({ length: fit }, (_, i) => t0 + ((t1 - t0) * i) / (fit - 1 || 1));
-  const axis = labels.map((t, i) => h('text', { x: f(x(t)), y: height - 6, 'text-anchor': i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle' }, when(t)));
-
-  const lines = series.map((s, i) => {
-    // A missing value ends the line instead of joining the points either side of it.
-    let d = '';
-    let pen = false;
-    let drawn = 0;
-    for (const p of s.points) {
-      if (p.v == null) {
-        pen = false;
-        continue;
-      }
-      d += `${pen ? 'L' : 'M'}${f(x(p.t))} ${f(y(p.v))}`;
-      pen = true;
-      drawn++;
-    }
-    const cls = SERIES_CLASSES[i % SERIES_CLASSES.length];
-    // Few points get dots, so a single reading or a sparse series is still visible.
-    const dots = drawn <= 40 ? s.points.filter((p) => p.v != null).map((p) => h('circle', { cls: `dot ${cls}`, cx: f(x(p.t)), cy: f(y(p.v)), r: 2.5 })) : [];
-    return [h('path', { cls: `line ${cls}`, d }), dots];
+  const axis = dateMarks.map((d) => {
+    const half = d.text.length * 3.2;
+    const anchor = d.x - half < 0 ? 'start' : d.x + half > width ? 'end' : 'middle';
+    return h('text', { x: f(anchor === 'start' ? 0 : anchor === 'end' ? width : d.x), y: height - 5, 'text-anchor': anchor }, d.text);
   });
+  const middle = average != null && h('line', { cls: 'average', x1: 1, x2: right, y1: f(y(average)), y2: f(y(average)) });
+  const cursor = line && h('line', { cls: 'cursor', y1: pad.t - 6, y2: height - pad.b, visibility: 'hidden' });
+  const svg = h('svg', { cls: `chart ${animate ? 'is-first' : ''}`, viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': label },
+    h('defs', {}, defs), grid, axis, marks.under, cursor, middle, marks.over);
 
-  // The lines sit behind a window that opens from the left when the chart is first shown.
-  const clip = `chart-clip-${++clips}`;
-  const reveal = animate && h('defs', {}, h('clipPath', { id: clip }, h('rect', { cls: 'reveal', x: 0, y: 0, width, height })));
-  const cursor = h('line', { cls: 'cursor', y1: pad.t, y2: height - pad.b, x1: 0, x2: 0, visibility: 'hidden' });
-  const svg = h('svg', { cls: 'chart', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': label }, reveal, grid, axis, cursor, h('g', animate ? { 'clip-path': `url(#${clip})` } : {}, lines));
+  let chosen = null;
+  const host = h('div', { cls: 'chart-scrub', role: 'slider', tabindex: 0, 'aria-label': label, 'aria-orientation': 'horizontal', 'aria-valuemin': 0, 'aria-valuemax': at.length - 1 }, svg);
+  const tell = (i) => {
+    host.setAttribute('aria-valuenow', i);
+    host.setAttribute('aria-valuetext', say(i));
+  };
+  const choose = (i) => {
+    if (i === chosen) return;
+    chosen = i;
+    svg.classList.toggle('is-chosen', i != null);
+    if (cursor) {
+      cursor.setAttribute('visibility', i == null ? 'hidden' : 'visible');
+      if (i != null) for (const end of ['x1', 'x2']) cursor.setAttribute(end, f(at[i]));
+    }
+    marks.choose(i);
+    tell(i ?? at.length - 1);
+    onPoint(i);
+  };
+  tell(at.length - 1);
+  const move = (e) => {
+    const box = svg.getBoundingClientRect();
+    const px = ((e.clientX - box.left) / box.width) * width;
+    let best = 0;
+    for (let i = 1; i < at.length; i++) if (Math.abs(at[i] - px) < Math.abs(at[best] - px)) best = i;
+    choose(best);
+  };
+  host.addEventListener('pointermove', move);
+  host.addEventListener('pointerdown', move);
+  for (const end of ['pointerleave', 'pointercancel', 'blur']) host.addEventListener(end, () => choose(null));
+  host.addEventListener('keydown', (e) => {
+    const from = chosen ?? at.length - 1;
+    const to = { ArrowLeft: from - 1, ArrowDown: from - 1, ArrowRight: from + 1, ArrowUp: from + 1, PageDown: from - 7, PageUp: from + 7, Home: 0, End: at.length - 1 }[e.key];
+    if (e.key === 'Escape' && chosen != null) {
+      e.stopPropagation();
+      return choose(null);
+    }
+    if (to == null || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    choose(Math.max(0, Math.min(at.length - 1, to)));
+  });
+  return host;
+}
 
-  // The value under the pointer: the nearest row, marked with a line. The table has the same
-  // values for anyone without a pointer.
-  if (onPoint) {
-    const times = (series[0]?.points || []).map((p) => p.t);
-    let at = null;
-    const move = (e) => {
-      const box = svg.getBoundingClientRect();
-      const px = ((e.clientX - box.left) / box.width) * width;
-      let best = 0;
-      for (let i = 1; i < times.length; i++) if (Math.abs(x(times[i]) - px) < Math.abs(x(times[best]) - px)) best = i;
-      if (best === at) return;
-      at = best;
-      cursor.setAttribute('x1', f(x(times[best])));
-      cursor.setAttribute('x2', f(x(times[best])));
-      cursor.setAttribute('visibility', 'visible');
-      onPoint(best);
-    };
-    const leave = () => {
-      at = null;
-      cursor.setAttribute('visibility', 'hidden');
-      onPoint(null);
-    };
-    svg.addEventListener('pointermove', move);
-    svg.addEventListener('pointerdown', move);
-    svg.addEventListener('pointerleave', leave);
+const padFor = (texts) => ({ l: 7, r: Math.max(...texts.map((t) => t.length)) * 6.4 + 22, t: 14, b: 26 });
+
+// The area between two edges, wherever both are known.
+function bandPath(band, x, y) {
+  const parts = [];
+  let open = false;
+  for (const b of band) {
+    if (b.lo == null) open = false;
+    else {
+      if (!open) parts.push([]);
+      open = true;
+      parts.at(-1).push(b);
+    }
   }
-  return svg;
+  return parts.filter((p) => p.length > 1).map((p) => `M${p.map((b) => `${f(x(b.t))} ${f(y(b.hi))}`).join('L')}L${[...p].reverse().map((b) => `${f(x(b.t))} ${f(y(b.lo))}`).join('L')}Z`).join('');
+}
+
+// A bar with a round top that stands flat on its line.
+const barPath = (x, w, top, bottom) => {
+  const r = Math.min(w / 2, 5, Math.max(0, bottom - top));
+  return `M${f(x)} ${f(bottom)}V${f(top + r)}Q${f(x)} ${f(top)} ${f(x + r)} ${f(top)}H${f(x + w - r)}Q${f(x + w)} ${f(top)} ${f(x + w)} ${f(top + r)}V${f(bottom)}Z`;
+};
+
+// One kind of reading over time.
+//   series       [{ points: [{ t, v }] }], every series with a point for the same moments
+//   form         'line' for what goes up and down, 'bars' for what adds up over a day
+//   from, to     the first and last moment of the range, also when nothing was measured then
+//   step         the time one value stands for
+//   band         what was usual at each moment: [{ t, lo, hi }]
+export function trendChart({ series, form, from, to, step, band = [], average, width, height = 232, label, say, animate, onPoint }) {
+  const times = series[0].points.map((p) => p.t);
+  const values = series.flatMap((s) => s.points.map((p) => p.v)).filter((v) => v != null);
+  const edges = band.flatMap((b) => (b.lo == null ? [] : [b.lo, b.hi]));
+  const bars = form === 'bars';
+  const low = Math.min(...values, ...edges);
+  // Bars stand on zero. A line does not have to, but what cannot be negative is not drawn below it.
+  let ticks = niceTicks(bars ? 0 : low, Math.max(...values, ...edges, bars ? 1 : -Infinity));
+  if (Math.min(...values) >= 0) ticks = ticks.filter((v) => v >= 0);
+  // One way of writing for the whole axis: all in thousands or none, and as many decimals each.
+  const thousands = ticks.at(-1) >= 10000;
+  const decimals = Math.max(...ticks.map((v) => (String(thousands ? v / 1000 : v).split('.')[1] || '').length));
+  const text = (v) => (v === 0 ? '0' : `${(thousands ? v / 1000 : v).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${thousands ? 'k' : ''}`);
+  const pad = padFor(ticks.map(text));
+  const right = width - pad.r;
+  const y = (v) => pad.t + (1 - (v - ticks[0]) / (ticks.at(-1) - ticks[0] || 1)) * (height - pad.t - pad.b);
+  const slots = Math.round((to - from) / step) + 1;
+  const slot = (right - (bars ? 0 : pad.l)) / (bars ? slots : 1);
+  const x = bars ? (t) => ((t - from) / step + 0.5) * slot : (t) => (to === from ? right - 8 : pad.l + ((t - from) / (to - from)) * (right - 8 - pad.l));
+  if (bars) pad.l = 0;
+  const at = times.map(x);
+  const id = `chart-${++ids}`;
+  const over = [];
+  const choosers = [];
+
+  if (bars) {
+    const w = Math.min(36, Math.max(2, slot - Math.max(2, slot * 0.34)));
+    const drawn = series[0].points.map((p) => p.v != null && h('path', { cls: 'bar', d: barPath(x(p.t) - w / 2, w, Math.min(y(p.v), y(0) - (p.v > 0 ? 1.5 : 0)), y(0)), fill: `url(#${id})` }));
+    over.push(h('g', { cls: 'bars s0' }, drawn));
+    choosers.push((i) => drawn.forEach((bar, n) => bar && bar.classList.toggle('is-chosen', n === i)));
+  } else {
+    series.forEach((s, n) => {
+      const cls = SERIES_CLASSES[n % SERIES_CLASSES.length];
+      const runs = strokes(s.points);
+      const roomy = (right - pad.l) / Math.max(1, (to - from) / step) >= 8;
+      const dots = runs.flatMap((run) => (roomy || run.length === 1 ? run : [])).map((p) => h('circle', { cls: `dot ${cls}`, cx: f(x(p.t)), cy: f(y(p.v)), r: 2.5 }));
+      // The newest value glows. Under the pointer the same dot goes to the value there.
+      const newest = s.points.findLastIndex((p) => p.v != null);
+      const now = h('g', { cls: `now ${cls}` }, h('circle', { cls: 'halo', r: 10 }), h('circle', { cls: 'dot-ring', r: 5.5 }));
+      const put = (i) => {
+        const p = s.points[i];
+        now.setAttribute('visibility', p?.v == null ? 'hidden' : 'visible');
+        if (p?.v != null) now.setAttribute('transform', `translate(${f(x(p.t))} ${f(y(p.v))})`);
+      };
+      put(newest);
+      choosers.push((i) => put(i ?? newest));
+      const d = runs.filter((run) => run.length > 1).map((run) => `M${run.map((p) => `${f(x(p.t))} ${f(y(p.v))}`).join('L')}`).join('');
+      over.push(h('path', { cls: `line ${cls}`, d: d || 'M0 0' }), dots, now);
+    });
+  }
+  return frame({
+    width, height, pad, y, ticks, tickText: text, average, label, at, say, onPoint, animate, line: !bars,
+    dateMarks: dates(from, to, right, x),
+    defs: [
+      bars && fade(id, { gradientUnits: 'userSpaceOnUse', y1: f(y(0)), y2: f(pad.t) }),
+      animate && !bars && h('clipPath', { id: `${id}-open` }, h('rect', { cls: 'reveal', x: -12, y: -12, width: width + 24, height: height + 24 })),
+    ],
+    marks: {
+      under: band.length > 0 && h('path', { cls: 'band s0', d: bandPath(band, x, y) || 'M0 0' }),
+      over: h('g', animate && !bars ? { 'clip-path': `url(#${id}-open)` } : {}, over),
+      choose: (i) => choosers.forEach((choose) => choose(i)),
+    },
+  });
+}
+
+const clock = (min) => `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)).padStart(2, '0')}:${String(((min % 60) + 60) % 60).padStart(2, '0')}`;
+
+// Every night as a bar from falling asleep, at the top, to waking up, on a clock that runs down.
+//   nights  [{ t, onset, wake }] in minutes from midnight of the day of waking
+export function nightsChart({ nights, from, to, step, width, height = 252, label, say, animate, onPoint }) {
+  const first = Math.min(...nights.map((n) => n.onset));
+  const last = Math.max(...nights.map((n) => n.wake));
+  const every = last - first > 900 ? 240 : 120;
+  const top = Math.floor((first - 10) / every) * every;
+  const bottom = Math.ceil((last + 10) / every) * every;
+  // Four hours apart is enough to read a night by.
+  const ticks = [];
+  for (let m = Math.ceil(top / 240) * 240; m <= bottom; m += 240) ticks.push(m);
+  const pad = { ...padFor(['00:00']), l: 0 };
+  const y = (m) => pad.t + ((m - top) / (bottom - top)) * (height - pad.t - pad.b);
+  const slots = Math.round((to - from) / step) + 1;
+  const slot = (width - pad.r) / slots;
+  const x = (t) => ((t - from) / step + 0.5) * slot;
+  const w = Math.min(28, Math.max(2, slot - Math.max(2, slot * 0.34)));
+  const id = `chart-${++ids}`;
+  const bars = nights.map((n) => h('rect', { cls: 'bar', x: f(x(n.t) - w / 2), y: f(y(n.onset)), width: f(w), height: f(Math.max(2, y(n.wake) - y(n.onset))), rx: f(Math.min(w / 2, 7)), fill: `url(#${id})` }));
+  return frame({
+    width, height, pad, y, ticks, tickText: clock, label, at: nights.map((n) => x(n.t)), say, onPoint, animate, line: false,
+    dateMarks: dates(from, to, width - pad.r, x),
+    // Pale as the night begins, deepening towards waking.
+    defs: fade(id, { y1: 0, y2: 1 }),
+    marks: { over: h('g', { cls: 'bars is-nights s0' }, bars), choose: (i) => bars.forEach((bar, n) => bar.classList.toggle('is-chosen', n === i)) },
+  });
+}
+
+// ------------------------------------------------------------- the small one, for Today
+
+// The last month of one kind in a tile: its line, and the newest value aglow. It stretches with
+// the tile, so the strokes keep their width and a dot is a line of no length with a round end.
+export function spark(points) {
+  if (points.length < 2) return h('span', { cls: 'spark' });
+  const [w, ht] = [120, 40];
+  const all = points.map((p) => p.v);
+  const min = Math.min(...all);
+  const size = Math.max(...all) - min || 1;
+  const [t0, t1] = [points[0].t, points.at(-1).t];
+  const x = (t) => ((t - t0) / (t1 - t0 || 1)) * w;
+  const y = (v) => ht - 4 - ((v - min) / size) * (ht - 8);
+  const newest = `M${f(x(t1))} ${f(y(points.at(-1).v))}h0`;
+  return h('svg', { cls: 'spark', viewBox: `0 0 ${w} ${ht}`, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+    h('polyline', { points: points.map((p) => `${f(x(p.t))},${f(y(p.v))}`).join(' ') }),
+    ['halo', 'ring', 'dot'].map((cls) => h('path', { cls, d: newest })),
+  );
 }
