@@ -31,7 +31,7 @@ export function openapi(baseUrl) {
       '/ingest': {
         post: {
           operationId: 'sendMeasurements',
-          summary: 'Send measurements from any source. Needs a send key, which can only write. Sending the same period again replaces it.',
+          summary: 'Send measurements from any source. Needs a send key, which can only write. Sending the same period again replaces it. The body may be gzipped (Content-Encoding: gzip).',
           requestBody: {
             required: true,
             content: {
@@ -129,7 +129,7 @@ export function openapi(baseUrl) {
               },
             },
           },
-          responses: ok('What was received, and warnings about anything that was skipped.'),
+          responses: { ...ok('What was received, and warnings about anything that was skipped.'), 503: { description: 'Too much to store right now, and nothing of this was. Send it again after the number of seconds in Retry-After.' } },
         },
       },
       '/api/briefing': {
