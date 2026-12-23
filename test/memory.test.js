@@ -22,6 +22,7 @@ import { FORGET_DAYS, MEMORY_MAX, TEXT_MAX, WRITES_PER_DAY, forgetMemory, getMem
 import { permissionsOf } from '../src/permissions.js';
 import { FACTS_SHOWN_MAX, FRAMING, getProfile, profileText, setProfile } from '../src/profile.js';
 import { contextText } from '../src/context.js';
+import { takeTurn } from '../src/turns.js';
 
 const OWNER_KEY = 'test-owner-key-0123456789';
 const CLI = fileURLToPath(new URL('../hale.js', import.meta.url));
@@ -280,7 +281,7 @@ test('a database from before memories gets the tables, the index and the columns
     openDb(file).close();
     // Back to how a file of the version before looked.
     const raw = new DatabaseSync(file);
-    raw.exec(`${FTS ? 'DROP TABLE memories_fts; ' : ''}DROP TABLE memories; DROP TABLE profile_history; ALTER TABLE tokens DROP COLUMN writes; ALTER TABLE access_log DROP COLUMN undo; ALTER TABLE access_log DROP COLUMN undone; ALTER TABLE profile DROP COLUMN by_kind; ALTER TABLE profile DROP COLUMN by_name`);
+    raw.exec(`${FTS ? 'DROP TABLE memories_fts; ' : ''}DROP TABLE memories; DROP TABLE profile_history; ALTER TABLE tokens DROP COLUMN writes; ALTER TABLE access_log DROP COLUMN undo; ALTER TABLE access_log DROP COLUMN undone; ALTER TABLE profile DROP COLUMN by_kind; ALTER TABLE profile DROP COLUMN by_name; PRAGMA user_version = 0`);
     raw.exec("INSERT INTO profile (section, text, updated) VALUES ('goals', 'Stay fit.', 1)");
     raw.close();
     const db = openDb(file);
@@ -563,6 +564,32 @@ test('several people: an agent remembers into its own person\'s file and nobody 
     await new Promise((r) => server.close(r));
     accounts.close?.();
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a write waits while a send of this person is being stored; reading does not', async () => {
+  const s = await boot();
+  let done = () => {};
+  try {
+    const writer = await s.key('Writer', { writes: ['memory'] });
+    const kept = await s.call('/api/memories', { method: 'POST', body: { kind: 'note', text: 'Knee sore after the long run.' }, headers: bearer(writer.token) });
+    done = await takeTurn(s.db);
+    let wrote = false;
+    const remembered = s.mcp(writer.token, callTool('remember', { kind: 'fact', section: 'goals', text: 'Half marathon in April.' })).then((r) => ((wrote = true), r));
+    const forgot = s.call(`/api/memories/${kept.json.memory.id}`, { method: 'DELETE', headers: bearer(writer.token) });
+    assert.equal((await s.mcp(writer.token, callTool('recall', { query: 'knee' }))).status, 200, 'recall answers at once');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(wrote, false, 'remember waits for the send');
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM memories').n, 1);
+    done();
+    assert.equal((await remembered).json.result.isError, false);
+    assert.equal((await forgot).status, 200);
+    assert.equal(s.db.get('SELECT COUNT(*) AS n FROM memories WHERE forgotten_at IS NULL').n, 1);
+    // Its line in the activity log was written with it.
+    assert.ok(s.db.all('SELECT what FROM access_log').some((r) => r.what === 'remember'));
+  } finally {
+    done();
+    await s.close();
   }
 });
 
