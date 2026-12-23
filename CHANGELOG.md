@@ -7,6 +7,9 @@ What you can do with each version of Olna, newest first. The history of the repo
 - You can read your data from a terminal: `node hale sleep`, `workouts`, `workouts stats`, `metrics steps hrv` and `events` print what an assistant gets, for the period you ask for. The read addresses of the API answer the same text with `format=text`.
 - `node hale pair` now waits until the first data from your phone is stored and says how much came in. A script can wait too, with `--wait`, and reads the progress as JSON lines with `--json --wait`.
 - `node hale agent --json` without a name answers with the MCP address and no longer creates a key.
+- *Today* and *Data* open at once in a large archive. With three million readings the page kept the server busy for nearly five seconds every time it looked for something new, and nobody else got an answer meanwhile; now that takes a few milliseconds. The first start of this version counts your readings once, about a second for every million.
+- The page opens faster on a slow connection: a first visit takes about a third less time, and coming back loads 17 KB where it was 301. Files and answers go over the line compressed, for apps and assistants too, and a file your browser already has is not sent again.
+- An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.
 
 ## 3.5
 

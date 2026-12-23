@@ -10,6 +10,7 @@
 // those are frozen. An old day that has no frozen value takes readings like any other day;
 // the next run removes them and freezes the day values they gave.
 import { recompute } from './aggregate.js';
+import { createTally, kindsStored } from './counts.js';
 import { recomputeIntensity } from './intensity.js';
 import { METRICS } from './metrics.js';
 import { localDay } from './time.js';
@@ -50,13 +51,20 @@ export function unconfirmedNote(db) {
 // A slice of rows that are too old, per table. Readings go by whole local days, so a day is
 // never left half removed; the delivery log and the payloads go by when they arrived.
 function slices(db, beforeDay, before) {
-  const metrics = db.all('SELECT DISTINCT metric FROM samples').map((r) => r.metric);
+  const metrics = kindsStored(db);
   const samples = metrics.map((metric) => (limit) =>
-    db.run(
-      `DELETE FROM samples WHERE (metric, start, end, source, provider) IN
-         (SELECT metric, start, end, source, provider FROM samples INDEXED BY samples_day WHERE metric = ? AND day < ? LIMIT ?)`,
-      metric, beforeDay, limit,
-    ));
+    db.tx(() => {
+      const gone = db.all(
+        `DELETE FROM samples WHERE (metric, start, end, source, provider) IN
+           (SELECT metric, start, end, source, provider FROM samples INDEXED BY samples_day WHERE metric = ? AND day < ? LIMIT ?)
+         RETURNING source_id`,
+        metric, beforeDay, limit,
+      );
+      const tally = createTally(db);
+      for (const r of gone) tally.add(metric, r.source_id, -1);
+      tally.write();
+      return { changes: gone.length };
+    }));
   return [
     ['samples', samples],
     ['workouts', [(limit) => db.run('DELETE FROM workouts WHERE (start, type) IN (SELECT start, type FROM workouts WHERE day < ? LIMIT ?)', beforeDay, limit)]],
@@ -165,7 +173,9 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
   db.tx(() => {
     const touched = new Map();
     const heartRateDays = new Set();
-    for (const r of db.all(`SELECT DISTINCT metric, day FROM samples WHERE ${theirs}`, ...arg)) {
+    const tally = createTally(db);
+    for (const r of db.all(`SELECT metric, day, source_id, COUNT(*) AS n FROM samples WHERE ${theirs} GROUP BY metric, day, source_id`, ...arg)) {
+      tally.add(r.metric, r.source_id, -r.n);
       if (r.metric === 'heart_rate') heartRateDays.add(r.day);
       if (!METRICS[r.metric]) continue;
       if (!touched.has(r.metric)) touched.set(r.metric, new Set());
@@ -173,6 +183,7 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     }
     const drop = (table, where, ...params) => (removed[table] = Number(db.run(`DELETE FROM ${table} WHERE ${where}`, ...params).changes));
     drop('samples', theirs, ...arg);
+    tally.write();
     for (const table of ['workouts', 'events', 'provider_daily', 'provider_scores']) drop(table, `source_id IN (${list})`);
     if (whole) {
       drop('sync_runs', 'provider = ?', name);

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,9 +8,11 @@ import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
+import { createAssets, packed } from './assets.js';
 import { HttpError, TAKES_GZIP, parseBody } from './body.js';
 import { healthReport } from './health.js';
 import { LEGAL_PAGES, createLegal } from './legal.js';
+import { readingTotals } from './counts.js';
 import * as logger from './log.js';
 import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
@@ -22,7 +25,7 @@ import { createOAuth } from './routes/oauth.js';
 import { createSends } from './sends.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
-import { metricsTable, workouts } from './query.js';
+import { metricsTable, today, workouts } from './query.js';
 import { createFailureGate, createRateLimiter } from './ratelimit.js';
 import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
@@ -301,17 +304,26 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
   };
 
   const send = (res, status, body, headers = {}) => {
-    const payload = body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+    const { payload, headers: packing } = packed(res.req, body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body));
     res.writeHead(status, {
       ...SECURITY_HEADERS,
       'Cache-Control': 'no-store',
+      ...packing,
       ...(body != null && typeof body !== 'string' ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
       ...headers,
     });
     res.end(payload);
   };
 
-  const page = (res) => send(res, 200, readFileSync(PUBLIC_DIR + STATIC['/'][0], 'utf8'), { 'Content-Type': STATIC['/'][1], 'Cache-Control': 'no-cache' });
+  const asset = createAssets(PUBLIC_DIR);
+  const sendFile = async (res, path) => {
+    const [file, type] = STATIC[path];
+    const { status, headers, body } = await asset(res.req, file, type);
+    // A font does not change between versions of the page. The rest is asked for every time.
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Cache-Control': type === 'font/woff2' ? 'public, max-age=604800' : 'no-cache', ...headers });
+    res.end(body);
+  };
+  const page = (res) => sendFile(res, '/');
   const oauth = createOAuth({
     people,
     baseUrl,
@@ -392,15 +404,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       return promise;
     };
 
-    if (method === 'GET' && STATIC[path]) {
-      const [file, type] = STATIC[path];
-      if (type === 'font/woff2') {
-        // A font is bytes, not text, and does not change between versions of the page.
-        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' });
-        return res.end(readFileSync(PUBLIC_DIR + file));
-      }
-      return send(res, 200, readFileSync(PUBLIC_DIR + file, 'utf8'), { 'Content-Type': type, 'Cache-Control': 'no-cache' });
-    }
+    if (method === 'GET' && STATIC[path]) return sendFile(res, path);
     // For the host's health check: says the server is up and which version it is, nothing more.
     if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true, version: VERSION });
     if (method === 'GET' && path === '/openapi.json') return send(res, 200, openapi(baseUrl(req)));
@@ -741,6 +745,14 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
         throw new HttpError(404, 'Not found.');
       }
 
+      // What an open page asks every moment: another "revision" says there may be something
+      // new, the same one that there is not. What changes by itself as time passes, such as a
+      // source that goes quiet, is not in it, except for the day.
+      if (method === 'GET' && path === '/api/changes') {
+        const jobs = listJobs(user?.id ?? null).map((j) => `${j.id}${j.status}`);
+        return send(res, 200, { revision: createHash('sha256').update([db.revision(), today(db), ...jobs].join(' ')).digest('base64url').slice(0, 22) });
+      }
+
       if (method === 'GET' && path === '/api/status') {
         const coverage = db.all('SELECT metric, COUNT(*) AS days, MIN(day) AS first, MAX(day) AS last FROM daily GROUP BY metric ORDER BY metric');
         const w = db.get('SELECT COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM workouts');
@@ -763,8 +775,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           sources: db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, app_id, first_seen, last_seen FROM sources ORDER BY provider, name'),
           sync: syncStatus(db),
           archive: {
-            readings: db.get('SELECT COUNT(*) AS n FROM samples').n,
-            kinds: db.get('SELECT COUNT(DISTINCT metric) AS n FROM samples').n,
+            ...readingTotals(db),
             events: db.get('SELECT COUNT(*) AS n FROM events').n,
             raw_payloads: db.get('SELECT COUNT(*) AS n FROM raw').n,
             raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n,
