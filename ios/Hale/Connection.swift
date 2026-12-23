@@ -248,7 +248,8 @@ enum Server {
                 if answer == 401 { throw HaleError.revoked }
                 status = answer
                 comeBackAfter = seconds
-                problem = HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
+                problem = Server.restarting(answer, retryAfter: seconds, from: connection.server)
+                    ?? HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
             } catch let error as HaleError where error != .revoked {
                 status = 0
                 problem = error
@@ -310,7 +311,6 @@ enum Server {
         request.httpBody = body
         do {
             let (data, response) = try await session.data(for: request)
-            try Server.checkAnswered(response, from: url)
             let http = response as? HTTPURLResponse
             let seconds = http?.value(forHTTPHeaderField: "Retry-After").flatMap { UInt($0) }.map { Double(max(1, $0)) }
             return (data, http?.statusCode ?? 0, http?.value(forHTTPHeaderField: "Accept-Encoding"), seconds)
@@ -318,7 +318,6 @@ enum Server {
             // iOS took back the background time this sync was running on. That is not a
             // problem with the server, and the next sync carries on from the same place.
             if Task.isCancelled { throw CancellationError() }
-            if let error = error as? HaleError { throw error }
             // Plain HTTP is only used for a server on the home network.
             let atHome = url.scheme == "http"
                 ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network."
@@ -328,12 +327,12 @@ enum Server {
     }
 
     /// 502 and 504 come from a proxy in front of the server that got no answer from it, 503 from
-    /// a server that is starting or stopping. During a deploy that lasts a minute or so.
-    static func checkAnswered(_ response: URLResponse, from url: URL) throws {
-        guard let http = response as? HTTPURLResponse, [502, 503, 504].contains(http.statusCode) else { return }
-        // Seconds only: what Olna sends. A date, which HTTP also allows, is ignored.
-        let wait = http.value(forHTTPHeaderField: "Retry-After").flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
-        throw HaleError.unreachable("The server at \(url.host ?? "that address") is not answering right now (status \(http.statusCode)).", retryAfter: wait)
+    /// a server that is starting, stopping or too busy. During a deploy that lasts a minute or so.
+    /// The send loop first waits as the server asks; this is what it reports once it gives up,
+    /// so the app tries again later instead of showing an error. Nil for any other status.
+    static func restarting(_ status: Int, retryAfter: Double?, from server: URL) -> HaleError? {
+        guard [502, 503, 504].contains(status) else { return nil }
+        return HaleError.unreachable("The server at \(server.host ?? "that address") is not answering right now (status \(status)).", retryAfter: retryAfter)
     }
 
     private static func message(from data: Data) -> String? {

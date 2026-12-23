@@ -4,7 +4,7 @@ import { loadOwnerKey } from './src/auth.js';
 import { openAccounts } from './src/accounts.js';
 import { createSecrets, loadMasterKeys, weakKey } from './src/secrets.js';
 import { SECURITY_HEADERS, createApp, VERSION } from './src/app.js';
-import { STOP_GRACE_MS, createGate, prepareDatabases, stopServer } from './src/lifecycle.js';
+import { SENDS_GRACE_MS, STOP_GRACE_MS, createGate, prepareDatabases, stopServer } from './src/lifecycle.js';
 import { startScheduler } from './src/scheduler.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
@@ -45,7 +45,7 @@ if (production && process.env.OWNER_KEY) {
 const owner = loadOwnerKey(dataDir);
 const secrets = createSecrets(loadMasterKeys(dataDir));
 // What phones send is stored in processes of their own, so the server answers everyone else
-// meanwhile. They start when the first send comes in.
+// meanwhile. They start when the first send comes in, which is after the databases are ready.
 const wanted = Number(process.env.INGEST_WORKERS || NaN);
 const sends = createSends({ workers: Number.isInteger(wanted) && wanted >= 0 ? wanted : defaultWorkers() });
 
@@ -140,12 +140,12 @@ const stop = (signal) => {
   logger.info(`${signal}: stopping. Requests under way get up to ${STOP_GRACE_MS / 1000} seconds to finish.`);
   scheduler?.stop();
   preparing?.stop();
-  // The processes that store sends finish what they are on before the databases close.
-  const close = async () => {
-    await sends.close();
-    accounts?.close();
-  };
-  stopServer({ server, gate, close })
+  // New requests get 503 from the gate; sends that came in before the signal are stored, in
+  // the grace time. Then the processes that store sends finish the one they are on and close
+  // their databases, and the server closes its own. A send is stored in one transaction, so a
+  // host that cuts this short leaves it in whole or not at all, and the phone sends it again.
+  const closeSends = () => Promise.race([sends.close(), new Promise((done) => setTimeout(done, SENDS_GRACE_MS).unref())]);
+  stopServer({ server, gate, close: () => closeSends().then(() => accounts?.close()) })
     .catch((err) => logger.error(`Stopping went wrong: ${err.message}`))
     .finally(() => process.exit(0));
 };

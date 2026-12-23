@@ -9,7 +9,7 @@ What you can do with each version of Olna, newest first. The history of the repo
 - An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.
 - A deploy no longer looks like a failure on your iPhone. When the server cannot be reached for a moment, the app keeps what it has not sent, tries again after 30 seconds, 2 minutes and 10 minutes, and says nothing. Only when the server has been away for more than 15 minutes does it say so, and that your data is kept. Other refusals are shown as before.
 - The server answers within a fraction of a second of starting, also when a new version has to upgrade a large database first. Until it is ready it says "starting" with a time to try again (`503` with `Retry-After`), and an agent gets an MCP error it can read, instead of no answer.
-- On `SIGTERM` the server finishes what it is doing for up to 8 seconds, closes its databases and stops.
+- On `SIGTERM` the server takes no new requests, finishes the ones under way for up to 8 seconds (a send that was coming in is stored), lets the processes that store sends finish and close, closes its databases and stops.
 - On Railway, set *Draining time* to 10 seconds; Railway gives none by default. Railway no longer reads `railway.json` for a new service, so [railway.md](docs/railway.md) lists the settings to make by hand, and what the phone and agents see during a deploy.
 - `scripts/watch.sh` asks a second time, after 90 seconds, before it reports that the server is down, so a deploy does not set off an alert. This repository runs it every 15 minutes once you set the variable `HALE_URL` ([monitoring](docs/launch/monitoring.md)).
 

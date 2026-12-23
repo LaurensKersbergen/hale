@@ -26,6 +26,10 @@ export const RETRY_AFTER = 5;
 // RAILWAY_DEPLOYMENT_DRAINING_SECONDS before it kills it (railway.json sets 10), so this is
 // a little less than that.
 export const STOP_GRACE_MS = 8000;
+// After that the processes that store sends get this long to finish the send they are on and
+// close their databases. Both together stay inside the 10 seconds of draining Railway is set
+// to give (docs/railway.md), so nothing is cut off by the host.
+export const SENDS_GRACE_MS = 1500;
 
 const MCP_PATH = /^\/mcp(?:\/[^/]+)?\/?$/;
 const MAX_PEEK = 64 * 1024;
