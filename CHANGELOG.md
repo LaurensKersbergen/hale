@@ -2,6 +2,15 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- *Connect agent* has *Steps for your app*: choose Claude, ChatGPT, Claude Code, Codex, Cursor, VS Code, Gemini CLI or one of ten others, and the page shows what to do, with your address already in the command or config. Cursor, VS Code, LM Studio and Goose have a button that adds Olna in one click. The MCP address is still the first thing on the screen.
+- When your server has no public HTTPS address, the page says which apps can still reach it (those on your computer) and which need [Make it reachable](README.md#make-it-reachable) first.
+- `node hale connect` lists the apps, and `node hale connect cursor` (or any other) prints the steps, command, config or one-click link for this server. `--json` gives the same to a script. `node hale connect fitbit` still connects Fitbit.
+- `GET /mcp/server-card` describes the server to anyone before signing in, as an MCP Server Card: its name, version and MCP address. It holds nothing of anyone.
+- `server.json` describes Olna for the official MCP Registry, with your own address as a template. It is not listed yet; a workflow that the owner starts by hand publishes it.
+- The README has a table of every app with how it connects and whether it has been tried. Only Claude Code has been tried with Olna so far.
+
 ## 3.4
 
 - *Data* has one chart for each kind of reading, with the range that is usual for you behind it, or your average. Steps and other day totals are bars; heart rate, HRV and weight are lines. Point at a day, drag, or use the arrow keys to read it.

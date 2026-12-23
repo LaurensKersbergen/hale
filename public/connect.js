@@ -1,5 +1,6 @@
 import { api, state, refresh, plural, ago, dateText, page, pageHead, row, rowName, rowSub, savedMark, flash, more } from './core.js';
-import { h, icon, busy, copyField, openDialog, confirmAction, toast } from './ui.js';
+import { h, icon, busy, copyButton, copyField, openDialog, confirmAction, toast } from './ui.js';
+import { APPS, APP_GROUPS, connectGuide, reachable } from './agents.js';
 import { qrMatrix, qrPath } from './qr.js';
 import { fitbitRow } from './views.js';
 
@@ -102,16 +103,55 @@ export function pairPanel({ onPaired } = {}) {
 
 // ------------------------------------------------------------ agent panel
 
-// An agent signs in: it gets the plain address, and the person approves it on this page.
+const MAKE_REACHABLE = 'https://github.com/LaurensKersbergen/hale#make-it-reachable';
+const outLink = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+
+// A value to copy that keeps its lines: a config block or two commands.
+const copyBlock = (label, value) => (value.includes('\n')
+  ? h('div', { cls: 'field' }, h('div', { cls: 'field-label' }, label), h('div', { cls: 'field-box' }, h('code', { cls: 'agent-text', tabindex: '0' }, value), copyButton(value)))
+  : copyField(label, value));
+
+// The steps for one app, with this server's address in them (agents.js has them all).
+function appGuide(app, onKey) {
+  const { base_url: b, reach } = state.status;
+  const g = connectGuide(app, b);
+  const away = !reachable(app, b, reach);
+  return [
+    away && h('p', { cls: 'notice is-warn' }, `${g.name} reaches Olna from ${g.maker}'s servers, which need a public HTTPS address. `, outLink(MAKE_REACHABLE, 'Make it reachable'), ' first.'),
+    g.link && h('a', { cls: 'btn', href: g.link.href, ...(g.how === 'one-click' ? {} : { target: '_blank', rel: 'noopener' }) }, g.link.label),
+    h('ol', { cls: 'plain' }, g.steps.map((step, i) => h('li', {}, `${i + 1}. ${step}`))),
+    g.sign_in === 'key' && onKey && h('p', {}, h('button', { cls: 'link', type: 'button', onclick: onKey }, 'Make an agent key')),
+    ...g.copy.filter((c) => c.value !== g.mcp_url).map((c) => copyBlock(c.label, c.value)),
+    ...g.notes.map((note) => h('p', { cls: 'hint' }, note)),
+    h('p', { cls: 'caption' }, g.verified ? 'Tried with Olna. ' : 'Not tried with Olna yet. ', outLink(g.docs[0], `${g.name} instructions`)),
+  ];
+}
+
+// An agent signs in: it gets the plain address, and the person approves it on this page. The
+// chooser below it shows the steps for one app at a time.
 export function agentPanel({ onKey } = {}) {
-  const b = state.status.base_url;
-  const reach = state.status.reach !== 'public' && h('p', { cls: 'notice is-warn' }, 'Agents in the cloud need a public HTTPS address, and this server has none yet. The README shows a free way to add one.');
+  const { base_url: b, reach } = state.status;
+  const cloudOff = APPS.some((a) => !reachable(a, b, reach));
+  const notice = cloudOff && h('p', { cls: 'notice is-warn' }, 'This server has no public HTTPS address yet, so apps in the cloud such as Claude and ChatGPT cannot reach it. Apps on this computer can, such as Claude Code and Cursor. ', outLink(MAKE_REACHABLE, 'Make it reachable'));
   const useKey = onKey && h('p', { cls: 'caption' }, h('button', { cls: 'link', type: 'button', onclick: onKey }, 'Use a key instead'));
+  const guide = h('div', { cls: 'stack' });
+  const choose = h('select', { id: 'agent-app' },
+    h('option', { value: '' }, 'Choose your app'),
+    APP_GROUPS.map((group) => h('optgroup', { label: group }, APPS.filter((a) => a.group === group).map((a) => h('option', { value: a.id }, a.name)))),
+  );
+  choose.addEventListener('change', () => {
+    const app = APPS.find((a) => a.id === choose.value);
+    guide.replaceChildren(...(app ? appGuide(app, onKey) : []).filter(Boolean));
+    // Once an app is chosen, its own steps say whether it can reach this server.
+    if (notice) notice.hidden = Boolean(app);
+  });
   return {
     el: h('div', { cls: 'stack agent' },
       copyField('MCP address', `${b}/mcp`),
       h('p', { cls: 'hint' }, 'Paste it into your agent as a connector. It can only read.'),
-      reach,
+      notice,
+      h('div', { cls: 'field' }, h('label', { cls: 'field-label', for: choose.id }, 'Steps for your app'), choose),
+      guide,
       useKey,
     ),
   };
@@ -151,9 +191,8 @@ const KEYS = {
         more('Where to paste it',
           h('p', { cls: 'hint' }, 'Choose “no authentication”: the key is in the link. In a browser the same link shows today’s briefing as text.'),
           h('ul', { cls: 'plain' },
-            h('li', {}, h('strong', {}, 'Claude: '), 'Settings › Connectors › Add custom connector.'),
-            h('li', {}, h('strong', {}, 'ChatGPT: '), 'Settings › Connectors, turn on developer mode, then Create.'),
-            h('li', {}, h('strong', {}, 'Grok and your own bots: '), 'add it as a remote MCP server, or use the address and header below.'),
+            h('li', {}, 'Where your app asks for an MCP server or connector address, with no sign-in.'),
+            h('li', {}, 'For your own bot, or an app that takes a header: the address and header below.'),
           ),
           ...other,
         ),

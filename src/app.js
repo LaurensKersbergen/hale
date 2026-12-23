@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, pipeline } from 'node:stream';
 import { createGzip } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
@@ -13,7 +14,7 @@ import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { ingest, IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { answerMcp } from './mcp.js';
+import { answerMcp, serverCard } from './mcp.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -74,6 +75,7 @@ const STATIC = {
   '/ui.js': ['ui.js', 'text/javascript; charset=utf-8'],
   '/core.js': ['core.js', 'text/javascript; charset=utf-8'],
   '/connect.js': ['connect.js', 'text/javascript; charset=utf-8'],
+  '/agents.js': ['agents.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
   '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
@@ -398,6 +400,18 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     }
 
     // --- agents: MCP -------------------------------------------------------
+    // The server card says what this server is and where to connect, to anyone, before signing
+    // in. Its address comes before the agent links (/mcp/<key>), and no key looks like it.
+    if (path === '/mcp/server-card' && (method === 'GET' || method === 'OPTIONS')) {
+      const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': 'Content-Type, If-None-Match', 'Access-Control-Expose-Headers': 'ETag' };
+      if (method === 'OPTIONS') return send(res, 204, null, cors);
+      const wait = oauthLimiters.discovery.take(clientAddress(req));
+      if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
+      const body = JSON.stringify(serverCard(baseUrl(req), VERSION));
+      const headers = { ...cors, 'Cache-Control': 'public, max-age=3600', ETag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"` };
+      if (req.headers['if-none-match'] === headers.ETag) return send(res, 304, null, headers);
+      return send(res, 200, body, { ...headers, 'Content-Type': 'application/mcp-server-card+json' });
+    }
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
     if (mcp) {
       // Whoever comes without a valid key or token is told where signing in starts.

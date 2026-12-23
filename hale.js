@@ -5,6 +5,7 @@ import { createWriteStream, openAsBlob, readFileSync, renameSync, statSync } fro
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { join, resolve } from 'node:path';
+import { APPS, APP_GROUPS, HOW, connectGuide, findApp, reachable } from './public/agents.js';
 import { importFile } from './public/import.js';
 import { qrMatrix } from './public/qr.js';
 import { qrBlock } from './src/terminal-qr.js';
@@ -20,6 +21,8 @@ const USAGE = `Usage: node hale <command>
   pair                        show the code that pairs an iPhone, and wait for it
   agent [name]                show the address an agent signs in at; with a name, create a
                               key for an agent that cannot sign in (the older way)
+  connect [app]               the apps you can connect, and how; with an app (claude-code,
+                              cursor, vscode, codex, ...) the exact steps for this server
   read-key <name> <list>      create a read key for a website or an app that only reads the
                               kinds you list, for example: sleep,workouts,hrv,resting_hr
   key-links [on|off]          show or set whether a key may be part of a link (agent links
@@ -138,6 +141,42 @@ const REACH = {
   network: 'reachable on your local network',
   public: 'reachable from anywhere',
 };
+
+// How to connect each assistant, from public/agents.js: the web page shows the same.
+async function connectApp() {
+  const s = await api('/api/status');
+  const url = s.base_url;
+  const cloudOff = (app) => !reachable(app, url, s.reach);
+  const makeReachable = 'Make it reachable in the README shows a free way to get a public HTTPS address:\nhttps://github.com/LaurensKersbergen/hale#make-it-reachable';
+  if (rest.length === 0) {
+    if (asJson) return console.log(JSON.stringify({ mcp_url: `${url}/mcp`, reach: s.reach, apps: APPS.map((a) => ({ id: a.id, name: a.name, group: a.group, how: a.how, where: a.where, verified: a.verified, reachable: !cloudOff(a) })) }));
+    console.log(`MCP address: ${url}/mcp\n`);
+    const idWidth = Math.max(...APPS.map((a) => a.id.length));
+    const nameWidth = Math.max(...APPS.map((a) => a.name.length));
+    for (const group of APP_GROUPS) {
+      console.log(group);
+      for (const a of APPS.filter((x) => x.group === group)) {
+        const marks = [a.verified && 'tried with Olna', cloudOff(a) && 'needs a public HTTPS address'].filter(Boolean).join(', ');
+        console.log(`  ${a.id.padEnd(idWidth)}   ${a.name.padEnd(nameWidth)}   ${HOW[a.how].padEnd(15)}${marks ? `   ${marks}` : ''}`.trimEnd());
+      }
+    }
+    console.log('\n"node hale connect <app>" prints the steps for one, with this server\'s address filled in.');
+    if (APPS.some(cloudOff)) console.log(`\nThis server is not on a public HTTPS address, so only apps on this computer or your network can reach it.\n${makeReachable}`);
+    return;
+  }
+  const app = findApp(rest.join(' '));
+  if (!app) fail(`There is no app "${rest.join(' ')}" here. Choose one of: ${APPS.map((a) => a.id).join(', ')}.\nAny other app that takes an MCP address works with ${url}/mcp.`);
+  const g = connectGuide(app, url);
+  if (asJson) return console.log(JSON.stringify({ ...g, reach: s.reach, reachable: !cloudOff(app) }));
+  const indent = (text) => text.split('\n').map((line) => `  ${line}`).join('\n');
+  console.log(`${g.name}: ${g.sign_in === 'key' ? 'with an agent key' : 'it signs in, and you approve it on the Olna page'}.\n`);
+  if (g.link) console.log(`${g.how === 'one-click' ? 'One click' : 'Open'}: ${g.link.href}\n`);
+  console.log(g.steps.map((step, i) => `  ${i + 1}. ${step}`).join('\n'));
+  for (const c of g.copy) console.log(`\n${c.label}:\n${indent(c.value)}`);
+  for (const note of g.notes) console.log(`\n${note}`);
+  if (cloudOff(app)) console.log(`\n${g.name} reaches Olna from ${g.maker}'s servers, which need a public HTTPS address, and this server is not on one yet.\n${makeReachable}`);
+  console.log(`\n${g.verified ? 'Tried with Olna.' : 'Not tried with Olna yet: these steps follow the maker\'s documentation.'} ${g.docs[0]}`);
+}
 
 const commands = {
   async status() {
@@ -430,6 +469,11 @@ for (const part of [readCli, providersCli, replayCli, usersCli]) {
   Object.assign(commands, added.commands);
   moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';
 }
+
+// "connect fitbit" connects a provider (cli/providers.js). Every other "connect" is about an
+// assistant.
+const connectProvider = commands.connect;
+commands.connect = () => (/^(fitbit|google-health|google)$/i.test(rest[0] || '') ? connectProvider() : connectApp());
 
 if (!command || command === 'help' || flags.has('--help')) {
   console.log(USAGE.replace('\n  --json ', `${moreUsage}\n  --json `));

@@ -375,6 +375,30 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
+  await t.test('connecting an agent: the address first, then the steps for the app you choose', async () => {
+    await go('connections');
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Connect an agent' });
+    assert.equal(await dialog.locator('.field code').first().innerText(), `${app.base}/mcp`);
+    // This server is on 127.0.0.1, so apps in the cloud cannot reach it; apps on the computer can.
+    await dialog.getByText('This server has no public HTTPS address yet').waitFor();
+    const choose = dialog.getByLabel('Steps for your app');
+    await choose.selectOption('cursor');
+    const href = await dialog.getByRole('link', { name: 'Add to Cursor' }).getAttribute('href');
+    assert.ok(href.startsWith('cursor://anysphere.cursor-deeplink/mcp/install?name=olna&config='));
+    assert.deepEqual(JSON.parse(Buffer.from(new URLSearchParams(href.split('?')[1]).get('config'), 'base64').toString()), { url: `${app.base}/mcp` });
+    await dialog.getByText('"mcpServers"').waitFor();
+    await choose.selectOption('claude-code');
+    await dialog.getByText(`claude mcp add --transport http olna --scope user ${app.base}/mcp`).waitFor();
+    await dialog.getByText('Tried with Olna.').waitFor();
+    await choose.selectOption('claude');
+    await dialog.getByText("Claude reaches Olna from Anthropic's servers").waitFor();
+    assert.equal(await dialog.getByRole('link', { name: 'Add to Cursor' }).count(), 0);
+    assert.ok((await page.evaluate(() => document.querySelector('dialog .dialog-body').scrollWidth <= document.querySelector('dialog .dialog-body').clientWidth)), 'no sideways scrolling');
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+  });
+
   await t.test('phone width: a tab bar with five places, and no sideways scrolling anywhere', async () => {
     await page.setViewportSize({ width: 375, height: 800 });
     await go('');

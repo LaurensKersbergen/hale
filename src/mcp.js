@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { buildBriefing } from './briefing.js';
 import { DAILY_METRICS } from './metrics.js';
 import { MAX_DAYS, requestedDay, today, workouts } from './query.js';
@@ -211,6 +212,24 @@ export function callTool(db, name, args = {}) {
 }
 
 const serverInfo = (version) => ({ name: 'hale', title: 'Olna (Apple Health)', version });
+
+// What a client can know before it connects: an MCP Server Card (SEP-2127), served at
+// /mcp/server-card. Name and description are those of server.json, the entry for the MCP
+// Registry. It is the same for everyone on a server and holds nothing of anyone: who reads
+// what is settled when an agent signs in.
+const REGISTRY = JSON.parse(readFileSync(new URL('../server.json', import.meta.url), 'utf8'));
+export function serverCard(baseUrl, version) {
+  return {
+    $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+    name: REGISTRY.name,
+    title: REGISTRY.title,
+    description: REGISTRY.description,
+    version,
+    websiteUrl: REGISTRY.websiteUrl,
+    repository: REGISTRY.repository,
+    remotes: [{ type: 'streamable-http', url: `${baseUrl}/mcp`, supportedProtocolVersions: SUPPORTED_VERSIONS }],
+  };
+}
 const rpcError = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } });
 
 // The result of tools/call, or null when there is no such tool.
