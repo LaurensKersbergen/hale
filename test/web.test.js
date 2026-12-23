@@ -421,6 +421,30 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
+  await t.test('connecting an agent: the address first, then the steps for the app you choose', async () => {
+    await go('connections');
+    await page.getByRole('button', { name: 'Connect agent' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Connect an agent' });
+    assert.equal(await dialog.locator('.field code').first().innerText(), `${app.base}/mcp`);
+    // This server is on 127.0.0.1, so apps in the cloud cannot reach it; apps on the computer can.
+    await dialog.getByText('This server has no public HTTPS address yet').waitFor();
+    const choose = dialog.getByLabel('Steps for your app');
+    await choose.selectOption('cursor');
+    const href = await dialog.getByRole('link', { name: 'Add to Cursor' }).getAttribute('href');
+    assert.ok(href.startsWith('cursor://anysphere.cursor-deeplink/mcp/install?name=olna&config='));
+    assert.deepEqual(JSON.parse(Buffer.from(new URLSearchParams(href.split('?')[1]).get('config'), 'base64').toString()), { url: `${app.base}/mcp` });
+    await dialog.getByText('"mcpServers"').waitFor();
+    await choose.selectOption('claude-code');
+    await dialog.getByText(`claude mcp add --transport http olna --scope user ${app.base}/mcp`).waitFor();
+    await dialog.getByText('Tried with Olna.').waitFor();
+    await choose.selectOption('claude');
+    await dialog.getByText("Claude reaches Olna from Anthropic's servers").waitFor();
+    assert.equal(await dialog.getByRole('link', { name: 'Add to Cursor' }).count(), 0);
+    assert.ok((await page.evaluate(() => document.querySelector('dialog .dialog-body').scrollWidth <= document.querySelector('dialog .dialog-body').clientWidth)), 'no sideways scrolling');
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').waitFor({ state: 'detached' });
+  });
+
   await t.test('phone width: a tab bar with five places, and no sideways scrolling anywhere', async () => {
     await page.setViewportSize({ width: 375, height: 800 });
     await go('');
@@ -968,4 +992,55 @@ test('consent for health data comes first: before the page, and before an agent 
   });
 
   await t.test('the page asked the server for nothing it refuses', () => assert.deepEqual(failed, []));
+});
+
+test('an open page asks what changed, and loads again only when something did', { skip: skip || false }, async (t) => {
+  const db = openDb(':memory:');
+  const auth = createAuth(db, KEY);
+  const steps = (value) => ingest(db, { samples: [{ metric: 'steps', start: Math.floor(Date.now() / 1000) - 60, end: Math.floor(Date.now() / 1000) - 30, value, source: 'Watch' }] });
+  steps(100);
+  const server = createServer(createApp({ db, auth }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  // The page's own clock, so that twenty seconds pass at once.
+  await page.clock.install();
+  await page.goto(`${base}/#key=${KEY}`);
+  await page.waitForSelector('.shell');
+  let asked = [];
+  page.on('requestfinished', (r) => asked.push(new URL(r.url()).pathname));
+  // What the page asks for when this much time passes.
+  const during = async (ms) => {
+    asked = [];
+    const answered = page.waitForResponse('**/api/changes');
+    await page.clock.fastForward(ms);
+    await answered;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(150);
+    return [...asked].sort();
+  };
+  const everything = ['/api/briefing', '/api/changes', '/api/health', '/api/me', '/api/metrics', '/api/status', '/api/workouts'];
+
+  assert.deepEqual(await during(20_000), everything, 'the first look has nothing to compare with');
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  steps(4321);
+  assert.deepEqual(await during(20_000), everything);
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  // What only time changes is seen as well.
+  assert.deepEqual(await during(5 * 60_000), everything);
+  // No answer to the question is a reason to look.
+  await page.route('**/api/changes', (route) => route.fulfill({ status: 500, json: {} }));
+  assert.deepEqual(await during(20_000), everything);
+  await page.unroute('**/api/changes');
+  // Coming back to the page looks at once.
+  asked = [];
+  const answered = page.waitForResponse('**/api/changes');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await answered;
 });

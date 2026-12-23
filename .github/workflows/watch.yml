@@ -1,0 +1,47 @@
+# Asks an Olna server every 15 minutes whether it is up, and fails the run when it is not.
+# GitHub then sends its usual e-mail about a failed run. It does nothing until you set, under
+# Settings > Secrets and variables > Actions:
+#   variable  HALE_URL    the public address of your Olna server, for example https://hale.example.com
+#   secret    ALERT_URL   optional: where the one-line report is posted (docs/launch/monitoring.md)
+#
+# It runs scripts/watch.sh, which asks /healthz and, when that fails, asks again after 90
+# seconds: a deploy leaves the server without an answer for a moment, and that is not an alert.
+#
+# OWNER_KEY is left out on purpose. That key opens everything on the server, health data
+# included, and a secret stored at GitHub is one more place it can leak from. Run the check
+# with the key from a machine of your own (docs/launch/monitoring.md).
+name: Watch Olna
+
+on:
+  schedule:
+    # Every 15 minutes, in UTC. GitHub may start a scheduled run late, or drop it when it is busy.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-hale
+  cancel-in-progress: true
+
+jobs:
+  watch:
+    name: Is Olna up?
+    # Without an address there is nothing to watch: the run is skipped, not failed.
+    if: ${{ vars.HALE_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/watch.sh
+          sparse-checkout-cone-mode: false
+      - name: Ask the server
+        env:
+          HALE_URL: ${{ vars.HALE_URL }}
+          ALERT_URL: ${{ secrets.ALERT_URL }}
+        run: |
+          # The logs of a public repository are public: the address does not show in them.
+          echo "::add-mask::$HALE_URL"
+          sh scripts/watch.sh

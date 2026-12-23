@@ -1,6 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json server.js hale.js ./
+COPY package.json server.js server.json hale.js ./
 COPY src ./src
 COPY cli ./cli
 COPY public ./public

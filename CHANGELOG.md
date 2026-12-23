@@ -30,6 +30,31 @@ What you can do with each version of Olna, newest first. The history of the repo
 - With the `sources` area an assistant also gets `list_connections` (what sends data and when, which agents and keys read it and what each may do; names and dates, never a key) and `get_activity` (the activity log).
 - An assistant that needs a permission it doesn't have asks you for it. Its app signs you in to Olna again, and the page shows only what is new, with what it may already do: one click, and it stays one assistant under *Connections*. Over MCP this is the step-up of the authorization specification: `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`. An app that doesn't sign in again, and a key, give you a link to Olna instead, where you allow it or say no. Olna remembers what you refused and doesn't ask again; you can still allow it under *Connections › Access*.
 - No assistant can make keys, connect or remove sources, change what itself or another assistant may do, invite anyone or delete data.
+- *Today* and *Data* open at once in a large archive. With three million readings the page kept the server busy for nearly five seconds every time it looked for something new, and nobody else got an answer meanwhile; now that takes a few milliseconds. The first start of this version counts your readings once, about a second for every million.
+- The page opens faster on a slow connection: a first visit takes about a third less time, and coming back loads 17 KB where it was 301. Files and answers go over the line compressed, for apps and assistants too, and a file your browser already has is not sent again.
+- An open page asks one small question every 20 seconds, whether anything changed, and loads your data again only when it did. It also looks at once when you come back to it.
+- *Connect agent* has *Steps for your app*: choose Claude, ChatGPT, Claude Code, Codex, Cursor, VS Code, Gemini CLI or one of ten others, and the page shows what to do, with your address already in the command or config. Cursor, VS Code, LM Studio and Goose have a button that adds Olna in one click. The MCP address is still the first thing on the screen.
+- When your server has no public HTTPS address, the page says which apps can still reach it (those on your computer) and which need [Make it reachable](README.md#make-it-reachable) first.
+- `node hale connect` lists the apps, and `node hale connect cursor` (or any other) prints the steps, command, config or one-click link for this server. `--json` gives the same to a script. `node hale connect fitbit` still connects Fitbit.
+- `GET /mcp/server-card` describes the server to anyone before signing in, as an MCP Server Card: its name, version and MCP address. It holds nothing of anyone.
+- `server.json` describes Olna for the official MCP Registry, with your own address as a template. It is not listed yet; a workflow that the owner starts by hand publishes it.
+- The README has a table of every app with how it connects and whether it has been tried. Only Claude Code has been tried with Olna so far.
+- A deploy no longer looks like a failure on your iPhone. When the server cannot be reached for a moment, the app keeps what it has not sent, tries again after 30 seconds, 2 minutes and 10 minutes, and says nothing. Only when the server has been away for more than 15 minutes does it say so, and that your data is kept. Other refusals are shown as before.
+- The server answers within a fraction of a second of starting, also when a new version has to upgrade a large database first. Until it is ready it says "starting" with a time to try again (`503` with `Retry-After`), and an agent gets an MCP error it can read, instead of no answer.
+- On `SIGTERM` the server takes no new requests, finishes the ones under way for up to 8 seconds (a send that was coming in is stored), lets the processes that store sends finish and close, closes its databases and stops.
+- On Railway, set *Draining time* to 10 seconds; Railway gives none by default. Railway no longer reads `railway.json` for a new service, so [railway.md](docs/railway.md) lists the settings to make by hand, and what the phone and agents see during a deploy.
+- `scripts/watch.sh` asks a second time, after 90 seconds, before it reports that the server is down, so a deploy does not set off an alert. This repository runs it every 15 minutes once you set the variable `HALE_URL` ([monitoring](docs/launch/monitoring.md)).
+
+## 3.5
+
+- The first sync from your iPhone is much faster. 100,000 readings over a 10 Mbit/s upload took 38 seconds and now take 4, and a ninth of the data goes over the line. The app reads the next part of your history while earlier parts are still being sent, three at a time, and gzips them.
+- The screen stays on while your history is being sent, so the phone no longer locks itself halfway and stops. A request that gets lost, or that finds the server restarting, is sent again instead of ending the sync.
+- The server stores a large send about 1.7 times as fast.
+- Many people can send at the same time. Sends are stored next to the server instead of in it, so opening the page or asking your assistant no longer waits for someone else's history, and what is new today goes ahead of it. 1,000 phones that started at once, with 15,000 readings each, were done in 50 seconds on a Mac with 10 processors.
+- A server with too much to do says when to come back, and the app does, instead of ending the sync with an error.
+- In an archive with a million readings, storing more history takes less than half of the time it did. This goes for a new archive, and for one you emptied; an archive you already have keeps working as it is.
+- For whoever runs a server: `INGEST_WORKERS` sets how many processes store sends, `MAX_OPEN_DATABASES` is now 512, and `scripts/measure-load.mjs` measures what a computer can take. See the [README](README.md#several-people-on-one-server).
+- A send to `/ingest` may be gzipped, from any source: see the [data model](docs/data-model.md). Update the server and the app in either order: an app sends plain JSON to a server that does not say it takes gzip.
 
 ## 3.4
 

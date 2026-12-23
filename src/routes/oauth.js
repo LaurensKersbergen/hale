@@ -237,7 +237,7 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         if (connectedBefore(identify(req), request)) return send(res, 302, null, { Location: back(req, request.redirectUri, request.state, request.error) }), true;
         return plain(400, request.error.error_description), true;
       }
-      page(res);
+      await page(res);
       return true;
     }
 

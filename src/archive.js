@@ -108,6 +108,11 @@ export function eraseData(db) {
     // The memories are gone, so their words leave the search index as well.
     rebuildMemoryIndex(db);
   });
+  // What comes next is most likely the whole history again, which goes in much faster without
+  // the index on ids. It is built again afterwards. A download on this connection keeps it.
+  try {
+    db.raw.exec('DROP INDEX IF EXISTS samples_external');
+  } catch {}
   // The copy from before an upgrade holds the readings that were just removed. It goes too.
   removeUpgradeCopy(db.path, { force: true });
   // The write-ahead log can still hold pages from before the removal. It is emptied now, or

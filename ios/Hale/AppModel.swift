@@ -16,6 +16,19 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastSync: Date?
     @Published private(set) var hasSentData = false
     @Published var problem: String?
+    /// Since when the server has not been reachable, while it is not. Kept across launches, so
+    /// that a wake-up hours later still knows how long it has been.
+    @Published private(set) var unreachableSince: Date?
+
+    /// The pauses before each new try while the server cannot be reached. A deploy takes a minute
+    /// or so; whatever lasts longer is left to the usual wake-ups, so a server that is down for
+    /// a day is not asked every few seconds by every phone. The checks make these short.
+    var retryPauses: [TimeInterval] = [30, 120, 600]
+    /// How long the server may be away before the app says so. Until then nothing is shown:
+    /// a deploy is not something to worry about.
+    var patience: TimeInterval = 15 * 60
+    private var retry: Task<Void, Never>?
+    private var retriesUsed = 0
 
     private let health = HealthReader()
     private let defaults = UserDefaults.standard
@@ -27,6 +40,7 @@ final class AppModel: ObservableObject {
         static let lastSync = "lastSync"
         static let hasSentData = "hasSentData"
         static let totalsThrough = "totalsThrough"
+        static let unreachableSince = "unreachableSince"
         /// Progress per feed, each followed by the feed's name.
         static let progress = "sync."
         /// Where the next request for changes starts.
@@ -44,13 +58,20 @@ final class AppModel: ObservableObject {
     /// Records per request. A large request is quicker while the app is open; in the background
     /// iOS allows little time and memory, and a small one is more likely to arrive whole.
     private var chunkSize: Int {
-        UIApplication.shared.applicationState == .active ? 2000 : 500
+        UIApplication.shared.applicationState == .active ? 5000 : 500
     }
+
+    /// Requests under way at the same time while history is sent, so that reading the next part
+    /// from Health does not wait for the network, nor one request for the answer to another.
+    private static let uploads = 3
+    /// Kinds of data that are asked for at the same time when looking for what is new.
+    private static let readers = 4
 
     private init() {
         connection = ConnectionStore.load()
         lastSync = defaults.object(forKey: Key.lastSync) as? Date
         hasSentData = defaults.bool(forKey: Key.hasSentData)
+        unreachableSince = defaults.object(forKey: Key.unreachableSince) as? Date
     }
 
     func launch() {
@@ -97,6 +118,7 @@ final class AppModel: ObservableObject {
         defaults.removeObject(forKey: Key.hasSentData)
         lastSync = nil
         hasSentData = false
+        serverBack()
     }
 
     // MARK: Sync
@@ -154,6 +176,7 @@ final class AppModel: ObservableObject {
             do {
                 try await sendEverythingNew(over: connection, cause: cause)
                 problem = nil
+                serverBack()
                 lastSync = Date()
                 defaults.set(lastSync, forKey: Key.lastSync)
             } catch HaleError.revoked {
@@ -166,6 +189,15 @@ final class AppModel: ObservableObject {
                 disconnect(tellServer: false)
                 problem = HaleError.revoked.localizedDescription
                 return
+            } catch HaleError.unreachable(_, let retryAfter) {
+                // Progress is remembered only for what the server stored, so what was not sent
+                // stays where it is and goes with the next try.
+                guard self.connection == connection else {
+                    requestedWhileBusy = true
+                    continue
+                }
+                serverAway(retryAfter: retryAfter)
+                return
             } catch is Superseded {
                 requestedWhileBusy = true
             } catch is CancellationError {
@@ -176,6 +208,8 @@ final class AppModel: ObservableObject {
                 return
             } catch {
                 problem = error.localizedDescription
+                // The server answered, with a refusal: it is reachable.
+                if error is HaleError { serverBack() }
                 return
             }
         } while requestedWhileBusy
@@ -185,6 +219,47 @@ final class AppModel: ObservableObject {
         if cause == .observer, historyRemains, mayContinueHistory(.appOpen) {
             Task { await self.sync(.appOpen) }
         }
+    }
+
+    /// The server could not be reached. Tries again after a pause, at most retryPauses.count
+    /// times in a row; says so only once it has been away for longer than patience.
+    private func serverAway(retryAfter: TimeInterval?) {
+        let since = unreachableSince ?? Date()
+        if unreachableSince == nil {
+            unreachableSince = since
+            defaults.set(since, forKey: Key.unreachableSince)
+        }
+        if Date().timeIntervalSince(since) >= patience, let server = connection?.server {
+            let format = DateFormatter()
+            format.dateStyle = Calendar.current.isDateInToday(since) ? .none : .medium
+            format.timeStyle = .short
+            let time = format.string(from: since)
+            // Plain HTTP is only used for a server on the home network.
+            let atHome = server.scheme == "http" ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network." : ""
+            problem = "Your server has not answered since \(time). Olna keeps what it has not sent yet and sends it once the server is back.\(atHome)"
+        } else {
+            problem = nil
+        }
+        guard retry == nil, retriesUsed < retryPauses.count else { return }
+        // The server may ask for a longer pause; it does not get a shorter one, nor one over an hour.
+        let pause = max(retryPauses[retriesUsed], min(retryAfter ?? 0, 3600))
+        retriesUsed += 1
+        retry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+            guard let self, !Task.isCancelled else { return }
+            self.retry = nil
+            await self.sync(.retry)
+        }
+    }
+
+    /// The server answered, or this phone is no longer paired with it.
+    private func serverBack() {
+        retry?.cancel()
+        retry = nil
+        retriesUsed = 0
+        guard unreachableSince != nil else { return }
+        unreachableSince = nil
+        defaults.removeObject(forKey: Key.unreachableSince)
     }
 
     /// Gives a sync that is under way a little time to finish when the app goes to the background.
@@ -216,79 +291,166 @@ final class AppModel: ObservableObject {
         let now = Date()
         let through = defaults.object(forKey: Key.totalsThrough) as? Date
         let from = HealthReader.utcDay((through ?? now).addingTimeInterval(-3 * 86400))
-        var recent = Batch()
-        for case .totals(let metric) in Feed.all {
-            activity = metric.title
-            recent.samples += try await health.hourlyTotals(metric, from: from, to: now)
+        let totals: [Metric] = Feed.all.compactMap { if case .totals(let metric) = $0 { return metric } else { return nil } }
+        let recent = try await each(totals) { metric in
+            self.activity = metric.title
+            return try await self.health.hourlyTotals(metric, from: from, to: now)
         }
-        try await send(recent, over: connection, as: live)
+        try await send(Batch(samples: recent.flatMap { $0 }), over: connection, as: live)
         defaults.set(now, forKey: Key.totalsThrough)
         // The history of these kinds is everything before the first of those days.
-        for case .totals(let metric) in Feed.all where defaults.object(forKey: Key.cursor + metric.identifier.rawValue) == nil {
+        for metric in totals where defaults.object(forKey: Key.cursor + metric.identifier.rawValue) == nil {
             defaults.set(from, forKey: Key.cursor + metric.identifier.rawValue)
         }
 
         // Every other kind: what was added to or removed from Health since the previous sync.
         // A feed that has not started yet is left to the history below.
-        for feed in Feed.all where defaults.bool(forKey: Key.caughtUp + feed.name) {
-            activity = feed.title
-            var anchor = loadAnchor(feed.name)
+        try await each(Feed.all.filter { defaults.bool(forKey: Key.caughtUp + $0.name) }) { feed in
+            self.activity = feed.title
+            var anchor = self.loadAnchor(feed.name)
             while true {
                 try Task.checkCancellation()
-                let page = try await health.changes(feed, after: anchor, limit: chunkSize)
-                try await send(page.batch, over: connection, as: live)
+                let page = try await self.health.changes(feed, after: anchor, limit: self.chunkSize)
+                try await self.send(page.batch, over: connection, as: live)
                 guard let next = page.anchor else { break }
-                saveAnchor(next, feed.name)
+                self.saveAnchor(next, feed.name)
                 anchor = next
                 if !page.hasMore { break }
             }
         }
 
-        // History: the newest part of every kind first, one request per kind in turn, so that
-        // the last weeks of everything are on the server long before the first year of anything.
-        var open = Feed.all.filter { !defaults.bool(forKey: Key.done + $0.name) }
-        while !open.isEmpty, mayContinueHistory(cause) {
-            var unfinished: [Feed] = []
-            for feed in open {
-                try Task.checkCancellation()
-                activity = feed.title
-                if try await sendOlder(feed, over: connection, as: historical) {
-                    unfinished.append(feed)
-                }
+        try await sendHistory(over: connection, as: historical, cause: cause)
+    }
+
+    /// Does something for every item, a few at a time, and returns what came out in the order in
+    /// which it was done. The first error ends the rest.
+    @discardableResult
+    private func each<Item: Sendable, Output: Sendable>(_ items: [Item], _ work: @escaping @MainActor @Sendable (Item) async throws -> Output) async throws -> [Output] {
+        try await withThrowingTaskGroup(of: Output.self) { group in
+            var rest = items[...]
+            for item in rest.prefix(AppModel.readers) { group.addTask { try await work(item) } }
+            rest = rest.dropFirst(AppModel.readers)
+            var done: [Output] = []
+            while let output = try await group.next() {
+                done.append(output)
+                if let item = rest.popFirst() { group.addTask { try await work(item) } }
             }
-            open = unfinished
-            // Something new came up: the caller starts over, and new data goes before old.
-            if requestedWhileBusy { return }
+            return done
         }
     }
 
-    /// Sends the next older part of one feed, and only then remembers how far it got. A sync
-    /// that is interrupted therefore resumes where it stopped, and nothing is skipped.
-    /// Returns false once the feed has been sent to its beginning.
-    private func sendOlder(_ feed: Feed, over connection: Connection, as delivery: Delivery) async throws -> Bool {
+    // MARK: History
+
+    /// How far one feed's history has been read, which runs ahead of how far it has been stored.
+    @MainActor
+    private final class Place {
+        /// Where the next part starts.
+        var cursor: Date?
+        private var parts: [(id: Int, cursor: Date?, isLast: Bool, isStored: Bool)] = []
+        private var count = 0
+
+        init(cursor: Date?) { self.cursor = cursor }
+
+        /// Notes a part that was read and is about to be sent.
+        func add(isLast: Bool) -> Int {
+            count += 1
+            parts.append((count, cursor, isLast, false))
+            return count
+        }
+
+        /// The server has this part. Returns how far everything is stored without a gap: a part
+        /// can arrive before the one that was read before it, and then does not count yet.
+        func stored(_ id: Int) -> (cursor: Date?, isDone: Bool)? {
+            guard let index = parts.firstIndex(where: { $0.id == id }) else { return nil }
+            parts[index].isStored = true
+            var reached: (cursor: Date?, isDone: Bool)?
+            while let first = parts.first, first.isStored {
+                reached = (first.cursor, first.isLast)
+                parts.removeFirst()
+            }
+            return reached
+        }
+    }
+
+    /// The newest part of every kind first, one part per kind in turn, so that the last weeks of
+    /// everything are on the server long before the first year of anything. Parts are read one
+    /// after the other and sent a few at a time. Progress is remembered once the server has a
+    /// part and all newer ones of its kind, so a sync that is interrupted resumes where it
+    /// stopped, and nothing is skipped.
+    private func sendHistory(over connection: Connection, as delivery: Delivery, cause: SyncCause) async throws {
+        var open = Feed.all.filter { !defaults.bool(forKey: Key.done + $0.name) }
+        guard !open.isEmpty, mayContinueHistory(cause) else { return }
+
+        // A phone that locks itself halfway stops the sync: iOS suspends the app, and Health
+        // cannot be read. This only holds while the app is on the screen.
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = false }
+
+        var places: [String: Place] = [:]
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            var sending = 0
+            // When something new came up the caller starts over, and new data goes before old.
+            while !open.isEmpty, !requestedWhileBusy, mayContinueHistory(cause) {
+                try Task.checkCancellation()
+                let feed = open.removeFirst()
+                activity = feed.title
+                let place = places[feed.name] ?? Place(cursor: defaults.object(forKey: Key.cursor + feed.name) as? Date)
+                places[feed.name] = place
+
+                let (batch, hasMore) = try await readOlder(feed, from: place, over: connection)
+                if hasMore { open.append(feed) }
+                let part = place.add(isLast: !hasMore)
+                if batch.count == 0 {
+                    try store(part, of: feed, at: place, over: connection)
+                    continue
+                }
+                if sending >= AppModel.uploads {
+                    try await group.next()
+                    sending -= 1
+                }
+                sending += 1
+                group.addTask {
+                    try await self.send(batch, over: connection, as: delivery)
+                    try await self.store(part, of: feed, at: place, over: connection)
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
+    /// Remembers that the server has a part.
+    private func store(_ part: Int, of feed: Feed, at place: Place, over connection: Connection) throws {
+        guard self.connection == connection else { throw Superseded() }
+        guard let reached = place.stored(part) else { return }
+        if let cursor = reached.cursor { defaults.set(cursor, forKey: Key.cursor + feed.name) }
+        if reached.isDone { defaults.set(true, forKey: Key.done + feed.name) }
+    }
+
+    /// Reads the next older part of one feed and moves its place. The second value is false once
+    /// the feed has been read to its beginning.
+    private func readOlder(_ feed: Feed, from place: Place, over connection: Connection) async throws -> (Batch, Bool) {
         let size = chunkSize
-        let cursor = defaults.object(forKey: Key.cursor + feed.name) as? Date
 
         if case .totals(let metric) = feed {
             // An hour is one record, so this many days fill one request.
             // The cursor is set with the first totals, above. Without one there is nothing to go on.
-            guard let end = cursor else { return false }
+            guard let end = place.cursor else { return (Batch(), false) }
             let start = end.addingTimeInterval(-Double(size / 24) * 86400)
             let totals = try await health.hourlyTotals(metric, from: start, to: end)
-            try await send(Batch(samples: totals), over: connection, as: delivery)
-            defaults.set(start, forKey: Key.cursor + feed.name)
-            if try await health.hasSamples(of: metric, before: start) { return true }
-            defaults.set(true, forKey: Key.done + feed.name)
-            return false
+            let hasMore = try await health.hasSamples(of: metric, before: start)
+            place.cursor = start
+            return (Batch(samples: totals), hasMore)
         }
 
         // First the anchor of this moment, so that whatever changes while the history is on its
         // way is picked up as new data. Health only gives it at the end of all there is.
         if !defaults.bool(forKey: Key.caughtUp + feed.name) {
             var anchor = loadAnchor(feed.name)
+            if anchor == nil { anchor = try await health.recentAnchor(feed) }
             while true {
                 try Task.checkCancellation()
                 let page = try await health.changes(feed, after: anchor, limit: 10_000, keep: false)
+                guard self.connection == connection else { throw Superseded() }
                 if let next = page.anchor {
                     saveAnchor(next, feed.name)
                     anchor = next
@@ -298,14 +460,9 @@ final class AppModel: ObservableObject {
             defaults.set(true, forKey: Key.caughtUp + feed.name)
         }
 
-        let page = try await health.history(feed, endingBy: cursor, limit: size)
-        try await send(page.batch, over: connection, as: delivery)
-        if let oldest = page.oldest {
-            defaults.set(oldest, forKey: Key.cursor + feed.name)
-        }
-        if page.hasMore { return true }
-        defaults.set(true, forKey: Key.done + feed.name)
-        return false
+        let page = try await health.history(feed, endingBy: place.cursor, limit: size)
+        if let oldest = page.oldest { place.cursor = oldest }
+        return (page.batch, page.hasMore)
     }
 
     /// Sends a batch in requests of at most one chunk. Returns once the server has stored it all.
