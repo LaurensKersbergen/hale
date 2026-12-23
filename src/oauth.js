@@ -7,10 +7,12 @@
 // a new pair, and a refresh token that shows up a second time ends the whole grant.
 import { createHash, randomBytes } from 'node:crypto';
 import { safeEqual, sha256, tidy } from './auth.js';
+import { checkAreas, grantedAreas, scopeOf } from './permissions.js';
 
 export const ACCESS_TTL = 3600;
 export const REFRESH_TTL = 60 * 86400;
 export const CODE_TTL = 60;
+// What a 401 asks for: everything. The person then ticks what this agent may read.
 export const SCOPE = 'read';
 export const ACCESS_RE = /^hale_at_[A-Za-z0-9_-]{43}$/;
 export const REFRESH_RE = /^hale_rt_[A-Za-z0-9_-]{43}$/;
@@ -232,7 +234,10 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
     for (const row of db.all('SELECT id FROM oauth_grants WHERE id NOT IN (SELECT grant_id FROM oauth_tokens WHERE spent IS NULL)')) endGrant(row.id);
   }
 
+  // The scope in a token answer is what the grant holds now: what the person approved, or
+  // changed it to since. Nothing a client sends changes it.
   function mint(grantId, now) {
+    const { scope } = db.get('SELECT scope FROM oauth_grants WHERE id = ?', grantId);
     const access = `hale_at_${randomBytes(32).toString('base64url')}`;
     const refresh = `hale_rt_${randomBytes(32).toString('base64url')}`;
     const at = seconds(now);
@@ -240,29 +245,34 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
       db.run('INSERT INTO oauth_tokens (hash, grant_id, kind, expires) VALUES (?, ?, ?, ?)', sha256(token), grantId, kind, at + ttl);
       index(sha256(token), at + ttl);
     }
-    return { grant: grantId, access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope: SCOPE };
+    return { grant: grantId, access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL, refresh_token: refresh, scope };
   }
 
-  const find = (token, kind) => db.get('SELECT t.hash, t.grant_id, t.expires, t.spent, g.client_id, g.client_name, g.resource, g.last_used FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.hash = ? AND t.kind = ?', sha256(token), kind);
+  const find = (token, kind) => db.get('SELECT t.hash, t.grant_id, t.expires, t.spent, g.client_id, g.client_name, g.resource, g.scope, g.last_used FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE t.hash = ? AND t.kind = ?', sha256(token), kind);
 
   return {
     // A person approved a client: the grant and its first pair of tokens.
-    issue({ clientId, clientName, resource }, now = Date.now()) {
+    //   areas  what the person allowed it to read (permissions.js); null is everything
+    issue({ clientId, clientName, resource, areas = null }, now = Date.now()) {
+      const scope = scopeOf(checkAreas(areas));
       return db.tx(() => {
         prune(now);
-        const id = Number(db.run('INSERT INTO oauth_grants (client_id, client_name, resource, scope, created) VALUES (?, ?, ?, ?, ?)', clientId, clientName, resource, SCOPE, seconds(now)).lastInsertRowid);
+        const id = Number(db.run('INSERT INTO oauth_grants (client_id, client_name, resource, scope, created) VALUES (?, ?, ?, ?, ?)', clientId, clientName, resource, scope, seconds(now)).lastInsertRowid);
         return mint(id, now);
       });
     },
 
-    // { id, name, scope } for an access token that is valid and was made for this resource,
-    // otherwise null. A token made for another address is not accepted here.
+    // { id, name, scope, grant, areas } for an access token that is valid and was made for
+    // this resource, otherwise null. A token made for another address is not accepted here.
+    // areas is read from the grant at every request: a change by the person counts at once,
+    // also for an access token that was handed out before it.
     checkAccess(token, resource, now = Date.now()) {
       if (typeof token !== 'string' || !ACCESS_RE.test(token) || typeof resource !== 'string') return null;
       const row = find(token, 'access');
       if (!row || row.expires <= seconds(now) || !safeEqual(row.resource, resource)) return null;
       if (!row.last_used || seconds(now) - row.last_used > 60) db.tryRun('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
-      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id };
+      const areas = grantedAreas(row.scope);
+      return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id, ...(areas ? { areas } : {}) };
     },
 
     // Trades a refresh token for a new pair. The old one is spent; seeing it again means two
@@ -314,9 +324,16 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
     // never held up by a limit that others filled.
     knowsRefresh: (token) => typeof token === 'string' && REFRESH_RE.test(token) && Boolean(find(token, 'refresh')),
 
+    // areas: null for everything.
     list(now = Date.now()) {
       db.tx(() => prune(now));
-      return db.all('SELECT id, client_name AS name, client_id, created, last_used FROM oauth_grants ORDER BY id');
+      return db.all('SELECT id, client_name AS name, client_id, created, last_used, scope FROM oauth_grants ORDER BY id').map((row) => ({ ...row, areas: grantedAreas(row.scope) }));
+    },
+
+    // The person changes what an agent may read. It counts from its next request, and the
+    // next token answer says so. True when there is such an agent.
+    limit(id, areas) {
+      return db.run('UPDATE oauth_grants SET scope = ? WHERE id = ?', scopeOf(checkAreas(areas)), id).changes > 0;
     },
 
     revokeAll() {

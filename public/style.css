@@ -137,7 +137,8 @@ kbd {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -491,7 +492,8 @@ main:focus {
 input[type="text"],
 input[type="password"],
 input[type="number"],
-select {
+select,
+textarea {
   width: 100%;
   height: var(--control);
   padding: 0 var(--space-3);
@@ -506,13 +508,15 @@ select {
     box-shadow var(--move-hover);
 }
 
-input::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: var(--ui-ink-2);
   opacity: 0.8;
 }
 
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+textarea:focus-visible {
   border-color: var(--ui-accent);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--ui-accent) 22%, transparent);
   outline: 2px solid transparent;
@@ -520,6 +524,15 @@ select:focus-visible {
 
 input:disabled {
   opacity: 0.5;
+}
+
+/* Text of a few lines that the person writes, such as a section of the profile. */
+textarea {
+  height: auto;
+  min-height: 6rem;
+  padding: var(--space-2) var(--space-3);
+  line-height: 1.5;
+  resize: vertical;
 }
 
 input[type="number"] {
@@ -572,6 +585,27 @@ select {
   align-items: flex-start;
   gap: 0.625rem;
   cursor: pointer;
+}
+
+.area-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.area-choices legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+
+.area-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
 }
 
 input[type="checkbox"] {
@@ -2969,6 +3003,7 @@ input.command-input:focus-visible {
   input[type="password"],
   input[type="number"],
   select,
+  textarea,
   .row input,
   .row select,
   .toolbar select,

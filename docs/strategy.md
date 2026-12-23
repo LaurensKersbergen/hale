@@ -81,7 +81,7 @@ After passing the [privacy and handover checks](launch/checklist.md#before-we-us
 
 **Who makes the decision?** Olna can point out a gap and draft a question. Only you and the people caring for you can agree on a plan and confirm what happened.
 
-**What leaves your device?** Today, Olna stores readings on a server you choose. Its Model Context Protocol (MCP) server gives an approved assistant ongoing read access until you revoke it. Our goal is to support encrypted storage on your device, permission to share a single answer and an audit log showing who received it.
+**What leaves your device?** Today, Olna stores readings on a server you choose. Its Model Context Protocol (MCP) server gives an approved assistant ongoing read access to the areas you allow, until you revoke it, and a log shows which assistant read what and when. Our goal is to support encrypted storage on your device and permission to share a single answer.
 
 ## How we grow
 

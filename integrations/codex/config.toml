@@ -1,0 +1,5 @@
+# Add to ~/.codex/config.toml. Replace the address with your Olna server's; the key comes from
+# the environment variable OLNA_KEY ("node hale context-key Codex"), never from this file.
+[mcp_servers.olna]
+url = "https://health.example.com/mcp"
+bearer_token_env_var = "OLNA_KEY"

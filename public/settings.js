@@ -2,6 +2,7 @@ import { api, state, refresh, num, plural, dateText, hasData, page, pageHead, ro
 import { h, icon, busy, copyField, textField, openDialog, confirmAction, toast } from './ui.js';
 import { importFile, importSummary } from './import.js';
 import { profileSection, keepingRows, serverSection, peopleSection } from './views.js';
+import { profilePart } from './profile.js';
 
 // Settings is a short list of parts, each with a few rows. What a good default covers sits
 // behind "Advanced"; what removes things sits at the end.
@@ -15,7 +16,8 @@ const TARGETS = [
 
 // The parts, in the order of the list. People is there for the admin of a server with several.
 export const settingsPages = () => [
-  { id: 'general', label: 'General', icon: 'target', words: 'targets heart rate birth year profile' },
+  { id: 'general', label: 'General', icon: 'target', words: 'targets heart rate birth year' },
+  { id: 'profile', label: 'Profile', icon: 'pulse', words: 'profile about me goals conditions injuries medication allergies advice preferences agents' },
   { id: 'data', label: 'Data', icon: 'database', words: 'import export delete keep retention backup payloads' },
   { id: 'account', label: 'Account', icon: 'person', words: 'key sign out consent remove' },
   state.health?.server && { id: 'people', label: 'People', icon: 'people', words: 'invite members reset code' },
@@ -94,7 +96,7 @@ function dataPart() {
 
   const wipe = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', id: 'wipe' }, 'Delete');
   wipe.addEventListener('click', async () => {
-    if (!(await confirmAction({ title: 'Delete all health data?', body: 'Every stored measurement is removed from this server. Your account, your keys, your connections, your targets and the record of your consent stay.', action: 'Delete all', danger: true }))) return;
+    if (!(await confirmAction({ title: 'Delete all health data?', body: 'Every stored measurement and your written profile are removed from this server. Your account, your keys, your connections, your targets and the record of your consent stay.', action: 'Delete all', danger: true }))) return;
     busy(wipe, async () => {
       try {
         await api('/api/data', { method: 'DELETE' });
@@ -211,7 +213,7 @@ function accountPart() {
 
 // ------------------------------------------------------------------- shell
 
-const PARTS = { general: generalPart, data: dataPart, account: accountPart, people: () => [peopleSection()], server: () => [serverSection()] };
+const PARTS = { general: generalPart, profile: profilePart, data: dataPart, account: accountPart, people: () => [peopleSection()], server: () => [serverSection()] };
 
 // On a wide screen the list of parts stays beside the part that is open. On a phone the list
 // is its own screen and a part opens from it.

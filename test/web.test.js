@@ -211,6 +211,29 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.waitForFunction(() => /Heart rate zones count from/.test(document.body.innerText));
   });
 
+  await t.test('the written profile is saved as the person leaves a field, and shown as text only', async () => {
+    await go('settings/profile');
+    await page.waitForSelector('textarea[name=goals]');
+    assert.match(await page.locator('main').innerText(), /Every agent you connect reads this/);
+    assert.deepEqual(await page.locator('textarea').evaluateAll((fields) => fields.map((f) => f.name)), ['about', 'goals', 'health', 'preferences', 'other']);
+    const markup = '<img src=x onerror="window.injected = 1">Run 10 km\nunder 50 minutes';
+    await page.fill('textarea[name=goals]', markup);
+    await page.press('textarea[name=goals]', 'Tab');
+    await page.getByText('Saved', { exact: true }).first().waitFor();
+    assert.equal((await (await page.request.get(app.base + '/api/profile')).json()).sections.goals.text, markup);
+    // Opened again, it is the same text, and none of it became part of the page.
+    await go('settings/profile');
+    await page.waitForSelector('textarea[name=goals]');
+    assert.equal(await page.inputValue('textarea[name=goals]'), markup);
+    assert.match(await page.locator('main').innerText(), /Last changed on/);
+    assert.deepEqual([await page.evaluate(() => window.injected), await page.locator('main img').count()], [undefined, 0]);
+    // Emptying a field removes the section.
+    await page.fill('textarea[name=goals]', '');
+    await page.press('textarea[name=goals]', 'Tab');
+    await page.getByText('Removed', { exact: true }).first().waitFor();
+    assert.equal((await (await page.request.get(app.base + '/api/profile')).json()).sections.goals.text, '');
+  });
+
   await t.test('keeping and leaving, and the server', async () => {
     await go('settings/data');
     // What a good default covers is behind Advanced, closed until asked for.
@@ -414,14 +437,14 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.waitForFunction(() => location.hash === '#/settings');
     // The URL changes before the settings view finishes rendering.
     await page.locator('.subnav').waitFor({ state: 'visible', timeout: 5000 });
-    for (const route of ['', 'data', 'sources', 'sources/deliveries', 'sources/priority', 'connections', 'settings', 'settings/general', 'settings/data', 'settings/account', 'settings/server']) {
+    for (const route of ['', 'data', 'sources', 'sources/deliveries', 'sources/priority', 'connections', 'settings', 'settings/general', 'settings/profile', 'settings/data', 'settings/account', 'settings/server']) {
       await go(route);
       await page.waitForTimeout(600);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(width <= 375, `${route || 'today'} is ${width}px wide`);
     }
     await page.setViewportSize({ width: 320, height: 700 });
-    for (const route of ['', 'data', 'connections', 'settings/data']) {
+    for (const route of ['', 'data', 'connections', 'settings/data', 'settings/profile']) {
       await go(route);
       await page.waitForTimeout(400);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
@@ -694,6 +717,10 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
     const text = await page.locator('main').innerText();
     assert.match(text, /It cannot: change, add or delete anything/);
+    // A box for each area. Meals, the cycle and pregnancy are for the person to tick.
+    assert.match(text, /Meals, the menstrual cycle and pregnancy/);
+    assert.equal(await page.locator('#consent-area-events').isChecked(), false);
+    for (const area of ['briefing', 'sleep', 'workouts', 'readings', 'sources']) assert.equal(await page.locator(`#consent-area-${area}`).isChecked(), true, area);
     assert.match(text, /runs on the computer your browser is on/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
   });
@@ -719,8 +746,22 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     await page.getByRole('button', { name: 'Manage agents' }).click();
     const row = page.locator('#connected-agents .conn');
     assert.equal(await row.locator('.conn-name').innerText(), NAME);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can only read · connected \w+ \d+, \d{4} · last used just now/);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · connected \w+ \d+, \d{4} · last used just now/);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    // What it may read is changed in place, and counts for the token it holds.
+    await row.getByRole('button', { name: /^What .* may read$/ }).click();
+    const access = page.locator('dialog.is-sheet').last();
+    await access.getByText('It has not read anything yet.').waitFor();
+    assert.equal(await access.locator('input[name=events]').isChecked(), false);
+    await access.locator('input[name=sleep]').uncheck();
+    await access.getByRole('button', { name: 'Save' }).click();
+    await access.getByText('Saved').waitFor();
+    const tools = async () => (await (await read()).json()).result.tools.map((t) => t.name);
+    assert.equal((await tools()).includes('get_sleep'), false);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await access.getByRole('button', { name: 'Close' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('dialog').length === 1);
+    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources/);
     // Revoking asks first. Cancel leaves the agent working.
     const asked = page.locator('dialog.is-alert');
     await row.getByRole('button', { name: /^Revoke/ }).click();
@@ -845,4 +886,55 @@ test('consent for health data comes first: before the page, and before an agent 
   });
 
   await t.test('the page asked the server for nothing it refuses', () => assert.deepEqual(failed, []));
+});
+
+test('an open page asks what changed, and loads again only when something did', { skip: skip || false }, async (t) => {
+  const db = openDb(':memory:');
+  const auth = createAuth(db, KEY);
+  const steps = (value) => ingest(db, { samples: [{ metric: 'steps', start: Math.floor(Date.now() / 1000) - 60, end: Math.floor(Date.now() / 1000) - 30, value, source: 'Watch' }] });
+  steps(100);
+  const server = createServer(createApp({ db, auth }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  // The page's own clock, so that twenty seconds pass at once.
+  await page.clock.install();
+  await page.goto(`${base}/#key=${KEY}`);
+  await page.waitForSelector('.shell');
+  let asked = [];
+  page.on('requestfinished', (r) => asked.push(new URL(r.url()).pathname));
+  // What the page asks for when this much time passes.
+  const during = async (ms) => {
+    asked = [];
+    const answered = page.waitForResponse('**/api/changes');
+    await page.clock.fastForward(ms);
+    await answered;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(150);
+    return [...asked].sort();
+  };
+  const everything = ['/api/briefing', '/api/changes', '/api/health', '/api/me', '/api/metrics', '/api/status', '/api/workouts'];
+
+  assert.deepEqual(await during(20_000), everything, 'the first look has nothing to compare with');
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  steps(4321);
+  assert.deepEqual(await during(20_000), everything);
+  assert.deepEqual(await during(20_000), ['/api/changes']);
+  // What only time changes is seen as well.
+  assert.deepEqual(await during(5 * 60_000), everything);
+  // No answer to the question is a reason to look.
+  await page.route('**/api/changes', (route) => route.fulfill({ status: 500, json: {} }));
+  assert.deepEqual(await during(20_000), everything);
+  await page.unroute('**/api/changes');
+  // Coming back to the page looks at once.
+  asked = [];
+  const answered = page.waitForResponse('**/api/changes');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await answered;
 });

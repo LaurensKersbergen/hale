@@ -1,4 +1,5 @@
 import { statSync, statfsSync } from 'node:fs';
+import { readingTotals } from './counts.js';
 import { UPGRADED_AT, upgradeCopy } from './db.js';
 import { listJobs } from './jobs.js';
 import { frozenStatus, retentionConfirmed, retentionStatus, unconfirmedNote } from './retention.js';
@@ -26,7 +27,7 @@ export function healthReport({ db, dataDir, file, version, now = Date.now() / 10
 
   let database = null;
   try {
-    database = { bytes: file && file !== ':memory:' ? statSync(file).size : null, raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n, readings: db.get('SELECT COUNT(*) AS n FROM samples').n };
+    database = { bytes: file && file !== ':memory:' ? statSync(file).size : null, raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n, readings: readingTotals(db).readings };
   } catch {}
 
   // A provider is expected when it delivered something itself in the last month and did not

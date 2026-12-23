@@ -1,6 +1,6 @@
 import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
 import { h, icon, kbd, MOD, busy, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
-import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent } from './connect.js';
+import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
 import { DAY, rolling } from './trend.js';
 import { goalOf, metric, metricInText, minutesFromHeart, pillarLead, writerFor } from './metrics.js';
@@ -16,6 +16,10 @@ let cleanup = null;
 // Things a page starts (timers, observers) and must stop when it is drawn again.
 const cleanups = [];
 let lastSnapshot = '';
+// What the server said the last time everything was loaded because something had changed, and
+// when everything was last loaded.
+let lastRevision = null;
+let loadedAt = 0;
 // Today moves into place once, the first time it is shown.
 let todaySeen = false;
 
@@ -40,6 +44,7 @@ async function load() {
     days.set(day, row);
   }
   series.rows = [...days.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+  loadedAt = Date.now();
   Object.assign(state, { status, briefing, health, me, series: series.rows, strengthDays: new Set(workouts.workouts.filter((w) => w.strength).map((w) => w.day)) });
   // Uptime and memory change all the time, so only what a person would act on is compared.
   return JSON.stringify([status, briefing.pillars, briefing.focus, briefing.stale, health?.problems, health?.providers]);
@@ -359,13 +364,15 @@ async function renderConsent() {
 
   const error = h('p', { cls: 'error', role: 'alert' });
   const approve = h('button', { cls: 'btn btn-primary', type: 'button', id: 'consent-approve' }, 'Approve');
+  // One box per area. Meals, the cycle and pregnancy come unticked: the person ticks them.
+  const choices = areaChoices(info.areas || [], { id: 'consent-area', onChange: (list) => (error.textContent = list.length ? '' : 'Tick at least one, or refuse.') });
   const refuse = h('button', { cls: 'btn', type: 'button', id: 'consent-refuse' }, 'Refuse');
   const decide = (yes) =>
     busy(yes ? approve : refuse, async () => {
       approve.disabled = refuse.disabled = true;
       error.textContent = '';
       try {
-        const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes } });
+        const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes, ...(yes ? { areas: choices.value() } : {}) } });
         location.assign(redirect);
         // The buttons stay as they are until the browser has left.
         await new Promise((r) => setTimeout(r, 4000));
@@ -384,11 +391,11 @@ async function renderConsent() {
   flow({ title: 'Connect an agent?', wide: true, cls: 'consent' },
     h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' asks to read your health data on this server.'),
     h('ul', { cls: 'plain consent-facts' },
-      h('li', {}, h('strong', {}, 'It may read: '), 'your briefing, readings, sleep, workouts and where they come from.'),
-      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything.'),
+      h('li', {}, h('strong', {}, 'It cannot: '), 'change, add or delete anything. You can change what it may read later, under Connections.'),
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
     ),
+    choices.el,
     h('p', { cls: 'notice is-warn' }, info.loopback
       ? 'This app runs on the computer your browser is on, and Olna cannot check its name. Approve only if you started this yourself a moment ago.'
       : 'Olna cannot check the name. Approve only if you started this yourself and the address belongs to that app.'),
@@ -730,9 +737,31 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   void document.body.offsetHeight;
   requestAnimationFrame(() => requestAnimationFrame(() => doc.classList.remove('no-transitions')));
 });
-setInterval(() => {
-  if (state.status && document.visibilityState === 'visible' && root.querySelector('.shell')) refresh().catch(() => {});
-}, 20000);
+// An open page keeps up with what arrives. It asks one small question, and loads again only
+// when something changed. What changes as time passes, such as a source that has gone quiet or
+// a disk that fills up, is not in that answer, so everything is loaded now and then anyway.
+const LOOK_EVERY = 20_000;
+const LOAD_ANYWAY = 5 * 60_000;
+let looking = false;
+async function look() {
+  if (looking || !state.status || document.visibilityState !== 'visible' || !root.querySelector('.shell')) return;
+  looking = true;
+  try {
+    // Asked before loading: what arrives in between is then seen the next time. No answer is
+    // treated as a change, so loading finds out what is wrong.
+    const revision = (await api('/api/changes').catch(() => null))?.revision ?? null;
+    if (revision !== null && revision === lastRevision && Date.now() - loadedAt < LOAD_ANYWAY) return;
+    await refresh();
+    lastRevision = revision;
+  } catch {
+    // The next look tries again.
+  } finally {
+    looking = false;
+  }
+}
+setInterval(look, LOOK_EVERY);
+// Someone who comes back to the page does not wait for the next look.
+document.addEventListener('visibilitychange', look);
 
 installShortcuts({
   menu: openMenu,

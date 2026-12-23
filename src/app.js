@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,22 +8,28 @@ import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
+import { createAssets, packed } from './assets.js';
 import { HttpError, TAKES_GZIP, parseBody } from './body.js';
 import { healthReport } from './health.js';
 import { LEGAL_PAGES, createLegal } from './legal.js';
+import { readingTotals } from './counts.js';
 import * as logger from './log.js';
 import { LIMIT_AREAS, checkLimits } from './auth.js';
+import { listActivity, outcomeOf, readerOf, record, summarize } from './activity.js';
+import { CODE_ROUTES, ROUTE_AREAS, areaList, areaOfCode, areaFor, checkAreas, mayRead, mayReadCode, permissionsOf, refusal } from './permissions.js';
+import { DAILY_METRICS } from './metrics.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
 import { IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
-import { answerMcp } from './mcp.js';
+import { answerMcp, toolsFor } from './mcp.js';
+import { buildContext } from './context.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
 import { createSends } from './sends.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
-import { metricsTable, workouts } from './query.js';
+import { metricsTable, today, workouts } from './query.js';
 import { createFailureGate, createRateLimiter } from './ratelimit.js';
 import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
@@ -59,6 +66,9 @@ const CONSENT_FREE = [
   ['POST', /^\/api\/consent$/],
   ['GET', /^\/api\/(?:export|backup)$/],
   ['DELETE', /^\/api\/(?:account|data|sources\/data|tokens(?:\/\d+)?|oauth\/grants\/\d+|providers\/[a-z-]+)$/],
+  // Changing what an agent or a key may read, and seeing what they read.
+  ['PUT', /^\/api\/(?:tokens\/\d+|oauth\/grants\/\d+)$/],
+  ['GET', /^\/api\/activity$/],
   ['POST', /^\/api\/account\/key$/],
   [null, /^\/api\/admin\//],
 ];
@@ -80,6 +90,8 @@ const STATIC = {
   '/core.js': ['core.js', 'text/javascript; charset=utf-8'],
   '/connect.js': ['connect.js', 'text/javascript; charset=utf-8'],
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
+  '/profile.js': ['profile.js', 'text/javascript; charset=utf-8'],
+  '/always-on.js': ['always-on.js', 'text/javascript; charset=utf-8'],
   '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
   '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -268,7 +280,10 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
   // reads: for 'read', what this request reads ({ sleep }, { workouts } or { metrics: [...] }).
   // A read key limited to a few kinds of data gets through only where reads is given and
   // everything in it is on its list; every other read endpoint refuses it.
-  const access = (who, kind, reads = null) => {
+  // area: for 'read', which areas the address reads (permissions.js), and the metric codes
+  // when it reads those by code. An agent or agent key gets through only when it may read
+  // one of those areas, and each of the codes.
+  const access = (who, kind, reads = null, area = null) => {
     if (kind === 'owner' && who.owner) return who;
     if (kind === 'read' && who.token?.limited_to) {
       const list = who.token.limited_to;
@@ -284,9 +299,31 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       }
       return who;
     }
-    if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) return who;
+    if (kind !== 'owner' && (who.owner || who.token?.scope === kind)) {
+      if (kind === 'read' && who.token) checkArea(who, area);
+      return who;
+    }
     if (who.token) throw new HttpError(403, `This token has "${who.token.scope}" access; this endpoint needs "${kind}".`);
     throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
+  };
+
+  // An agent or agent key reads only the areas the person allowed. An address without an
+  // area is refused to all of them, so a new one cannot be read before it has one.
+  //   area  { areas, codes } | { mcp: true }: MCP checks each tool call itself (mcp.js)
+  const checkArea = (who, area) => {
+    if (area?.mcp) return;
+    if (!area?.areas) throw new HttpError(403, 'Agents and keys cannot read this address.');
+    const perm = permissionsOf(who);
+    if (perm.all) return;
+    if (area.codes) {
+      const refused = area.codes.filter((code) => !mayReadCode(perm, code));
+      if (refused.length) {
+        const hint = area.named ? '' : ' Name the kinds to read with ?metrics=.';
+        throw new HttpError(403, `${refusal([...new Set(refused.map(areaOfCode))], { codes: area.named ? refused : null })}${hint}`);
+      }
+      return;
+    }
+    if (!area.areas.some((a) => mayRead(perm, a))) throw new HttpError(403, refusal(area.areas));
   };
 
   // Cookie-authenticated writes must come from this site itself.
@@ -302,17 +339,29 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
   };
 
   const send = (res, status, body, headers = {}) => {
-    const payload = body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+    const text = body == null ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+    // The size of the answer, for the activity log: what was read, not what it was packed into.
+    res.sentBytes = Buffer.byteLength(text);
+    const { payload, headers: packing } = packed(res.req, text);
     res.writeHead(status, {
       ...SECURITY_HEADERS,
       'Cache-Control': 'no-store',
+      ...packing,
       ...(body != null && typeof body !== 'string' ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
       ...headers,
     });
     res.end(payload);
   };
 
-  const page = (res) => send(res, 200, readFileSync(PUBLIC_DIR + STATIC['/'][0], 'utf8'), { 'Content-Type': STATIC['/'][1], 'Cache-Control': 'no-cache' });
+  const asset = createAssets(PUBLIC_DIR);
+  const sendFile = async (res, path) => {
+    const [file, type] = STATIC[path];
+    const { status, headers, body } = await asset(res.req, file, type);
+    // A font does not change between versions of the page. The rest is asked for every time.
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Cache-Control': type === 'font/woff2' ? 'public, max-age=604800' : 'no-cache', ...headers });
+    res.end(body);
+  };
+  const page = (res) => sendFile(res, '/');
   const oauth = createOAuth({
     people,
     baseUrl,
@@ -346,6 +395,24 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
     // Who this request is from, worked out once. With it comes that person's database, which
     // is the only one this request gets to see.
     let who = null;
+    // What an agent or a key read, written to the activity log once the answer is out.
+    let audit = null;
+    res.once('finish', () => {
+      const outcome = audit && outcomeOf(res.statusCode);
+      if (outcome) logRead(audit.db, audit.reader, { ...audit, outcome, bytes: res.sentBytes ?? 0 });
+    });
+    // Written after a send that is being stored for this person, so the server never stands
+    // still for it. The database stays open until then.
+    const logRead = (db, reader, entry, now = Date.now()) =>
+      hold(
+        takeTurn(db).then((done) => {
+          try {
+            record(db, reader, entry, now);
+          } finally {
+            done();
+          }
+        }),
+      );
     // Lets a send that is being stored for this person finish first. What the caller writes
     // right after this, before it waits for anything else, is then not in the way of one.
     const settle = async () => {
@@ -378,13 +445,30 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
     // while the person the data belongs to has not agreed to the storing of it. 403, not 401:
     // the phone app gives up its pairing on 401 only. On 403 it keeps what it has not sent,
     // shows this message, and tries again at its next sync.
-    const need = (caller, kind, reads) => {
-      const found = access(caller, kind, reads);
+    //   area  for 'read': which areas this answer reads. Taken from the address (ROUTE_AREAS),
+    //         unless given; { mcp: true } leaves it to each tool call.
+    const need = (caller, kind, reads, area = null) => {
+      // An agent or a key that reads is written down, also when it is refused (activity.js).
+      // The record is made when the answer is out, with its status and size.
+      const reader = readerOf(caller);
+      // The address is written down without anything that looks like a key in it.
+      if (reader && !area?.mcp) audit = { db: caller.db, reader, how: area?.link ? 'link' : 'rest', what: area?.link ? (area.what ?? '/mcp') : path.replace(/(?:hale|vt)_[a-z]+_[\w-]*/g, 'hale_***').slice(0, 80), area: null, summary: summarize(Object.fromEntries(url.searchParams)) };
+      if (kind === 'read' && !area) area = routeArea();
+      if (audit && area?.areas) audit.area = area.codes?.length && area.codes.every((c) => areaOfCode(c) === 'sleep') ? 'sleep' : areaFor(area.areas, permissionsOf(caller));
+      const found = access(caller, kind, reads, area);
       if (consentFree(method, path)) return found;
       // How the server is doing is the admin's to see, whatever they agreed to themselves.
       if (method === 'GET' && path === '/api/health' && (!found.user || found.user.role === 'admin')) return found;
       if (consentNeeded(found.user)) throw new HttpError(403, CONSENT_FIRST);
       return found;
+    };
+    // The areas of the address this request is for, and the metric codes it reads.
+    const routeArea = () => {
+      const areas = Object.hasOwn(ROUTE_AREAS, path) ? ROUTE_AREAS[path] : null;
+      if (!areas || !CODE_ROUTES.includes(path)) return { areas };
+      // Every ?metrics= counts: one handler reads the first, another the last.
+      const named = url.searchParams.getAll('metrics').join(',').split(',').map((s) => s.trim()).filter(Boolean);
+      return { areas, codes: named.length ? named : DAILY_METRICS, named: named.length > 0 };
     };
     // Work that goes on after the answer keeps the person's database open until it is done.
     const hold = (promise) => {
@@ -393,15 +477,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       return promise;
     };
 
-    if (method === 'GET' && STATIC[path]) {
-      const [file, type] = STATIC[path];
-      if (type === 'font/woff2') {
-        // A font is bytes, not text, and does not change between versions of the page.
-        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' });
-        return res.end(readFileSync(PUBLIC_DIR + file));
-      }
-      return send(res, 200, readFileSync(PUBLIC_DIR + file, 'utf8'), { 'Content-Type': type, 'Cache-Control': 'no-cache' });
-    }
+    if (method === 'GET' && STATIC[path]) return sendFile(res, path);
     // For the host's health check: says the server is up and which version it is, nothing more.
     if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true, version: VERSION });
     if (method === 'GET' && path === '/openapi.json') return send(res, 200, openapi(baseUrl(req)));
@@ -416,9 +492,11 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
     const mcp = /^\/mcp(?:\/([^/]+))?\/?$/.exec(path);
     if (mcp) {
       // Whoever comes without a valid key or token is told where signing in starts.
-      const reader = () => {
+      //   area  { link: true, areas: ['briefing'] } for the briefing as text, { mcp: true } for
+      //         MCP, where each tool call is checked and written down on its own
+      const reader = (area) => {
         try {
-          need(identify(req, mcp[1], { oauth: true }), 'read');
+          need(identify(req, mcp[1], { oauth: true }), 'read', null, area);
         } catch (err) {
           if (err.status === 401) err.headers = { 'WWW-Authenticate': oauth.challenge(req, !mcp[1] && ACCESS_RE.test(/(\S+)\s*$/.exec(req.headers.authorization || '')?.[1] || '')) };
           throw err;
@@ -431,17 +509,26 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       };
       // The same link also answers anything that simply opens it (a browser, curl, an agent that
       // fetches pages) with the briefing as text. MCP clients ask for an event stream here.
+      // With ?context it is the health context instead (context.js): the briefing and the
+      // profile in one short document, for a hook or an app that can only open a link.
       if (method === 'GET' && !/text\/event-stream/i.test(req.headers.accept || '')) {
-        const { db } = reader();
+        if (url.searchParams.has('context')) {
+          const { db } = reader({ link: true, areas: ROUTE_AREAS['/api/context'], what: '/api/context' });
+          const perm = permissionsOf(who);
+          return send(res, 200, `${buildContext(db, perm, { toolNames: toolsFor(perm).map((t) => t.name) }).text}\n`, { 'Content-Type': 'text/markdown; charset=utf-8' });
+        }
+        const { db } = reader({ link: true, areas: ROUTE_AREAS['/mcp'] });
         const text = buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }).text;
         return send(res, 200, `${text}\n`, { 'Content-Type': 'text/plain; charset=utf-8' });
       }
       if (method !== 'POST') return send(res, 405, { error: 'This MCP endpoint is stateless; use POST.' }, { Allow: 'GET, POST' });
-      const { db } = reader();
+      const { db } = reader({ mcp: true });
       // A key or a token is something another website cannot have. Without one the browser's own
       // session is what gives access, and that counts for this server's own pages only.
       if (!who.token) sameOrigin(req);
-      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION });
+      const caller = readerOf(who);
+      const onCall = caller ? (entry) => logRead(db, caller, { ...entry, how: 'mcp' }) : undefined;
+      const { status, body } = answerMcp(db, await readJson(req), req.headers, { version: VERSION, perm: permissionsOf(who), onCall });
       return send(res, status, body);
     }
 
@@ -493,6 +580,15 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
     if (method === 'GET' && path === '/api/briefing') {
       const { db } = need(identify(req), 'read');
       return send(res, 200, buildBriefing(db, { date: url.searchParams.get('date') ?? undefined }));
+    }
+    // The health context: what an agent gets at the start of every session (context.js),
+    // with only what the caller may read. Markdown, or JSON with ?format=json.
+    if (method === 'GET' && path === '/api/context') {
+      const { db } = need(identify(req), 'read');
+      const perm = permissionsOf(who);
+      const context = buildContext(db, perm, { toolNames: toolsFor(perm).map((t) => t.name) });
+      if (url.searchParams.get('format') === 'json') return send(res, 200, context);
+      return send(res, 200, `${context.text}\n`, { 'Content-Type': 'text/markdown; charset=utf-8' });
     }
     if (method === 'GET' && path === '/api/metrics') {
       const q = url.searchParams;
@@ -741,6 +837,14 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
         throw new HttpError(404, 'Not found.');
       }
 
+      // What an open page asks every moment: another "revision" says there may be something
+      // new, the same one that there is not. What changes by itself as time passes, such as a
+      // source that goes quiet, is not in it, except for the day.
+      if (method === 'GET' && path === '/api/changes') {
+        const jobs = listJobs(user?.id ?? null).map((j) => `${j.id}${j.status}`);
+        return send(res, 200, { revision: createHash('sha256').update([db.revision(), today(db), ...jobs].join(' ')).digest('base64url').slice(0, 22) });
+      }
+
       if (method === 'GET' && path === '/api/status') {
         const coverage = db.all('SELECT metric, COUNT(*) AS days, MIN(day) AS first, MAX(day) AS last FROM daily GROUP BY metric ORDER BY metric');
         const w = db.get('SELECT COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM workouts');
@@ -753,6 +857,8 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           tokens: auth.listTokens(),
           // Agents that signed in through OAuth, and whether a key may still be part of a link.
           agents: grants.list(),
+          // The areas an agent or a key can be allowed to read, with their names.
+          areas: areaList(),
           key_in_link: db.getSetting('key_in_link', 'on'),
           targets: getTargets(db),
           ios_app_url: iosAppUrl,
@@ -763,8 +869,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           sources: db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, app_id, first_seen, last_seen FROM sources ORDER BY provider, name'),
           sync: syncStatus(db),
           archive: {
-            readings: db.get('SELECT COUNT(*) AS n FROM samples').n,
-            kinds: db.get('SELECT COUNT(DISTINCT metric) AS n FROM samples').n,
+            ...readingTotals(db),
             events: db.get('SELECT COUNT(*) AS n FROM events').n,
             raw_payloads: db.get('SELECT COUNT(*) AS n FROM raw').n,
             raw_bytes: db.get('SELECT COALESCE(SUM(LENGTH(payload)), 0) AS n FROM raw').n,
@@ -849,21 +954,49 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
         return send(res, 201, { code, expires_in, server, reach: reachOf(server), link: `hale://pair?s=${encodeURIComponent(server)}&c=${code}` });
       }
       if (method === 'POST' && path === '/api/tokens') {
-        const { name, scope, limited_to: limitedTo } = await readJson(req);
+        const { name, scope, limited_to: limitedTo, areas } = await readJson(req);
         if (scope !== 'read' && scope !== 'write') throw new HttpError(400, 'scope must be "read" or "write".');
         let limits = null;
+        let allowed = null;
         try {
           if (limitedTo != null) limits = checkLimits(limitedTo);
+          if (areas != null) allowed = checkAreas(areas);
         } catch (err) {
           throw new HttpError(400, err.message);
         }
         if (limits && scope !== 'read') throw new HttpError(400, 'Only a read key can be limited: limited_to goes with scope "read".');
-        return send(res, 201, auth.createToken(name, scope, { limitedTo: limits }));
+        if (allowed && scope !== 'read') throw new HttpError(400, 'Only a read key can be limited: areas goes with scope "read".');
+        if (limits && allowed) throw new HttpError(400, 'Send areas for an agent key, or limited_to for a key for a website, not both.');
+        return send(res, 201, auth.createToken(name, scope, { limitedTo: limits, areas: allowed }));
       }
       const tokenId = /^\/api\/tokens\/(\d+)$/.exec(path)?.[1];
       if (method === 'DELETE' && tokenId) {
         if (!auth.revokeToken(Number(tokenId))) throw new HttpError(404, 'Token not found.');
         return send(res, 200, { ok: true });
+      }
+      // What a read key may read: { "areas": [...] | "all" } for an agent key, { "limited_to":
+      // [...] } for a key made for a website. It counts from the key's next request.
+      if (method === 'PUT' && tokenId) {
+        const body = await readJson(req);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Send areas, or limited_to for a key made for a website.');
+        let changed;
+        try {
+          changed = auth.limitToken(Number(tokenId), { areas: body.areas, limitedTo: body.limited_to });
+        } catch (err) {
+          throw new HttpError(400, err.message);
+        }
+        if (!changed) throw new HttpError(404, 'There is no such read key.');
+        return send(res, 200, { ok: true, token: changed });
+      }
+      // What agents and keys read, newest first. ?who=a3 for one agent, ?who=5 for one key.
+      if (method === 'GET' && path === '/api/activity') {
+        const q = url.searchParams;
+        const whoId = q.get('who');
+        if (whoId != null && !/^a?\d{1,12}$/.test(whoId)) throw new HttpError(400, 'who must be the id of an agent (a3) or a key (5), as node hale links shows them.');
+        // A key's number can be given again once the newest key is revoked. Its rows start when it was made.
+        const key = whoId && !whoId.startsWith('a') ? auth.listTokens().find((t) => t.id === Number(whoId)) : null;
+        const before = q.get('before') != null ? Number(q.get('before')) : null;
+        return send(res, 200, { entries: listActivity(db, { who: whoId, since: key?.created ?? null, before: Number.isInteger(before) ? before : null, limit: q.get('limit') ?? 50 }) });
       }
       if (method === 'PUT' && path === '/api/targets') return send(res, 200, setTargets(db, await readJson(req)));
       if (method === 'DELETE' && path === '/api/data') {
