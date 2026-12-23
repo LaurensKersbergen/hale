@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -260,13 +261,27 @@ function migrate(db, from) {
   }
   db.exec(`
     CREATE INDEX IF NOT EXISTS samples_day ON samples (metric, day, start);
-    CREATE INDEX IF NOT EXISTS samples_external ON samples (external_id) WHERE external_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS samples_time ON samples (metric, start);
     CREATE INDEX IF NOT EXISTS workouts_external ON workouts (external_id) WHERE external_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS events_external ON events (external_id);
   `);
   add('sync_runs', 'skipped', 'INTEGER NOT NULL DEFAULT 0');
   if (from < 4) freezeLeftBehind(db);
+}
+
+// The index on the ids of readings. It serves one thing: finding the readings a source says
+// it has removed. The ids are random, so every new reading lands on another page of it, and in
+// a large archive keeping it up to date took more than half of the time of a send. While a
+// phone sends its history there is no such index, and a removal reads through the table
+// instead. Once no history has come in for a day it is built in one go, a second or so for a
+// million readings (scheduler.js). A database that has it already keeps it.
+const QUIET_FOR = 86400;
+export const hasExternalIndex = (db) => Boolean(db.get("SELECT 1 AS yes FROM sqlite_master WHERE type = 'index' AND name = 'samples_external'"));
+export const buildExternalIndex = (db) => db.raw.exec('CREATE INDEX IF NOT EXISTS samples_external ON samples (external_id) WHERE external_id IS NOT NULL');
+export function externalIndexDue(db, now = Date.now() / 1000) {
+  if (hasExternalIndex(db) || !db.get('SELECT 1 AS yes FROM samples LIMIT 1')) return false;
+  const last = db.get("SELECT MAX(started) AS at FROM sync_runs WHERE kind IN ('historical', 'import')").at;
+  return last == null || now - last >= QUIET_FOR;
 }
 
 // Up to schema 3 every day before one date was frozen. Since schema 4 a day value is frozen
@@ -369,22 +384,29 @@ function copyBeforeUpgrade(db, path) {
 const FOLD_GIVE_UP_MS = 10 * 60_000;
 const FOLD_EVERY_MS = 250;
 
+// How long a write waits for another connection that is writing. Within the server nobody
+// should have to (turns.js); this is for "node hale" and for the odd write that takes no turn.
+const BUSY_MS = 5000;
+// SQLite says "busy" in several ways; the last byte is the same in all of them.
+const isBusy = (err) => (err?.errcode & 0xff) === 5;
+
+// Names the tables, the changes to them and the built-in kinds of readings of this version.
+// A database that carries it (as its user_version) was prepared by this version, so opening
+// it again needs no writes. A server with many people opens databases all the time.
+let prepared = null;
+const PREPARED = () => (prepared ??= createHash('sha256').update(SCHEMA + migrate + JSON.stringify(KNOWN_TYPES)).digest().readUInt32BE() >>> 1);
+function isPrepared(db) {
+  if (db.prepare('PRAGMA user_version').get().user_version !== PREPARED()) return false;
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get();
+  return row != null && Number(JSON.parse(row.value)) === SCHEMA_VERSION;
+}
+
 // Per open database: 32 MB of pages in memory, and 16 MB of write-ahead log before it is folded.
 const CACHE_KB = 32 * 1024;
 const LOG_PAGES = 4096;
 
-export function openDb(path) {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const existed = path !== ':memory:' && existsSync(path);
-  const db = new DatabaseSync(path);
-  const copiedTo = existed ? copyBeforeUpgrade(db, path) : null;
-  // secure_delete: what is removed is overwritten with zeros in the file, not just marked as
-  // free space. It has to be asked for on every connection.
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
-  // A phone sending years of history adds rows all over the indexes. With SQLite's own 2 MB
-  // of cache and 4 MB of log most of that send went into reading pages back and folding the
-  // log into the file after every request. The cache is a ceiling, filled only by what is used.
-  db.exec(`PRAGMA cache_size = -${CACHE_KB}; PRAGMA wal_autocheckpoint = ${LOG_PAGES};`);
+// Brings a new or older database to this version.
+function prepare(db) {
   db.exec(SCHEMA);
   const stored = db.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get();
   migrate(db, stored ? Number(JSON.parse(stored.value)) : SCHEMA_VERSION);
@@ -395,6 +417,24 @@ export function openDb(path) {
   );
   for (const t of KNOWN_TYPES) seed.run(t.code, t.unit, t.agg, t.category);
   db.prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(SCHEMA_VERSION));
+  db.exec(`PRAGMA user_version = ${PREPARED()}`);
+}
+
+export function openDb(path) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const existed = path !== ':memory:' && existsSync(path);
+  const db = new DatabaseSync(path);
+  db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+  const ready = existed && isPrepared(db);
+  const copiedTo = existed && !ready ? copyBeforeUpgrade(db, path) : null;
+  // secure_delete: what is removed is overwritten with zeros in the file, not just marked as
+  // free space. It has to be asked for on every connection.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
+  // A phone sending years of history adds rows all over the indexes. With SQLite's own 2 MB
+  // of cache and 4 MB of log most of that send went into reading pages back and folding the
+  // log into the file after every request. The cache is a ceiling, filled only by what is used.
+  db.exec(`PRAGMA cache_size = -${CACHE_KB}; PRAGMA wal_autocheckpoint = ${LOG_PAGES};`);
+  if (!ready) prepare(db);
 
   const stmts = new Map();
   const prep = (sql) => {
@@ -424,12 +464,16 @@ export function openDb(path) {
   let foldTimer = null;
   const foldNow = () => {
     if (path === ':memory:') return true;
+    // Not waiting for a reader: whoever asked tries again later.
+    db.exec('PRAGMA busy_timeout = 0');
     try {
       // busy is 1 when a reader on another connection kept the log from being emptied.
       return prep('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy === 0;
     } catch {
       // A reader on this connection: "database table is locked".
       return false;
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
     }
   };
 
@@ -440,8 +484,22 @@ export function openDb(path) {
     all: (sql, ...params) => prep(sql).all(...params),
     get: (sql, ...params) => prep(sql).get(...params),
     run: (sql, ...params) => prep(sql).run(...params),
+    // A write that may be left out: null, at once, when another connection is writing.
+    tryRun(sql, ...params) {
+      db.exec('PRAGMA busy_timeout = 0');
+      try {
+        return prep(sql).run(...params);
+      } catch (err) {
+        if (isBusy(err)) return null;
+        throw err;
+      } finally {
+        db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+      }
+    },
+    // IMMEDIATE: a transaction that starts by reading cannot go on to write when another
+    // connection wrote in between, and waiting does not help it.
     tx(fn) {
-      db.exec('BEGIN');
+      db.exec('BEGIN IMMEDIATE');
       try {
         const out = fn();
         db.exec('COMMIT');
@@ -481,6 +539,8 @@ export function openDb(path) {
       (foldTimer = setTimeout(again, everyMs)).unref();
       return false;
     },
+    // One try at the same, without trying again later. True when the log is empty.
+    foldOnce: () => foldNow(),
     // { pending, failed }: pending while a try is still waiting for a reader; failed is the
     // time (epoch seconds) the last try gave up, or null.
     logState: () => ({ ...fold }),

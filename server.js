@@ -4,10 +4,11 @@ import { loadOwnerKey } from './src/auth.js';
 import { openAccounts } from './src/accounts.js';
 import { createSecrets, loadMasterKeys, weakKey } from './src/secrets.js';
 import { SECURITY_HEADERS, createApp, VERSION } from './src/app.js';
-import { STOP_GRACE_MS, createGate, prepareDatabases, stopServer } from './src/lifecycle.js';
+import { SENDS_GRACE_MS, STOP_GRACE_MS, createGate, prepareDatabases, stopServer } from './src/lifecycle.js';
 import { startScheduler } from './src/scheduler.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
+import { createSends, defaultWorkers } from './src/sends.js';
 import { dropPrivileges, railwayWithoutVolume, trustsProxy } from './src/privileges.js';
 import * as logger from './src/log.js';
 
@@ -43,6 +44,10 @@ if (production && process.env.OWNER_KEY) {
 
 const owner = loadOwnerKey(dataDir);
 const secrets = createSecrets(loadMasterKeys(dataDir));
+// What phones send is stored in processes of their own, so the server answers everyone else
+// meanwhile. They start when the first send comes in, which is after the databases are ready.
+const wanted = Number(process.env.INGEST_WORKERS || NaN);
+const sends = createSends({ workers: Number.isInteger(wanted) && wanted >= 0 ? wanted : defaultWorkers() });
 
 // The server listens before it opens anything heavy, and answers 503 with Retry-After until
 // the databases are open and upgraded (src/lifecycle.js). A deploy that upgrades a large
@@ -88,7 +93,8 @@ async function open() {
     dataDir,
     ownerKey: owner.key,
     adminUser: process.env.HALE_USER || 'default',
-    maxOpen: Number(process.env.MAX_OPEN_DATABASES) || 16,
+    maxOpen: Number(process.env.MAX_OPEN_DATABASES) || 512,
+    onRemove: (file) => sends.forget(file),
     // Runs whenever a person's database is opened.
     onOpen(db) {
       if (db.copiedTo) logger.info(`A database comes from an older version. A copy from before the upgrade is at ${db.copiedTo}`);
@@ -98,6 +104,7 @@ async function open() {
   });
   const app = createApp({
     accounts,
+    sends,
     secrets,
     publicUrl,
     dataDir,
@@ -118,10 +125,10 @@ async function open() {
   if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when they reach this server on this computer or the local network, and not through a proxy (TRUST_PROXY). On any other address, set PUBLIC_URL to the address people use, for example https://hale.example.com.');
 
   // Nothing is fetched for a person who is asked for consent and has not given it.
-  scheduler = startScheduler({ people: accounts, secrets, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
+  scheduler = startScheduler({ people: accounts, secrets, sends, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
   // Day values that are new in this version, for readings stored before it. In slices, so the
   // server answers meanwhile. One person after the other.
-  accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id }).finished).catch(() => {});
+  accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id, db }).finished).catch(() => {});
 }
 
 // SIGTERM is how a host stops the old version at a deploy. Requests under way get a few
@@ -133,7 +140,12 @@ const stop = (signal) => {
   logger.info(`${signal}: stopping. Requests under way get up to ${STOP_GRACE_MS / 1000} seconds to finish.`);
   scheduler?.stop();
   preparing?.stop();
-  stopServer({ server, gate, close: () => accounts?.close() })
+  // New requests get 503 from the gate; sends that came in before the signal are stored, in
+  // the grace time. Then the processes that store sends finish the one they are on and close
+  // their databases, and the server closes its own. A send is stored in one transaction, so a
+  // host that cuts this short leaves it in whole or not at all, and the phone sends it again.
+  const closeSends = () => Promise.race([sends.close(), new Promise((done) => setTimeout(done, SENDS_GRACE_MS).unref())]);
+  stopServer({ server, gate, close: () => closeSends().then(() => accounts?.close()) })
     .catch((err) => logger.error(`Stopping went wrong: ${err.message}`))
     .finally(() => process.exit(0));
 };

@@ -269,6 +269,8 @@ The same is under *Settings › People* on the web page, for the admin only.
 
 **Until someone who is asked has agreed, the server holds off for them.** It answers 403 with the reason to their phone and send links (the phone keeps its data and sends it after they agree), to their agents (REST, MCP and the screen that approves an agent), and to making a key, a pairing code or a Fitbit connection; the hourly Fitbit fetch skips them. What stays open: signing in and out, the consent screen, export and backup, removing data, keys, connections and the account, and for the admin the list of people and the health report. For the admin this starts the moment a second person joins: sign in and agree once, or your own phone is refused until you do.
 
+**Many people at the same time.** What phones send is stored in processes of their own, one for each processor but one (`INGEST_WORKERS`), so a phone that sends years of history doesn't keep the others waiting. New data goes ahead of history. When more comes in than the server can store, it answers `503` with `Retry-After`, and the app comes back at that moment. On a Mac with 10 processors, 1,000 phones that all started at once, with 15,000 readings each, were done in 50 seconds and nothing was lost; with one of these processes and 5,000 readings each it took 82 seconds. To measure your own server, run `node scripts/measure-load.mjs` on a computer like it. Count on about half a gigabyte of disk for every million readings, original payloads included. All of this runs on one server: a data folder can't be shared by two.
+
 **Keeping watch.** [`scripts/watch.sh`](scripts/watch.sh) checks a server from outside, from cron; [`docs/launch/monitoring.md`](docs/launch/monitoring.md) shows how.
 
 A full backup of a server with several people is a copy of the whole data folder. `node hale backup` and `GET /api/backup` copy only the database of the person who asks.
@@ -416,7 +418,8 @@ All optional.
 | `MASTER_KEY_PREVIOUS` | none | the key being replaced; set it for one start and stored credentials are re-encrypted |
 | `HALE_USER` | `default` | which database file is the admin's; any other name lives in `data/users/<name>/hale.db` |
 | `TRUST_PROXY` | on when running on Railway, otherwise off | `1` when the server runs behind a proxy (a tunnel, a reverse proxy): the caller's address is then read from `X-Forwarded-For`, and `X-Forwarded-Proto` is believed. `0` turns it off, also on Railway. When it is off both headers are ignored |
-| `MAX_OPEN_DATABASES` | `16` | how many people's databases stay open at once; the one unused longest is closed first |
+| `MAX_OPEN_DATABASES` | `512` | how many people's databases stay open at once; the one unused longest is closed first. One that is open and unused takes about 0.35 MB of memory |
+| `INGEST_WORKERS` | one less than the number of processors, 1 to 8, and no more than fit in half of the memory | how many processes store what phones and other sources send. They start when there is work, and take up to about 250 MB each while busy. `0` stores in the server itself, and everyone waits meanwhile |
 | `PUBLIC_URL` | from `RAILWAY_PUBLIC_DOMAIN` on Railway; otherwise taken from the request | the address the server is reachable on from outside. Set it on every server that is not on your own computer or local network, and on every server behind a proxy: without it agents cannot sign in there, and the server says so when it starts |
 | `IOS_APP_URL` | none | where people can get the iPhone app, shown on the pairing screen |
 | `HOSTED` | none | `1` when you run Olna as a service for other people: everyone is asked for consent, nobody can join while the privacy statement is missing or has open decisions, and the admin's health report says so |
@@ -449,6 +452,7 @@ hale.js              the commands: the web page's functions for a terminal or a 
 src/db.js            the schema, and carrying an older database over
 src/registry.js      every kind of reading Olna knows by name, with its unit
 src/ingest.js        reads what the app, the export and any other source send
+src/sends.js         hands sends to processes of their own (src/send-worker.js), and says when it is too busy
 src/archive.js       sources, stored payloads, the delivery log, export and backup
 src/secrets.js       the master key and what is encrypted with it
 src/aggregate.js     daily values: de-duplication, summarising nights

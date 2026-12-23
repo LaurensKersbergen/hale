@@ -73,6 +73,8 @@ Optional headers describe the delivery and end up in `sync_runs`: `X-Hale-Sync-T
 
 The body may be gzipped, with `Content-Encoding: gzip`. A server that takes it says so in its answer to pairing and to every send: `Accept-Encoding: gzip`. A body is at most 32 MB, before and after unpacking.
 
+A server that has too much to store answers `503` with `Retry-After`: the number of seconds to wait before sending the same request again. Nothing of it was stored. Sending a request twice is always safe.
+
 The reply: `{ ok, received: { <kind>: n }, deleted?, skipped?, warnings: [], message }`. `skipped` is `{ count, from, to, reason }`: readings for day values that retention has frozen (see Removing data) are counted there and not stored; `from` and `to` are the first and last day they were for.
 
 Two providers can send the same workout (same start and type). The one that delivered it first stays its owner: only that provider updates or deletes it, and another may only add details when the owner sent none. Forgetting the owner removes the workout even if another source also sent it; replaying that other source brings it back.
@@ -132,6 +134,12 @@ A source sends a session as a start, an end and a few totals. From the `heart_ra
 ## Meals and the menstrual cycle
 
 Both are `events`. The iPhone app sends a food entry that Apple Health groups as category `meal`, with the nutrients it holds in `details` (`dietary_protein_g`, `dietary_energy_consumed_kcal`, ...; the unit is the end of the name). The nutrients also arrive as readings of their own, which is what day totals are made of; the event says which belonged to one meal. Entries of the cycle log arrive as category `menstrual_cycle`: `type` is the kind (`menstrual_flow`, `intermenstrual_bleeding`, `ovulation_test_result`, `cervical_mucus_quality`, `contraceptive`, `pregnancy`, `lactation`, `pregnancy_test_result`, `progesterone_test_result` and the four cycle deviations Apple Health reports), `details` holds the `value` as Apple Health stores it, a `label` for it, and `cycle_start` on the first day of a period. `get_events` and `/api/events` read them. `/api/events` holds at most 500 events and 256 KB of details in one answer, `get_events` what fits in a conversation. When the details would pass that, those larger than 4 KB are cut to their first 1000 characters (`{ "cut": true, "bytes": ..., "starts_with": ... }`) and after that the oldest events are left out; `capped`, `details_cut` and `note` say so. An answer that fits is never cut, so a shorter range gives the details whole.
+
+## Finding readings by id
+
+`samples_external` is the index on `external_id`, used to find readings a source says it removed. The ids are random, which makes this index expensive to keep up to date while years of history come in: on an archive of a million readings it took more than half of the time of a send. A new database therefore starts without it, and so does one after all health data was removed. Removals then read through the table (0.1 to 0.5 seconds for a million readings). The daily round builds the index once no history or import has come in for a day. A database that already has it keeps it.
+
+The header of the file (`PRAGMA user_version`) holds a number made from the tables and the built-in kinds of readings of the version that prepared it. A server that finds its own number there opens the file without writing to it.
 
 ## Removing data
 

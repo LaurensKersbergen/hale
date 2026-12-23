@@ -2,22 +2,24 @@ import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, pipeline } from 'node:stream';
-import { promisify } from 'node:util';
-import { createGzip, gunzip } from 'node:zlib';
+import { finished } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
+import { HttpError, TAKES_GZIP, parseBody } from './body.js';
 import { healthReport } from './health.js';
 import { LEGAL_PAGES, createLegal } from './legal.js';
 import * as logger from './log.js';
 import { LIMIT_AREAS, checkLimits } from './auth.js';
 import { buildBriefing, getTargets, setTargets } from './briefing.js';
-import { ingest, IngestError } from './ingest.js';
+import { IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
 import { answerMcp } from './mcp.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
+import { createSends } from './sends.js';
 import { openapi } from './openapi.js';
 import { retentionConfirmed, setRetention } from './retention.js';
 import { metricsTable, workouts } from './query.js';
@@ -26,6 +28,7 @@ import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
 import { handle as readRoutes } from './routes/read.js';
 import { handle as replayRoutes } from './routes/replay.js';
+import { takeTurn } from './turns.js';
 import { workoutsDetailed } from './workouts.js';
 
 // Each part of Hale outside the core keeps its routes in a file of its own.
@@ -34,9 +37,6 @@ const EXTENSIONS = [readRoutes, providerRoutes, replayRoutes];
 const MAX_BODY = 32 * 1024 * 1024;
 // Sign-in and pairing are open to anyone, so they read only a few bytes.
 const MAX_BODY_SIGNED_OUT = 4096;
-// Tells a sender that the next request may be gzipped (RFC 7694). An app that is newer than
-// its server never sees this, and keeps sending plain JSON.
-const TAKES_GZIP = { 'Accept-Encoding': 'gzip' };
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // A request that takes longer than this is worth a line in the log.
@@ -94,14 +94,6 @@ export const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
 };
 
-class HttpError extends Error {
-  constructor(status, message, headers) {
-    super(message);
-    this.status = status;
-    this.headers = headers;
-  }
-}
-
 function readBytes(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -121,32 +113,18 @@ function readBytes(req, limit) {
 
 const readBody = async (req, limit) => (await readBytes(req, limit)).toString('utf8');
 
-const unzip = promisify(gunzip);
-
-// A send may be gzipped: health data as JSON shrinks to about a ninth, and on a phone the
-// upload is what takes the time. The limit counts for what comes out as well, so a small
-// request cannot unpack into more than the server would have taken unpacked.
-async function unpack(req, body, limit) {
-  const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
-  if (encoding === 'identity') return body;
-  if (encoding !== 'gzip') throw new HttpError(415, 'Content-Encoding must be gzip, or left out.', TAKES_GZIP);
-  try {
-    return await unzip(body, { maxOutputLength: limit });
-  } catch (err) {
-    if (err.code === 'ERR_BUFFER_TOO_LARGE') throw new HttpError(413, 'Request body too large.');
-    throw new HttpError(400, 'Request body is not valid gzip.');
-  }
+// Lets a body that is not wanted come in, and forgets it. An answer that overtakes the request
+// can break the connection, and the sender then never reads what it was told. Not worth it for
+// a large one: that connection is closed.
+const SMALL_ENOUGH = 1024 * 1024;
+async function letGo(req, length) {
+  if (length > SMALL_ENOUGH) return { Connection: 'close' };
+  if (!req.destroyed && !req.readableEnded) await finished(req.resume()).catch(() => {});
+  return {};
 }
 
-async function readJson(req, limit = MAX_BODY, { packed = false } = {}) {
-  const body = await readBytes(req, limit);
-  const text = (packed ? await unpack(req, body, limit) : body).toString('utf8');
-  if (text.trim() === '') return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new HttpError(400, 'Request body is not valid JSON.');
-  }
+async function readJsonBody(req, limit = MAX_BODY) {
+  return parseBody(await readBytes(req, limit));
 }
 
 const isLoopback = (host) => host === 'localhost' || host === '[::1]' || /^127\./.test(host);
@@ -229,13 +207,14 @@ function installOfOne(db, auth) {
 //   hosted      this server is run as a service for other people (HOSTED=1): everyone is asked
 //               for consent, also when one person is here, and the admin is told while the
 //               privacy statement is unfinished
+//   sends       stores what sources send (src/sends.js); in this process unless given
 //   legal       the privacy statement, the terms and the security page (src/legal.js)
 //
 // Without publicUrl the server only knows its address from the Host header, which the caller
 // writes. That is fine on this computer and on the local network, when the connection itself
 // comes from there too. For any other host or caller, and always behind a proxy (trustProxy),
 // agents cannot sign in until publicUrl is set (server.js: PUBLIC_URL).
-export function createApp({ db, auth, accounts = null, secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, oauthMaxCodes = undefined, clientDocuments = createDocumentClients(), hosted = false, legal = createLegal() }) {
+export function createApp({ db, auth, accounts = null, sends = createSends(), secrets = null, publicUrl = null, iosAppUrl = null, dataDir = null, dev = false, trustProxy = false, rateLimit = REQUESTS_PER_MINUTE, oauthRateLimit = {}, oauthMaxCodes = undefined, clientDocuments = createDocumentClients(), hosted = false, legal = createLegal() }) {
   const people = accounts || installOfOne(db, auth);
   // Consent for health data: when it was given and for which version of the privacy statement.
   // It is asked of whoever has no record yet, on a server with more than one person or a
@@ -366,6 +345,17 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     // Who this request is from, worked out once. With it comes that person's database, which
     // is the only one this request gets to see.
     let who = null;
+    // Lets a send that is being stored for this person finish first. What the caller writes
+    // right after this, before it waits for anything else, is then not in the way of one.
+    const settle = async () => {
+      const done = await takeTurn(who.db);
+      setImmediate(done);
+    };
+    const readJson = async (...args) => {
+      const body = await readJsonBody(...args);
+      if (who?.db && method !== 'GET' && !path.startsWith('/mcp')) await settle();
+      return body;
+    };
     // oauth: this address also takes an access token an agent got by signing in.
     const identify = (_req, pathToken, { oauth: tokens = false } = {}) => {
       if (who) return who;
@@ -466,21 +456,36 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       }
       // The send link names the provider; the sender may say what kind of delivery this is.
       const header = (name) => String(req.headers[name] || '').slice(0, 64);
-      const kind = header('x-hale-sync-type');
-      return send(
-        res,
-        200,
-        ingest(db, await readJson(req, MAX_BODY, { packed: true }), {
-          provider: who.token?.name || 'owner',
-          kind: ['live', 'historical', 'import', 'fetch'].includes(kind) ? kind : who.token ? 'live' : 'import',
-          cause: header('x-hale-sync-cause'),
-          session: header('x-hale-sync-session'),
-          // What the owner uploads by hand is an import of a file they still have; keeping a
-          // second copy of an export with millions of records would only fill the disk.
-          raw: who.token ? undefined : false,
-        }),
-        TAKES_GZIP,
-      );
+      const said = header('x-hale-sync-type');
+      const kind = ['live', 'historical', 'import', 'fetch'].includes(said) ? said : who.token ? 'live' : 'import';
+      const options = {
+        provider: who.token?.name || 'owner',
+        kind,
+        cause: header('x-hale-sync-cause'),
+        session: header('x-hale-sync-session'),
+        // What the owner uploads by hand is an import of a file they still have; keeping a
+        // second copy of an export with millions of records would only fill the disk.
+        raw: who.token ? undefined : false,
+      };
+      const live = kind === 'live';
+      // The body stays on the network until there is room for it, so a thousand phones that
+      // send at once do not fill the memory. One that does not say how long it is counts as
+      // the longest there can be.
+      const length = Number(req.headers['content-length'] ?? MAX_BODY);
+      const store = async () => {
+        const free = await sends.admit(Math.min(length, MAX_BODY), who.user?.id ?? 0, { live }).catch(async (err) => {
+          Object.assign(err.headers, await letGo(req, length));
+          throw err;
+        });
+        try {
+          if (req.destroyed) throw new HttpError(400, 'The connection was closed before the request was read.');
+          const bytes = await readBytes(req, MAX_BODY);
+          return await sends.store(db, { bytes, encoding: req.headers['content-encoding'], limit: MAX_BODY }, options, { live });
+        } finally {
+          free();
+        }
+      };
+      return send(res, 200, await hold(store()), TAKES_GZIP);
     }
 
     // --- agents: REST ------------------------------------------------------
@@ -528,6 +533,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     if (method === 'DELETE' && path === '/api/token') {
       const { db, auth } = identify(req);
       if (!who.token) throw new HttpError(401, 'Authentication required.', { 'WWW-Authenticate': 'Bearer realm="hale"' });
+      await settle();
       auth.revokeToken(who.token.id);
       if (who.token.scope === 'write') recordRun(db, { provider: who.token.name, cause: 'disconnect', started: Date.now() / 1000, status: 'disconnected' });
       return send(res, 200, { ok: true });
@@ -610,8 +616,10 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       consentNeeded: () => consentNeeded(identify(req).user),
       consentFirst: CONSENT_FIRST,
       acquireById: (id) => people.acquireById(id),
+      // What stores a payload in this database, for work of the server's own.
+      storeIn: (db) => (body, options) => sends.store(db, { body }, options, { patient: true }),
       startJob: (name, steps, options = {}) => {
-        const job = startJob(name, steps, { ...options, owner: identify(req).user?.id ?? null });
+        const job = startJob(name, steps, { ...options, owner: identify(req).user?.id ?? null, db: identify(req).db });
         hold(job.finished);
         return job;
       },
@@ -623,6 +631,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
     if (path.startsWith('/api/')) {
       const { db, auth, grants, user } = need(identify(req), 'owner');
       if (method !== 'GET') sameOrigin(req);
+      // The others that write have a body, and wait once it is read.
+      if (method === 'DELETE') await settle();
 
       // key_changes: every time this member's key was replaced, newest first, and how:
       // "reset" with a reset code from the admin, "self" by the member. key_replaced is the
