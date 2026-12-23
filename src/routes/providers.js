@@ -111,7 +111,7 @@ export async function handle(ctx) {
       // The first fetch covers years and takes a while, so it runs after the page is sent.
       if (result.linked) {
         fetching = true;
-        syncGoogleHealth({ db, secrets, cause: 'connect' }).catch(() => {}).finally(held.release);
+        syncGoogleHealth({ db, secrets, cause: 'connect', store: ctx.storeIn(db) }).catch(() => {}).finally(held.release);
       }
       const text = result.linked
         ? `Olna now fetches from ${result.account || 'your Google account'} every hour. The first fetch has started and brings in your history. You can close this page.`
@@ -147,7 +147,7 @@ export async function handle(ctx) {
   }
 
   if (method === 'POST' && path === `${BASE}/sync`) {
-    const result = await ctx.hold(syncGoogleHealth({ db, secrets, cause: 'manual' }));
+    const result = await ctx.hold(syncGoogleHealth({ db, secrets, cause: 'manual', store: ctx.storeIn(db) }));
     if (result.skipped === 'not connected') throw new HttpError(404, 'Fitbit is not connected. Run: node hale connect fitbit');
     if (result.skipped) throw new HttpError(409, 'A fetch is already running. Its result shows up in: node hale providers');
     // A failed fetch is an answer, not a broken server: the caller gets the reason.

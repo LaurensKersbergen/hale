@@ -116,7 +116,9 @@ function fileBytes(path) {
 // adminUser which file in the data folder is the admin's ("default": data/hale.db)
 // maxOpen   how many databases are kept open at once; the least recently used one that
 //           nothing is working on is closed first
-export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen = 16, onOpen = null }) {
+// onRemove  called with the path of a removed person's database once the file is gone, for
+//           whoever else has it open
+export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen = 16, onOpen = null, onRemove = null }) {
   mkdirSync(dataDir, { recursive: true });
   const systemFile = join(dataDir, 'system.db');
   const sys = new DatabaseSync(systemFile);
@@ -266,6 +268,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     if (entry.doomed) {
       doomed.delete(entry);
       rmSync(dirname(entry.doomed), { recursive: true, force: true });
+      onRemove?.(entry.doomed);
     }
   }
 
@@ -305,7 +308,12 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         held = false;
         entry.refs--;
         if (entry.refs === 0 && entry.doomed) shut(entry);
-        else evict();
+        else {
+          // Open but unused, it keeps its file and gives back the pages it read. That is what
+          // makes it cheap to keep hundreds of them open.
+          if (entry.refs === 0 && !entry.pinned && !closed) entry.db.raw.exec('PRAGMA shrink_memory');
+          evict();
+        }
       },
     };
   }
@@ -761,6 +769,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         if (entry.refs === 0) shut(entry);
       } else {
         rmSync(dirname(file), { recursive: true, force: true });
+        onRemove?.(file);
       }
       return true;
     },

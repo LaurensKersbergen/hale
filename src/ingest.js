@@ -330,9 +330,16 @@ export function ingest(db, body, opts = {}) {
 
     // Removals first: a record that was deleted and sent again in one request stays.
     const mine = '(SELECT id FROM sources WHERE provider = ?)';
+    // Readings go all at once: while history comes in there is no index on their ids (db.js),
+    // and one pass over the table then finds all of them.
+    if (deleted.length) {
+      const theirs = 'provider = ? AND external_id IN (SELECT value FROM json_each(?))';
+      const ids = JSON.stringify(deleted);
+      const gone = db.all(`SELECT DISTINCT metric, day FROM samples WHERE ${theirs}`, provider, ids);
+      for (const row of gone) touch(row.metric, row.day);
+      if (gone.length) removed += Number(db.run(`DELETE FROM samples WHERE ${theirs}`, provider, ids).changes);
+    }
     for (const id of deleted) {
-      for (const row of db.all('SELECT metric, day FROM samples WHERE external_id = ? AND provider = ?', id, provider)) touch(row.metric, row.day);
-      removed += Number(db.run('DELETE FROM samples WHERE external_id = ? AND provider = ?', id, provider).changes);
       removed += Number(db.run(`DELETE FROM workouts WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
       removed += Number(db.run(`DELETE FROM events WHERE external_id = ? AND source_id IN ${mine}`, id, provider).changes);
     }

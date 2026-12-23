@@ -26,7 +26,7 @@ export async function handle(ctx) {
       if (body[key] != null && dayStart(body[key]) == null) throw new HttpError(400, `${key} must be a date like 2026-12-04.`);
     }
     if (body.provider != null && typeof body.provider !== 'string') throw new HttpError(400, 'provider must be a name.');
-    send(res, 200, { ok: true, ...(await ctx.hold(replay(db, { provider: body.provider, since: body.since, until: body.until }))) });
+    send(res, 200, { ok: true, ...(await ctx.hold(replay(db, { provider: body.provider, since: body.since, until: body.until, store: ctx.storeIn(db) }))) });
     return true;
   }
 
