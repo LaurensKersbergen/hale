@@ -12,7 +12,7 @@
 import { recompute } from './aggregate.js';
 import { createTally, kindsStored } from './counts.js';
 import { recomputeIntensity } from './intensity.js';
-import { METRICS } from './metrics.js';
+import { METRICS, NIGHT_VALUES } from './metrics.js';
 import { localDay } from './time.js';
 
 const LAST_RUN = 'retention_last';
@@ -177,7 +177,7 @@ export function forgetSource(db, { provider, source_id: sourceId = null } = {}) 
     for (const r of db.all(`SELECT metric, day, source_id, COUNT(*) AS n FROM samples WHERE ${theirs} GROUP BY metric, day, source_id`, ...arg)) {
       tally.add(r.metric, r.source_id, -r.n);
       if (r.metric === 'heart_rate') heartRateDays.add(r.day);
-      if (!METRICS[r.metric]) continue;
+      if (!METRICS[r.metric] && !Object.values(NIGHT_VALUES).includes(r.metric)) continue;
       if (!touched.has(r.metric)) touched.set(r.metric, new Set());
       touched.get(r.metric).add(r.day);
     }

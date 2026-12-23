@@ -1,4 +1,4 @@
-import { METRICS, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, toCanonical } from './metrics.js';
+import { METRICS, NIGHT_VALUES, HK_TO_METRIC, sleepStage, isStrength, normalizeWorkoutType, toCanonical } from './metrics.js';
 import { parseDate, localDay } from './time.js';
 import { dayValuesOf, frozenValues, recompute } from './aggregate.js';
 import { createTally } from './counts.js';
@@ -313,8 +313,8 @@ export function ingest(db, body, opts = {}) {
     const touch = (metric, day) => {
       // Active minutes are counted from heart rate, so a day whose heart rate changed is counted again.
       if (metric === 'heart_rate') heartRateDays.add(day);
-      // Only the pillar metrics have day values that Hale computes itself.
-      if (!METRICS[metric]) return;
+      // Only the pillar metrics, and what is measured during sleep, have day values that Hale computes itself.
+      if (!METRICS[metric] && !Object.values(NIGHT_VALUES).includes(metric)) return;
       if (!touched.has(metric)) touched.set(metric, new Set());
       touched.get(metric).add(day);
     };

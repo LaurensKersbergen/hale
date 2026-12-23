@@ -185,9 +185,9 @@ export function openapi(baseUrl) {
       '/api/metric-types': {
         get: {
           operationId: 'listMetricTypes',
-          summary: 'The kinds of readings that have data: code, unit, how a day adds up, category, first and last day, number of readings and providers. Kinds are not comparable (hrv is SDNN, hrv_rmssd is RMSSD).',
+          summary: 'The kinds of readings that have data, each with its name and headline: the one number that stands for it now and the period it covers. Show headline instead of working out an average, so every app and agent gives the same number. hrv (SDNN) and hrv_rmssd are not comparable.',
           parameters: [],
-          responses: ok('List of kinds.'),
+          responses: ok('List of kinds: code, name (what to call it on a screen), unit, agg (how a day adds up), category, first_day, last_day, readings, providers, and headline { value, unit, period (night, average_7d, total_7d or latest), day, target, usual { low, high } (what was normal in the 60 days before), text }. headline.text is ready to show and names the period.'),
         },
       },
       '/api/readings': {
@@ -207,7 +207,7 @@ export function openapi(baseUrl) {
       '/api/sleep': {
         get: {
           operationId: 'getSleep',
-          summary: 'Nights: minutes asleep, deep, REM, core, awake, nap_min for sleep in the daytime, onset and wake as HH:MM, onset_at and wake_at with their date (YYYY-MM-DD HH:MM, local time), with what a provider reported for each night and whether that report is final.',
+          summary: 'Nights: night_min asleep, sleep_min with naps, deep, REM, core, awake, nap_min for sleep in the daytime, onset and wake as HH:MM, onset_at and wake_at with their date (YYYY-MM-DD HH:MM, local time), with what a provider reported for each night and whether that report is final.',
           parameters: range,
           responses: ok('List of nights.'),
         },

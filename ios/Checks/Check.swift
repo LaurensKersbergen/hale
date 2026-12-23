@@ -197,13 +197,18 @@ struct Check {
         quantity(.dietaryCalcium, 200, at(dayA, 13))
         health.add(HKCategorySample(type: HKCategoryType(.mindfulSession), value: 0, start: at(dayA, 21), end: at(dayA, 21, 10)))
         // Enough heart rate variability readings to need several requests of 5000.
+        // The one day with a night has the average of what was measured asleep.
         var hrvByDay: [String: [Double]] = [:]
+        var hrvAsleep: [Double] = []
+        let asleep = [(at(dayB, 23), at(dayA, 3)), (at(dayA, 3, 10), at(dayA, 6, 40))]
         for i in 0..<12_000 {
             let when = at(dayA, 12).addingTimeInterval(-Double(i) * 200)
             let value = 40 + Double(i % 20)
             quantity(.heartRateVariabilitySDNN, value, when)
             hrvByDay[day(when), default: []].append(value)
+            if asleep.contains(where: { $0.0 <= when && when < $0.1 }) { hrvAsleep.append(value) }
         }
+        hrvByDay[day(dayA)] = hrvAsleep
         sleep(3, at(dayB, 23), at(dayA, 2))
         sleep(4, at(dayA, 2), at(dayA, 3))
         sleep(2, at(dayA, 3), at(dayA, 3, 10))
@@ -302,7 +307,7 @@ struct Check {
             let got = (rows[key]?["hrv"] as? NSNumber)?.doubleValue ?? -1
             return abs(got - list.reduce(0, +) / Double(list.count)) > 0.51
         }
-        expect(hrvByDay.count >= 28 && hrvWrong.isEmpty, "all 12,000 HRV readings arrived: the daily average is right on each of \(hrvByDay.count) days", "wrong: \(hrvWrong.keys.sorted())")
+        expect(hrvByDay.count >= 28 && hrvWrong.isEmpty, "all 12,000 HRV readings arrived: the average is right on each of \(hrvByDay.count) days, and that of the night is of the sleep", "wrong: \(hrvWrong.keys.sorted())")
         let (_, sessions) = await call("GET", "/api/workouts?days=5", bearer: read)
         let workouts = (sessions["workouts"] as? [[String: Any]] ?? []).map { "\($0["day"] ?? "") \($0["type"] ?? "") \($0["minutes"] ?? "") \(($0["strength"] as? NSNumber)?.boolValue == true ? "strength" : "-")" }
         expect(workouts == ["\(b) Traditional Strength Training 45 strength", "\(a) Running 30 -"], "workouts, with the strength session recognised", "\(workouts)")

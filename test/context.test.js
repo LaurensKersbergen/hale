@@ -21,6 +21,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPT = join(ROOT, 'integrations', 'olna-context');
 const OWNER_KEY = 'test-owner-key-0123456789';
 const STEPS = 734561;
+// As every text writes it.
+const STEPS_TEXT = '734,561';
 const iso = (msAgo) => new Date(Date.now() - msAgo).toISOString().slice(0, 19) + '+00:00';
 const bearer = (t) => ({ authorization: `Bearer ${t}` });
 const META = 'io.modelcontextprotocol/';
@@ -105,7 +107,7 @@ test('the context holds exactly the areas the caller may read, for every list of
     }
     const t = c.text;
     assert.equal(t.includes('## Today'), may('briefing'), `${areas} today`);
-    assert.equal(t.includes(String(STEPS)), may('briefing'), `${areas} steps`);
+    assert.equal(t.includes(STEPS_TEXT), may('briefing'), `${areas} steps`);
     assert.equal(t.includes('## Health profile'), may('profile'), `${areas} profile`);
     assert.equal(t.includes(GOAL), may('profile'), `${areas} goal`);
     assert.equal(t.includes('## Freshness'), may('briefing') || may('sources'), `${areas} freshness`);
@@ -158,7 +160,7 @@ test('GET /api/context: Markdown or JSON, for a key that may read it, and writte
     // Only the profile: no briefing in it. Only sleep: nothing to give, so refused with a reason.
     const profileOnly = await s.key('Profile only', { areas: ['profile'] });
     const p = await s.call('/api/context', { headers: bearer(profileOnly.token) });
-    assert.ok(p.text.includes(GOAL) && !p.text.includes('## Today') && !p.text.includes(String(STEPS)));
+    assert.ok(p.text.includes(GOAL) && !p.text.includes('## Today') && !p.text.includes(STEPS_TEXT));
     const sleep = await s.key('Sleep only', { areas: ['sleep'] });
     const refused = await s.call('/api/context', { headers: bearer(sleep.token) });
     assert.equal(refused.status, 403);

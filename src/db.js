@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS daily (
   day    TEXT NOT NULL,
   metric TEXT NOT NULL,
   value  REAL NOT NULL,
+  night  INTEGER NOT NULL DEFAULT 0, -- 1 = measured during the night's sleep that ended this day
   PRIMARY KEY (day, metric)
 ) WITHOUT ROWID;
 
@@ -252,7 +253,7 @@ CREATE TABLE IF NOT EXISTS access_log (
 CREATE INDEX IF NOT EXISTS access_log_reader ON access_log (kind, ref, id);
 `;
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
 // The written profile is one of them: conditions and medication are health data.
@@ -305,6 +306,7 @@ function migrate(db, from) {
     CREATE INDEX IF NOT EXISTS events_external ON events (external_id);
   `);
   add('sync_runs', 'skipped', 'INTEGER NOT NULL DEFAULT 0');
+  add('daily', 'night', 'INTEGER NOT NULL DEFAULT 0');
   if (from < 4) freezeLeftBehind(db);
 }
 

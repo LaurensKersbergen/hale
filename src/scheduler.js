@@ -21,7 +21,7 @@ export function upkeep(db, start = startJob, now = Date.now()) {
   removeUpgradeCopy(db.path, { upgradedAt: db.getSetting(UPGRADED_AT, null) });
   pruneActivity(db, now);
   const started = [];
-  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('work out naps and core sleep in stored nights', napBackfillSteps(db)));
+  if (db.getSetting('derived_naps', 0) < NAPS_LEVEL) started.push(start('nights in stored readings', napBackfillSteps(db)));
   if (retentionDays(db) != null) started.push(start('apply retention', retentionSteps(db)));
   return started;
 }
