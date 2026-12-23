@@ -178,6 +178,7 @@ test('today, week and workout show the numbers of the briefing', async () => {
 test('doctor names what is wrong, with the way to fix it, and ends with status 1', async () => {
   const s = await boot();
   const other = await listen((req, res) => res.end('hello'));
+  const early = await listen((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, version, starting: true })));
   try {
     const check = async (env) => {
       const r = await run(['doctor', '--json'], env);
@@ -189,6 +190,9 @@ test('doctor names what is wrong, with the way to fix it, and ends with status 1
     assert.match(found(off, 'server').fix, /node hale up/);
     assert.match(found(notOlna, 'server').text, /not Olna/);
     assert.equal(notOlna.code, 1);
+    const starting = await check({ HALE_URL: early.base });
+    assert.deepEqual([starting.code, starting.checks.length], [1, 1]);
+    assert.match(found(starting, 'server').text, /still starting/);
     assert.equal(found(wrongKey, 'key').status, 'problem');
     assert.match(found(wrongKey, 'key').fix, /came from OWNER_KEY/);
     assert.match(found(noKey, 'key').text, /was not found at .*owner-key/);
@@ -215,6 +219,7 @@ test('doctor names what is wrong, with the way to fix it, and ends with status 1
   } finally {
     s.close();
     other.close();
+    early.close();
   }
 });
 
@@ -325,6 +330,15 @@ test('up starts a server in the background and down stops it', async () => {
     if (!existsSync(join(CLI, '..', 'data', 'owner-key'))) assert.ok(here.err.includes(join(CLI, '..', 'data', 'owner-key')), here.err);
     assert.match(remote.err, /elsewhere-[^/]+\/data\/owner-key/);
     assert.match(taken.err, /Something else already answers/);
+    // One that has only just begun to answer is waited for: it does not take questions yet.
+    let asked = 0;
+    const db = openDb(':memory:');
+    const app = createApp({ db, auth: createAuth(db, OWNER_KEY) });
+    const slow = await listen((req, res) => (req.url === '/healthz' && ++asked < 4 ? res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, version, starting: true })) : app(req, res)));
+    const waited = await run(['up'], { ...env, OWNER_KEY, PORT: new URL(slow.base).port });
+    slow.close();
+    assert.match(waited.out, /^Olna was already running/);
+    assert.ok(asked >= 4);
     // A server that cannot start says why.
     const broken = await run(['up'], { ...env, NODE_ENV: 'production', OWNER_KEY: 'short' });
     assert.equal(broken.code, 1);

@@ -19,11 +19,13 @@ export default function commands(h) {
   const colours = process.stdout.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb';
   const paint = (code, text) => (colours ? `\x1b[${code}m${text}\x1b[0m` : text);
 
-  // The version of the Olna server that answers, "other" when something else does, or null.
+  // What answers: { version, starting }, { other: true } when it is not Olna, or null. A server
+  // answers before it has opened its databases, and says so; one that is stopping is as good
+  // as gone.
   const answers = async () => {
     const a = await h.send('/healthz', { timeout: 5000 });
-    if (!a) return null;
-    return a.res.ok && a.data.ok === true && typeof a.data.version === 'string' ? a.data.version : 'other';
+    if (!a || a.data?.stopping === true) return null;
+    return a.res.ok && a.data?.ok === true && typeof a.data.version === 'string' ? { version: a.data.version, starting: a.data.starting === true } : { other: true };
   };
 
   // What to do next, from what is connected already.
@@ -76,15 +78,20 @@ export default function commands(h) {
       add('server', 'Server', 'problem', `HALE_URL is "${h.base}", which is not an address.`, 'Write it as https://hale.example.com.');
       return checks;
     }
-    const version = await answers();
-    if (version == null) {
+    const there = await answers();
+    if (there == null) {
       add('server', 'Server', 'problem', `Nothing answers at ${h.base}.`, isHere ? 'Start it: node hale up' : 'Check HALE_URL, and whether that server is running.');
       return checks;
     }
-    if (version === 'other') {
+    if (there.other) {
       add('server', 'Server', 'problem', `Something answers at ${h.base}, but it is not Olna.`, isHere ? 'Start Olna on another port: PORT=4320 node hale up. Set PORT for the other commands too.' : 'Check HALE_URL.');
       return checks;
     }
+    if (there.starting) {
+      add('server', 'Server', 'problem', `The server at ${h.base} is still starting. After an update it may be upgrading the archive.`, 'Look again in a moment: node hale doctor');
+      return checks;
+    }
+    const { version } = there;
     if (version === h.version) add('server', 'Server', 'ok', `Version ${version} answers at ${h.base}.`);
     else add('server', 'Server', 'note', `The server runs version ${version} and these commands are version ${h.version}.`, isHere ? 'Restart it, so it runs the version in this folder.' : 'Update whichever is older.');
 
@@ -214,9 +221,15 @@ export default function commands(h) {
           if (next !== 'node hale today') console.log(`Or:   ${'node hale open'.padEnd(18)} opens the web page, signed in`);
           if (more.started) console.log(`\nIt runs in the background until "node hale down" or a restart of this computer. Log: ${more.log}`);
         };
-        const there = await answers();
-        if (there === 'other') h.fail(`Something else already answers at ${h.base}. Choose another port, for example: PORT=4320 node hale up. Set PORT for the other commands too.`);
-        if (there) return tell({ started: false, version: there });
+        const until = Date.now() + START_SECONDS * 1000;
+        let there = await answers();
+        if (there?.other) h.fail(`Something else already answers at ${h.base}. Choose another port, for example: PORT=4320 node hale up. Set PORT for the other commands too.`);
+        while (there?.starting && Date.now() < until) {
+          await sleep(100);
+          there = await answers();
+        }
+        if (there?.starting) h.fail(`The server at ${h.base} is still starting after ${START_SECONDS} seconds. Look again with "node hale doctor".`);
+        if (there) return tell({ started: false, version: there.version });
 
         const { folder, log, pid } = files();
         mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -235,19 +248,18 @@ export default function commands(h) {
         child.on('error', (err) => (ended = err.message));
         child.on('exit', (code, signal) => (ended = `it ended with ${signal || `status ${code}`}`));
         if (child.pid) writeFileSync(pid, String(child.pid), { mode: 0o600 });
-        const until = Date.now() + START_SECONDS * 1000;
         while (Date.now() < until && ended == null) {
           await sleep(100);
-          const version = await answers();
-          if (version && version !== 'other' && ended == null) {
+          const now = await answers();
+          if (now?.version && !now.starting && ended == null) {
             child.unref();
-            return tell({ started: true, version, pid: child.pid, log });
+            return tell({ started: true, version: now.version, pid: child.pid, log });
           }
         }
         const lines = readFileSync(log, 'utf8').trim().split('\n').slice(-12).join('\n');
         if (ended == null) {
           child.unref();
-          h.fail(`The server has started but does not answer yet after ${START_SECONDS} seconds. A large archive that is being upgraded takes longer. It goes on in the background; look again with "node hale doctor". Log: ${log}\n\n${lines}`);
+          h.fail(`The server has started but is not ready after ${START_SECONDS} seconds. A large archive that is being upgraded takes longer. It goes on in the background; look again with "node hale doctor". Log: ${log}\n\n${lines}`);
         }
         rmSync(pid, { force: true });
         h.fail(`The server did not start: ${ended}. The end of ${log}:\n\n${lines}`);
