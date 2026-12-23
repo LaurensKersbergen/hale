@@ -2,7 +2,8 @@ import { createReadStream, existsSync, mkdtempSync, readFileSync, rmSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, pipeline } from 'node:stream';
-import { createGzip } from 'node:zlib';
+import { promisify } from 'node:util';
+import { createGzip, gunzip } from 'node:zlib';
 import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { eraseData, exportLines, recordRun, removeRaw, snapshot, syncStatus } from './archive.js';
@@ -32,6 +33,9 @@ const EXTENSIONS = [readRoutes, providerRoutes, replayRoutes];
 const MAX_BODY = 32 * 1024 * 1024;
 // Sign-in and pairing are open to anyone, so they read only a few bytes.
 const MAX_BODY_SIGNED_OUT = 4096;
+// Tells a sender that the next request may be gzipped (RFC 7694). An app that is newer than
+// its server never sees this, and keeps sending plain JSON.
+const TAKES_GZIP = { 'Accept-Encoding': 'gzip' };
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 // A request that takes longer than this is worth a line in the log.
@@ -96,7 +100,7 @@ class HttpError extends Error {
   }
 }
 
-function readBody(req, limit) {
+function readBytes(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -108,13 +112,33 @@ function readBody(req, limit) {
         reject(new HttpError(413, 'Request body too large.', { Connection: 'close' }));
       } else chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
 
-async function readJson(req, limit = MAX_BODY) {
-  const text = await readBody(req, limit);
+const readBody = async (req, limit) => (await readBytes(req, limit)).toString('utf8');
+
+const unzip = promisify(gunzip);
+
+// A send may be gzipped: health data as JSON shrinks to about a ninth, and on a phone the
+// upload is what takes the time. The limit counts for what comes out as well, so a small
+// request cannot unpack into more than the server would have taken unpacked.
+async function unpack(req, body, limit) {
+  const encoding = String(req.headers['content-encoding'] || 'identity').trim().toLowerCase();
+  if (encoding === 'identity') return body;
+  if (encoding !== 'gzip') throw new HttpError(415, 'Content-Encoding must be gzip, or left out.', TAKES_GZIP);
+  try {
+    return await unzip(body, { maxOutputLength: limit });
+  } catch (err) {
+    if (err.code === 'ERR_BUFFER_TOO_LARGE') throw new HttpError(413, 'Request body too large.');
+    throw new HttpError(400, 'Request body is not valid gzip.');
+  }
+}
+
+async function readJson(req, limit = MAX_BODY, { packed = false } = {}) {
+  const body = await readBytes(req, limit);
+  const text = (packed ? await unpack(req, body, limit) : body).toString('utf8');
   if (text.trim() === '') return {};
   try {
     return JSON.parse(text);
@@ -424,7 +448,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       return send(
         res,
         200,
-        ingest(db, await readJson(req), {
+        ingest(db, await readJson(req, MAX_BODY, { packed: true }), {
           provider: who.token?.name || 'owner',
           kind: ['live', 'historical', 'import', 'fetch'].includes(kind) ? kind : who.token ? 'live' : 'import',
           cause: header('x-hale-sync-cause'),
@@ -433,6 +457,7 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
           // second copy of an export with millions of records would only fill the disk.
           raw: who.token ? undefined : false,
         }),
+        TAKES_GZIP,
       );
     }
 
@@ -470,7 +495,8 @@ export function createApp({ db, auth, accounts = null, secrets = null, publicUrl
       if (result.error === 'consent') throw new HttpError(403, CONSENT_FIRST);
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.', { 'Retry-After': '600' });
       if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired.');
-      return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) });
+      // The phone starts sending years of history right after this: gzipped from the first request.
+      return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) }, TAKES_GZIP);
     }
 
     // --- a source or an agent disconnecting itself ----------------------------

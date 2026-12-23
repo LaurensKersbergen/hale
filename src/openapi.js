@@ -31,7 +31,7 @@ export function openapi(baseUrl) {
       '/ingest': {
         post: {
           operationId: 'sendMeasurements',
-          summary: 'Send measurements from any source. Needs a send key, which can only write. Sending the same period again replaces it.',
+          summary: 'Send measurements from any source. Needs a send key, which can only write. Sending the same period again replaces it. The body may be gzipped (Content-Encoding: gzip).',
           requestBody: {
             required: true,
             content: {

@@ -478,6 +478,7 @@ Verified:
 - **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Not tested: any real assistant (Claude, ChatGPT, Grok) signing in, and the fetch of a client metadata document from a real site on the internet.
 - **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
+- **iPhone app, in the simulator**: on iOS 27.3 the app was paired through its link, given all recorded data on the Health permission screen, and sent the simulator's own Apple Health database, filled with 100,000 made-up readings of three kinds, to a server. All of them arrived. This was done by hand and is not part of CI. Hourly totals, sleep, workouts and background wake-ups were not part of it.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.
 - **Docker**: CI builds the image and starts it as a host does, as root with a disk owned by root (`scripts/docker-check.sh`): the server comes up, runs as the user `node`, owns its data, and refuses a weak owner key. Giving up root's rights is also covered by a test outside Docker.
 - **The archive**: by the automated tests: readings of any kind, provenance, deletions, provider values kept apart, stored payloads, the delivery log, export, backup and restore, encrypted credentials and replacing the master key. A database from before the archive is carried over in a test, and the briefing was compared before and after on 120 days of sample data, on a fresh and on a carried-over database: identical.
@@ -485,7 +486,7 @@ Verified:
 
 Not verified, because it needs hardware and accounts the development environment did not have:
 
-- **The iPhone app has not been run, neither on an iPhone nor in the simulator.** It builds, but its screens have never been seen, and it has not read from a real Apple Health database.
+- **The iPhone app has not been run on an iPhone.** In the simulator it has: see above. How fast a real phone reads years of Watch data from Apple Health, and sends it, has not been measured.
 - Whether a free Apple ID may sign an app that asks for background delivery.
 - The Claude, ChatGPT and Grok apps themselves. They need a server on a public HTTPS address.
 - The pairing code has not been scanned with a real camera.

@@ -15,7 +15,15 @@ for module in Combine Security HealthKit UIKit; do
   swiftc -suppress-warnings -swift-version 5 -parse-as-library -emit-library -static -emit-module \
     -module-name "$module" -emit-module-path "$out/$module.swiftmodule" -o "$out/lib$module.a" "$here/Fakes/$module.swift"
 done
-swiftc -swift-version 5 -parse-as-library -module-name Hale -I "$out" -L "$out" \
+
+# On an iPhone zlib is part of the SDK. Here it is the system's own, when its header is installed;
+# without it the app's code sends everything plain, and the check says so.
+if [ -e /usr/include/zlib.h ]; then
+  mkdir "$out/zlib"
+  printf 'module zlib [system] {\n  header "/usr/include/zlib.h"\n  link "z"\n  export *\n}\n' > "$out/zlib/module.modulemap"
+fi
+
+swiftc -swift-version 5 -parse-as-library -module-name Hale -I "$out/zlib" -I "$out" -L "$out" \
   -lHealthKit -lSecurity -lUIKit -lCombine \
   "$here/../Hale/Connection.swift" "$here/../Hale/HealthReader.swift" "$here/../Hale/AppModel.swift" \
   "$here/Check.swift" -o "$out/check"
