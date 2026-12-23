@@ -270,7 +270,7 @@ export function createGrants(db, { index = () => {}, unindex = () => {} } = {}) 
       if (typeof token !== 'string' || !ACCESS_RE.test(token) || typeof resource !== 'string') return null;
       const row = find(token, 'access');
       if (!row || row.expires <= seconds(now) || !safeEqual(row.resource, resource)) return null;
-      if (!row.last_used || seconds(now) - row.last_used > 60) db.run('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
+      if (!row.last_used || seconds(now) - row.last_used > 60) db.tryRun('UPDATE oauth_grants SET last_used = ? WHERE id = ?', seconds(now), row.grant_id);
       const areas = grantedAreas(row.scope);
       return { id: `agent-${row.grant_id}`, name: row.client_name, scope: SCOPE, grant: row.grant_id, ...(areas ? { areas } : {}) };
     },

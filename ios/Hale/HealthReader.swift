@@ -438,19 +438,45 @@ enum Feed: Sendable {
 }
 
 /// Formats dates with the UTC offset that applied where the sample was recorded, so the
-/// server can assign it to the right local day. Owned by the reader; not shared between threads.
-final class Stamp {
-    private var formatters: [String: DateFormatter] = [:]
+/// server can assign it to the right local day: "2026-11-27T07:12:33+01:00".
+/// Written out by hand: a DateFormatter takes about 7 microseconds per date, two dates per
+/// sample, which made it the slowest step between Apple Health and the network.
+enum Stamp {
+    static func string(_ date: Date, in zone: TimeZone = .current) -> String {
+        let offset = zone.secondsFromGMT(for: date)
+        // Whole seconds, rounded down, also before 1970.
+        let local = Int(date.timeIntervalSince1970.rounded(.down)) + offset
+        let second = ((local % 86400) + 86400) % 86400
+        let (year, month, day) = civil((local - second) / 86400)
 
-    func string(_ date: Date, in zone: TimeZone = .current) -> String {
-        if let formatter = formatters[zone.identifier] { return formatter.string(from: date) }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = zone
-        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssXXXXX"
-        formatters[zone.identifier] = formatter
-        return formatter.string(from: date)
+        var out: [UInt8] = []
+        out.reserveCapacity(28)
+        func two(_ n: Int) { out.append(UInt8(48 + n / 10 % 10)); out.append(UInt8(48 + n % 10)) }
+        func add(_ character: Unicode.Scalar) { out.append(UInt8(ascii: character)) }
+        two(year / 100); two(year % 100); add("-"); two(month); add("-"); two(day); add("T")
+        two(second / 3600); add(":"); two(second / 60 % 60); add(":"); two(second % 60)
+        if offset == 0 {
+            add("Z")
+        } else {
+            let size = abs(offset)
+            add(offset < 0 ? "-" : "+"); two(size / 3600); add(":"); two(size / 60 % 60)
+            // Only offsets from before time zones were standardised have seconds.
+            if size % 60 != 0 { add(":"); two(size % 60) }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// Year, month and day in the Gregorian calendar from the number of days since 1970-01-01.
+    /// Counted in eras of 400 years that start on 1 March, so that a leap day comes last.
+    private static func civil(_ days: Int) -> (Int, Int, Int) {
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let dayOfEra = z - era * 146_097
+        let yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36_524 - dayOfEra / 146_096) / 365
+        let dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+        let shifted = (5 * dayOfYear + 2) / 153
+        let month = shifted < 10 ? shifted + 3 : shifted - 9
+        return (yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, dayOfYear - (153 * shifted + 2) / 5 + 1)
     }
 }
 
@@ -472,7 +498,6 @@ private final class FirstCall: @unchecked Sendable {
 /// Reads from Apple Health. This type never writes to Health and never talks to the network.
 actor HealthReader {
     private let store = HKHealthStore()
-    private let stamp = Stamp()
     private var observing = false
 
     nonisolated var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
@@ -548,7 +573,7 @@ actor HealthReader {
             store.execute(query)
         }
         return rows.map { start, end, total in
-            Reading(type: metric.identifier.rawValue, start: stamp.string(start), end: stamp.string(end), value: total, unit: metric.unitLabel, source: "Apple Health")
+            Reading(type: metric.identifier.rawValue, start: Stamp.string(start), end: Stamp.string(end), value: total, unit: metric.unitLabel, source: "Apple Health")
         }
     }
 
@@ -594,6 +619,21 @@ actor HealthReader {
         return page
     }
 
+    /// An anchor to start looking for the one of this moment from. Health hands anchors out in the
+    /// order in which samples were saved, and the anchor it gives with a filter is the one of the
+    /// last sample that matched. So the newest sample of the last days is usually close to the
+    /// end, and saves passing everything before it. It is never beyond something that was not
+    /// seen: with nothing in these days it is the beginning, and all of it is passed after all.
+    func recentAnchor(_ feed: Feed) async throws -> HKQueryAnchor? {
+        let since = HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-2 * 86400), end: nil, options: [])
+        return try await withCheckedThrowingContinuation { continuation in
+            let query = HKAnchoredObjectQuery(type: feed.sampleType, predicate: since, anchor: nil, limit: HKObjectQueryNoLimit) { _, _, _, anchor, error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: anchor) }
+            }
+            store.execute(query)
+        }
+    }
+
     /// The newest samples that ended at or before the cursor, or the newest of all without one.
     func history(_ feed: Feed, endingBy cursor: Date?, limit: Int) async throws -> Page {
         // The millisecond keeps samples that end exactly on the cursor in the next page. They
@@ -634,8 +674,8 @@ actor HealthReader {
 
     private func add(_ sample: HKSample, of feed: Feed, to batch: inout Batch) {
         let zone = HealthReader.zone(of: sample)
-        let start = stamp.string(sample.startDate, in: zone)
-        let end = stamp.string(sample.endDate, in: zone)
+        let start = Stamp.string(sample.startDate, in: zone)
+        let end = Stamp.string(sample.endDate, in: zone)
         let id = sample.uuid.uuidString
         let source = HealthReader.source(of: sample)
         let app = sample.sourceRevision.source.bundleIdentifier

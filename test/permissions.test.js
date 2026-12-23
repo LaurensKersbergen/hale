@@ -18,6 +18,7 @@ import { answerMcp, instructionsFor, TOOLS } from '../src/mcp.js';
 import { openapi } from '../src/openapi.js';
 import { AREAS, ROUTE_AREAS, SCOPES, TOOL_AREAS, checkAreas, grantedAreas, mayReadCode, permissionsOf, proposedAreas, requestedAreas, scopeOf } from '../src/permissions.js';
 import { upkeep } from '../src/scheduler.js';
+import { takeTurn } from '../src/turns.js';
 
 const OWNER_KEY = 'test-owner-key-0123456789';
 const CLI = fileURLToPath(new URL('../hale.js', import.meta.url));
@@ -504,6 +505,25 @@ test('what agents and keys read is written down: what was asked, never what came
     // The export takes the record along.
     const exported = gunzipSync(Buffer.from(await (await fetch(`${s.base}/api/export`, { headers: { cookie: (await s.call('/api/login', { method: 'POST', body: { key: OWNER_KEY } })).headers.get('set-cookie').split(';')[0] } })).arrayBuffer())).toString('utf8');
     assert.ok(exported.includes('"table":"access_log"'));
+  } finally {
+    await s.close();
+  }
+});
+
+test('an agent gets its answer while a send is being stored, and the line is written after it', async () => {
+  const s = await boot();
+  try {
+    const key = await s.key('Script');
+    const done = await takeTurn(s.db);
+    const before = Math.floor(Date.now() / 1000);
+    assert.equal((await s.call('/api/briefing', { headers: bearer(key.token) })).status, 200);
+    assert.equal((await s.mcp(key.token, callTool('get_sleep'))).status, 200);
+    assert.deepEqual(listActivity(s.db), [], 'nothing is written while someone else writes');
+    done();
+    await new Promise((r) => setImmediate(r));
+    const rows = listActivity(s.db);
+    assert.deepEqual(rows.map((r) => r.what), ['get_sleep', '/api/briefing']);
+    assert.ok(rows.every((r) => r.at >= before && r.bytes > 0));
   } finally {
     await s.close();
   }

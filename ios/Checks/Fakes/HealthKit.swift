@@ -3,6 +3,8 @@
 import Dispatch
 import Foundation
 
+public let HKObjectQueryNoLimit = 0
+
 public final class FakeHealth: @unchecked Sendable {
     public static let shared = FakeHealth()
     private enum Entry { case added(HKSample), removed(UUID) }
@@ -80,15 +82,20 @@ public final class FakeHealth: @unchecked Sendable {
                     var index = q.anchor?.position ?? 0
                     var page: [HKSample] = []
                     var removed: [HKDeletedObject] = []
-                    while index < all.count, page.count + removed.count < q.limit {
+                    // With a filter the anchor is that of the last sample that matched, as measured
+                    // on iOS 27. Without a match it stays where it was.
+                    var matched = index
+                    let limit = q.limit == HKObjectQueryNoLimit ? Int.max : q.limit
+                    while index < all.count, page.count + removed.count < limit {
                         switch all[index] {
                         case .added(let sample):
-                            if !gone.contains(sample.uuid), inRange(sample, q.predicate) { page.append(sample) }
+                            if !gone.contains(sample.uuid), inRange(sample, q.predicate) { page.append(sample); matched = index + 1 }
                         case .removed(let uuid):
                             removed.append(HKDeletedObject(uuid: uuid))
                         }
                         index += 1
                     }
+                    if q.predicate != nil { return (page, removed, matched) }
                     _served += page.count
                     return (page, removed, index)
                 }

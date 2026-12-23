@@ -7,6 +7,7 @@ import { createApp, VERSION } from './src/app.js';
 import { startScheduler } from './src/scheduler.js';
 import { backfillSteps } from './src/intensity.js';
 import { startJob } from './src/jobs.js';
+import { createSends, defaultWorkers } from './src/sends.js';
 import { dropPrivileges, railwayWithoutVolume, trustsProxy } from './src/privileges.js';
 import * as logger from './src/log.js';
 
@@ -42,13 +43,18 @@ if (production && process.env.OWNER_KEY) {
 
 const owner = loadOwnerKey(dataDir);
 const secrets = createSecrets(loadMasterKeys(dataDir));
+// What phones send is stored in processes of their own, so the server answers everyone else
+// meanwhile. They start when the first send comes in.
+const wanted = Number(process.env.INGEST_WORKERS || NaN);
+const sends = createSends({ workers: Number.isInteger(wanted) && wanted >= 0 ? wanted : defaultWorkers() });
 // Everyone on this server, each with a database of their own. The holder of the owner key
 // is the admin, and their database is the one in the data folder itself, as before.
 const accounts = openAccounts({
   dataDir,
   ownerKey: owner.key,
   adminUser: process.env.HALE_USER || 'default',
-  maxOpen: Number(process.env.MAX_OPEN_DATABASES) || 16,
+  maxOpen: Number(process.env.MAX_OPEN_DATABASES) || 512,
+  onRemove: (file) => sends.forget(file),
   // Runs whenever a person's database is opened.
   onOpen(db) {
     if (db.copiedTo) logger.info(`A database comes from an older version. A copy from before the upgrade is at ${db.copiedTo}`);
@@ -58,6 +64,7 @@ const accounts = openAccounts({
 });
 const app = createApp({
   accounts,
+  sends,
   secrets,
   publicUrl,
   dataDir,
@@ -76,10 +83,10 @@ const app = createApp({
 if (!publicUrl) logger.warn('PUBLIC_URL is not set. Agents can sign in only when they reach this server on this computer or the local network, and not through a proxy (TRUST_PROXY). On any other address, set PUBLIC_URL to the address people use, for example https://hale.example.com.');
 
 // Nothing is fetched for a person who is asked for consent and has not given it.
-const scheduler = startScheduler({ people: accounts, secrets, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
+const scheduler = startScheduler({ people: accounts, secrets, sends, allowed: (user) => !app.consentNeeded(user), log: (line) => logger.warn(line) });
 // Day values that are new in this version, for readings stored before it. In slices, so the
 // server answers its health check meanwhile. One person after the other.
-accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id }).finished).catch(() => {});
+accounts.each((db, user) => startJob('day values for stored readings', backfillSteps(db), { owner: user.id, db }).finished).catch(() => {});
 
 const server = createServer(app);
 server.requestTimeout = 120_000;
@@ -97,7 +104,8 @@ server.listen(port, host, () => {
 
 const stop = () => {
   scheduler.stop();
-  server.close(() => {
+  server.close(async () => {
+    await sends.close();
     accounts.close();
     process.exit(0);
   });

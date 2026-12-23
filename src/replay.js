@@ -16,7 +16,8 @@ export function dayStart(day) {
 
 // Payloads that arrived on or after `since` and on or before `until` (both YYYY-MM-DD, UTC),
 // from one provider or all, or exactly the raw ids given. In the order they arrived.
-export async function replay(db, { provider, since, until, ids, now } = {}) {
+// store(body, options) is what stores a payload; the server hands it to another process.
+export async function replay(db, { provider, since, until, ids, now, store = (body, options) => ingest(db, body, options) } = {}) {
   const where = [];
   const args = [];
   if (provider) (where.push('provider = ?'), args.push(String(provider)));
@@ -44,7 +45,7 @@ export async function replay(db, { provider, since, until, ids, now } = {}) {
     try {
       const raw = readRaw(db, id);
       // raw: false, because the payload is already stored; a second copy would only grow the archive.
-      const out = ingest(db, raw.body, { provider: raw.provider, kind: 'replay', raw: false, now: now ?? raw.received });
+      const out = await store(raw.body, { provider: raw.provider, kind: 'replay', raw: false, now: now ?? raw.received });
       for (const [kind, n] of Object.entries(out.received)) result.received[kind] = (result.received[kind] || 0) + n;
       // Readings for day values that retention has frozen are not stored again.
       if (out.skipped) {

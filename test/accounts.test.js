@@ -97,7 +97,7 @@ function stepsInBackup(bytes, value) {
 }
 
 const READ_ROUTES = ['/api/briefing', '/api/metrics?days=7', '/api/metrics?metrics=steps&days=30', '/api/workouts', '/api/readings?metrics=steps&days=7', '/api/sources', '/api/metric-types', '/api/sleep', '/api/events', '/api/workouts/stats'];
-const OWNER_ROUTES = ['/api/status', '/api/health', '/api/sync-runs', '/api/raw', '/api/jobs', '/api/priorities', '/api/profile', '/api/providers', '/api/me'];
+const OWNER_ROUTES = ['/api/status', '/api/changes', '/api/health', '/api/sync-runs', '/api/raw', '/api/jobs', '/api/priorities', '/api/profile', '/api/providers', '/api/me'];
 
 test('an install of one person keeps working after the upgrade: same file, same keys, same session', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'hale-accounts-'));
@@ -448,6 +448,7 @@ test('a phone paired by a member sends into that member\'s file', async () => {
     const pairing = (await anna.as('/api/pairing', { method: 'POST', body: {} })).json;
     assert.match(pairing.code, /^[A-Z0-9]{8}$/);
     const paired = await s.call('/api/pair', { method: 'POST', body: { code: pairing.code, name: 'iPhone' } });
+    assert.equal(paired.headers.get('accept-encoding'), 'gzip', 'the phone may gzip from its first send');
     assert.equal(paired.status, 200);
     // The code worked once.
     assert.equal((await s.call('/api/pair', { method: 'POST', body: { code: pairing.code } })).status, 401);

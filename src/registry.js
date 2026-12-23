@@ -140,8 +140,11 @@ export function registerType(db, type, now) {
 
 export function listTypes(db) {
   return db.all(
-    `SELECT t.code, t.unit, t.agg, t.category, t.known, s.n AS readings, s.first, s.last
-     FROM metric_types t JOIN (SELECT metric, COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM samples GROUP BY metric) s ON s.metric = t.code
+    // The first and last day are each one step into the index; the numbers are kept (counts.js).
+    `SELECT t.code, t.unit, t.agg, t.category, t.known, c.n AS readings,
+            (SELECT MIN(day) FROM samples INDEXED BY samples_day WHERE metric = t.code) AS first,
+            (SELECT MAX(day) FROM samples INDEXED BY samples_day WHERE metric = t.code) AS last
+     FROM metric_types t JOIN (SELECT metric, SUM(n) AS n FROM reading_counts GROUP BY metric) c ON c.metric = t.code
      ORDER BY t.category, t.code`,
   );
 }
