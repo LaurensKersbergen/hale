@@ -5,7 +5,7 @@ What you can do with each version of Olna, newest first. The history of the repo
 ## 3.3.1
 
 - Heart rates in the workouts an assistant reads are whole beats, and distance and energy have at most one decimal, also when a watch sends a dozen.
-- `get_sources` lists each device once, with the hardware seen under its name and the last to deliver first. The Health app gives the same watch a new id now and then, and each used to be listed. *Connections*, `/api/sources` and `node hale sources` still show them all.
+- `get_sources` lists each device once, with the hardware seen under its name and the last to deliver first. The Health app gives the same watch a new id now and then, and each used to be listed. *Sources*, `/api/sources` and `node hale sources` still show them all.
 
 ## 3.3
 
