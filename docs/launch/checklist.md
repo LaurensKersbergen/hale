@@ -54,7 +54,9 @@ Checked by reading the code on 2026-12-11.
 **Operations**
 
 - [x] `/healthz` for the host, `/api/health` for the owner (`src/health.js`).
-- [x] A monitor for cron (`scripts/watch.sh`, [monitoring.md](monitoring.md)).
+- [x] A monitor for cron (`scripts/watch.sh`, [monitoring.md](monitoring.md)), and a scheduled GitHub workflow that runs it once `HALE_URL` is set as a repository variable.
+- [x] A deploy is a short, clear gap: the server answers within a fraction of a second of starting, `503` with `Retry-After` until it is ready, stops cleanly on `SIGTERM`, and the phone keeps its data and tries again (`src/lifecycle.js`, [railway.md](../railway.md#deploys-the-moment-without-an-answer)).
+- [ ] On Railway, *Draining time* is set to 10 seconds and the health check to `/healthz` by hand: Railway does not read `railway.json` for a new service.
 - [x] A release goes live by tagging it; merging does not deploy (`docs/railway.md`).
 
 **Documents**
