@@ -255,13 +255,13 @@ test('the command says what is wrong when it cannot reach or enter the server', 
     assert.match(wrongKey.err, /Wrong owner key\./);
     const nobody = await s.hale(['status'], { HALE_URL: 'http://127.0.0.1:9' });
     assert.equal(nobody.code, 1);
-    assert.match(nobody.err, /No Olna server answers at http:\/\/127\.0\.0\.1:9\. Start it with "npm start"/);
+    assert.match(nobody.err, /No Olna server answers at http:\/\/127\.0\.0\.1:9\. Start it with "node hale up"/);
     const noKey = await s.hale(['status'], { OWNER_KEY: '', DATA_DIR: join(tmpdir(), 'hale-nothing-here') });
     assert.equal(noKey.code, 1);
     assert.match(noKey.err, /The owner key was not found at .*owner-key/);
     const typo = await s.hale(['pear']);
     assert.equal(typo.code, 1);
-    assert.match(typo.err, /There is no command "pear"\.\n\nUsage: node hale <command>/);
+    assert.match(typo.err, /There is no command "pear"\. Did you mean "pair"\?\n"node hale help" lists them\./);
     assert.match((await s.hale([])).out, /^Usage: node hale <command>/);
     // A script gets the failure as JSON on standard output.
     assert.deepEqual(JSON.parse((await s.hale(['revoke', '5', '--json'])).out).ok, false);
