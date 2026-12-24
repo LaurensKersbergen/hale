@@ -2,6 +2,12 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## 3.7.3
+
+- **100% strain is now an exceptional day.** It takes about three hours of hard effort; it used to take one, so anyone who trains a lot passed it every week. A hard hour is about 70%, and you can still go past 100%. Your past days and your target move to the new scale too, so they are lower than you remember. Cardio load stays the same.
+- *Today* writes the target for strain in brackets: "81% (target 41–61%)".
+- A good night now always raises the target for strain a little. Rounding it to the nearest 5 could hide that.
+
 ## 3.7.2
 
 - **Olna has a new icon: a clover in four colours.** One lobe for each pillar Olna covers today: sleep, cardio, strength and recovery. You see it in the browser tab, on the sign-in and pairing screens, beside the name in the web app and, from the next build of the iPhone app, on your home screen. It replaces the pulse line.
