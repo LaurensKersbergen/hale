@@ -148,12 +148,14 @@ const MAX_PAGES = 1000;
 const CHUNK = 50_000;
 
 export class ProviderError extends Error {
-  constructor(message, { status = 0, fatal = false, reconnect = false } = {}) {
+  constructor(message, { status = 0, fatal = false, reconnect = false, plain = null } = {}) {
     super(message);
     this.status = status;
     // fatal: no point in asking for the other data types.
     this.fatal = fatal;
     this.reconnect = reconnect;
+    // What to tell a person who is not technical, where that is more than "try again".
+    this.plain = plain;
   }
 }
 
@@ -168,7 +170,7 @@ const RECONNECT_MESSAGE =
 export function clientConfig(env = process.env) {
   const missing = ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'].filter((name) => !env[name]);
   if (missing.length) {
-    throw new ProviderError(`Set ${missing.join(' and ')} to connect Fitbit. Both come from the OAuth client in the Google Cloud console; docs/fitbit.md has the steps.`, { status: 400 });
+    throw new ProviderError(`Set ${missing.join(' and ')} to connect Fitbit. Both come from the OAuth client in the Google Cloud console; docs/fitbit.md has the steps.`, { status: 400, plain: 'Fitbit is not set up on this Olna yet. Ask the person who looks after it to do that first.' });
   }
   return { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET };
 }
@@ -292,7 +294,7 @@ export async function completeConnect({ db, secrets, fetch = globalThis.fetch, b
   const existing = db.get('SELECT secret FROM connections WHERE provider = ?', PROVIDER);
   const previous = existing?.secret ? secrets.open(existing.secret).value : {};
   const tokens = tokensFrom(body, now, previous);
-  if (!tokens.refresh_token) throw new ProviderError('Google sent no refresh token, so Olna could not keep fetching. Remove Olna under "Third-party apps" in your Google account and connect again.', { status: 502 });
+  if (!tokens.refresh_token) throw new ProviderError('Google sent no refresh token, so Olna could not keep fetching. Remove Olna under "Third-party apps" in your Google account and connect again.', { status: 502, plain: 'Google still remembers an earlier connection. In your Google account, open "Third-party apps", remove Olna and try again.' });
   const who = await accountOf(fetch, tokens.access_token);
   db.run(
     `INSERT INTO connections (provider, account, status, secret, scopes, cursor, connected, last_error) VALUES (?, ?, 'active', ?, ?, '{}', ?, ?)
@@ -309,6 +311,9 @@ export function listConnections(db, now = Date.now() / 1000) {
     name: c.provider === PROVIDER ? SOURCE_PROVIDER : c.provider,
     // Quiet: nothing was fetched successfully for two days, whatever the reason.
     quiet: c.last_synced == null || now - c.last_synced > QUIET_AFTER,
+    // What is wrong, for a page that says it in words of its own; last_error is for whoever
+    // runs the server.
+    problem: c.status === 'reconnect' ? 'reconnect' : !c.last_error ? null : c.last_error.includes(NOT_LINKED_MESSAGE) ? 'not_linked' : 'failed',
   }));
 }
 

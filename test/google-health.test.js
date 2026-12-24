@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { openDb } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
@@ -192,6 +193,40 @@ test('a callback with a wrong state stores nothing', async () => {
   }
 });
 
+test('the page Google sends the browser back to looks like Olna and takes nothing as HTML', async () => {
+  const s = await boot();
+  const at = (query) => s.call(`/api/providers/${PROVIDER}/callback?${query}`);
+  try {
+    await withEnv(ENV, async () => {
+      const denied = await at('error=access_denied');
+      assert.equal(denied.status, 400);
+      assert.match(denied.text, /<h1>Fitbit is not connected<\/h1>/);
+      assert.doesNotMatch(denied.text, /access_denied/);
+      // The brand and the tokens are files of their own: without them the page has no font and no colour.
+      const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+      const sheets = (html) => [...html.matchAll(/rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
+      assert.deepEqual(sheets(denied.text), sheets(index));
+      assert.equal(sheets(denied.text).length, 3);
+      assert.doesNotMatch(denied.text, /<script|<style|\sstyle=/);
+      // One button, and it goes to where connecting starts.
+      assert.deepEqual([...denied.text.matchAll(/<a [^>]*href="([^"]+)"/g)].map((m) => m[1]), ['/#/connections']);
+
+      const hostile = await at(`error=${encodeURIComponent('<img src=x onerror=alert(1)>"')}`);
+      assert.doesNotMatch(hostile.text, /<img src=x|onerror/);
+
+      // Written for someone who is not technical, whatever went wrong.
+      for (const query of ['error=access_denied', 'error=server_error', 'code=abc&state=made-up', 'code=abc']) {
+        assert.doesNotMatch((await at(query)).text.replace(/<head>[\s\S]*<\/head>/, ''), /node hale|fetch|server|credential|\bkey\b|terminal|_/i, query);
+      }
+
+      // Loading the page again after connecting must not claim that nothing is connected.
+      assert.doesNotMatch((await at('code=abc&state=made-up')).text, /Fitbit is not connected/);
+    });
+  } finally {
+    s.close();
+  }
+});
+
 test('a state works once and only for ten minutes', () => {
   const fresh = newState(NOW);
   assert.equal(takeState(fresh, NOW + 60), true);
@@ -282,6 +317,7 @@ test('a first sync stores steps, heart rate, HRV as RMSSD and zone minutes under
   assert.equal(after.last_synced, NOW);
   assert.equal(after.last_error, null);
   assert.equal(listConnections(s.db, NOW)[0].quiet, false);
+  assert.equal(listConnections(s.db, NOW)[0].problem, null);
 });
 
 test('the stages of a night arrive only when the night is final', async () => {
@@ -443,6 +479,7 @@ test('one data type failing does not hold back the others, and keeps its own cur
   assert.equal(cursor['heart-rate'], undefined);
   assert.equal(cursor.steps.until, NOW - 2.75 * HOUR);
   assert.match(connection(s.db).last_error, /1 of \d+ data types failed/);
+  assert.equal(listConnections(s.db, NOW)[0].problem, 'failed');
 });
 
 test('an account that is not linked to Google Health gets told to open the app and sign in', async () => {
@@ -455,6 +492,7 @@ test('an account that is not linked to Google Health gets told to open the app a
   // It is the same for every data type, so Hale stops after the first.
   assert.equal(google.calls.filter((c) => c.url.pathname.includes('/dataTypes/')).length, 1);
   assert.match(connection(s.db).last_error, /Google Health app/);
+  assert.equal(listConnections(s.db, NOW)[0].problem, 'not_linked');
 });
 
 test('a refresh token Google no longer accepts asks for a new sign-in and stops the hourly fetch', async () => {
