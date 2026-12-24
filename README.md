@@ -115,7 +115,7 @@ Cardio is one pillar with three measures: the training itself, everyday movement
 
 **Strain, cardio load and the sleep you need tonight** say what to do with the day. All three move with you:
 
-- **Strain** is how hard today was for your heart so far, in percent, workout or not. 100% is about an hour of hard running or cycling. It gets harder to climb as the day goes on and has no top. The target for today is a range around your average of the last two weeks: a little higher after a night that was better than usual, lower after a bad one or when your cardio load is high.
+- **Strain** is how hard today was for your heart so far, in percent, workout or not. 100% is about three hours of hard running or cycling, and one hour is about 70%. It gets harder to climb as the day goes on and has no top. The target for today is a range around your average of the last two weeks: a little higher after a night that was better than usual, lower after a bad one or when your cardio load is high.
 - **Cardio load** adds up the same effort in points. The average of the last 7 days is held against that of the last 6 weeks. Between 0.8 and 1.5 times those six weeks is your usual range. Above it Olna advises easier days, unless the load is no more than your exercise target asks for.
 - **Sleep needed tonight** is your sleep target, plus part of what you missed in the last 7 days, plus up to half an hour after a day that was heavier than usual. With it comes the time for lights out.
 

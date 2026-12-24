@@ -49,12 +49,13 @@ test('a minute counts from 30 percent of the reserve, and more the harder it is'
   assert.equal(loadOf({ 70: 900 }, 60, 180), 0, 'a day of sitting');
 });
 
-test('strain gets harder to climb, is 100 for an hour at 80 percent, and has no top', () => {
+test('strain gets harder to climb, is 100 for three hours at 80 percent, and has no top', () => {
   const hour = loadOf({ 156: 60 }, 60, 180);
   assert.equal(strainOf(0), 0);
-  assert.equal(strainOf(hour), 100);
-  assert.ok(strainOf(hour / 2) > 60);
-  assert.ok(strainOf(4 * hour) > 150);
+  assert.equal(strainOf(3 * hour), 100);
+  near(strainOf(hour), 70);
+  assert.ok(strainOf(1.5 * hour) > 60);
+  assert.ok(strainOf(6 * hour) > 115);
 });
 
 test('a new maximum or resting heart rate counts at once, for every day', () => {
@@ -98,7 +99,7 @@ test('the strain for today follows the last two weeks, the night and the load', 
   const usual = list[0].strain;
   const middle = (more) => ((s) => (s.lo + s.hi) / 2)(strainToday(list, TODAY, more));
   assert.equal(strainToday(list, TODAY).usual, usual);
-  near(middle(), usual, 2.5);
+  near(middle(), usual, 0.5);
   assert.ok(middle({ recovery: 'good' }) > middle({ recovery: 'usual' }));
   assert.ok(middle({ recovery: 'low' }) < middle());
   assert.ok(middle({ recovery: 'poor' }) < middle({ recovery: 'low' }));
@@ -121,7 +122,7 @@ test('sleep needed tonight: the target, part of what was missed, and a heavy day
   // Last night weighs more than a night six days ago.
   assert.ok(sleepNeed(nights(300, 420, 420, 420, 420, 420, 420), TODAY, 420).debt > sleepNeed(nights(420, 420, 420, 420, 420, 420, 300), TODAY, 420).debt);
   assert.deepEqual(sleepNeed(every(100), TODAY, 420, { value: 300, usual: 40 }), { need: 540, debt: 90, strain: 30 });
-  assert.equal(sleepNeed(every(420), TODAY, 420, { value: 60, usual: 40 }).strain, 10);
+  assert.equal(sleepNeed(every(420), TODAY, 420, { value: 60, usual: 40 }).strain, 20);
   assert.equal(sleepNeed(every(420), TODAY, 420, { value: 20, usual: 40 }).strain, 0);
   assert.equal(sleepNeed(nights(300, 300, 300), TODAY, 420), null);
 });
