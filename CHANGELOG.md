@@ -2,6 +2,10 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## 3.7.2
+
+- **Olna has a new icon: a clover in four colours.** One lobe for each pillar Olna covers today: sleep, cardio, strength and recovery. You see it in the browser tab, on the sign-in and pairing screens, beside the name in the web app and, from the next build of the iPhone app, on your home screen. It replaces the pulse line.
+
 ## 3.7.1
 
 - **Connecting Fitbit looks like the rest of Olna and speaks plainly.** The page you land on after Google shows at a glance whether it worked, and always has a button to go on. If something is left to do on your phone, it says so instead of "Fitbit is connected".
