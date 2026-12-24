@@ -823,7 +823,6 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       multi: people.multi,
       // True while the caller is asked for consent for health data and has not given it.
       consentNeeded: () => consentNeeded(identify(req).user),
-      consentFirst: CONSENT_FIRST,
       acquireById: (id) => people.acquireById(id),
       // What stores a payload in this database, for work of the server's own.
       storeIn: (db) => (body, options) => sends.store(db, { body }, options, { patient: true }),

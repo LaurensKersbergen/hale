@@ -357,9 +357,10 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.getByRole('button', { name: 'Connect Fitbit' }).click();
     const text = await page.locator('#fitbit-disclosure').innerText();
     // The three groups are the three read-only scopes the server asks Google for.
-    assert.match(text, /read-only: activity and fitness, health metrics and measurements, and sleep/);
-    assert.match(text, /e-mail address of your Google account/);
-    assert.match(text, /your own database file on this server/);
+    assert.match(text, /your activity and fitness, your health measurements and your sleep/);
+    assert.match(text, /email address of your Google account/);
+    assert.match(text, /cannot do: change or delete anything at Google or Fitbit/);
+    assert.match(text, /the computer this Olna runs on, kept apart from everyone else/);
     assert.match(text, /How to stop: choose Disconnect/);
     assert.match(text, /How to delete: .*Forget under Sources.*Delete all health data under Settings/);
     assert.equal(asked, 0, 'reading the screen sends nobody to Google');
@@ -373,6 +374,32 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.getByRole('link', { name: 'Open the Google sign-in' }).waitFor();
     assert.equal(asked, 1);
     await page.unroute('**/api/providers/google-health/connect');
+  });
+
+  await t.test('a connected Fitbit says how it stands in words anyone knows', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const put = (status, synced, error) => app.db.run("INSERT OR REPLACE INTO connections (provider, account, status, secret, scopes, cursor, connected, last_synced, last_error) VALUES ('google-health', 'sam@example.com', ?, x'00', '', '{}', ?, ?, ?)", status, now - 60, synced, error);
+    const row = page.locator('.row.conn', { hasText: 'Fitbit' });
+    const look = async (...state) => {
+      put(...state);
+      await go('settings');
+      await go('connections');
+      await row.getByRole('button', { name: 'Manage Fitbit' }).click();
+      const text = `${await row.innerText()}\n${await page.locator('dialog').innerText()}`;
+      await page.getByRole('button', { name: 'Close' }).click();
+      await page.locator('dialog').waitFor({ state: 'detached' });
+      assert.doesNotMatch(text, /fetch|error|payload|node hale|token/i);
+      return text;
+    };
+    // Just connected is not a problem, though nothing has come in yet.
+    const first = await look('active', null, null);
+    assert.match(first, /your history is on its way/);
+    assert.match(first, /Connected/);
+    assert.doesNotMatch(first, /Quiet/);
+    assert.match(await look('active', now - 180, null), /updated 3 min ago[\s\S]*Update now/);
+    assert.match(await look('active', now - 180, '1 of 17 data types failed. steps: Google Health answered 500'), /The last update did not work completely/);
+    assert.match(await look('reconnect', now - 180, 'invalid_grant: run node hale connect fitbit'), /Google asks you to sign in again[\s\S]*Connect again/);
+    app.db.run('DELETE FROM connections');
   });
 
   await t.test('the papers are pages of the server, linked from the foot of every page', async () => {

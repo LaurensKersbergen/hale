@@ -606,7 +606,10 @@ test('without consent the server stores, fetches and shows nothing for a person,
     await refused(mila.as('/api/pairing', { method: 'POST', body: {} }), 'making a pairing code');
     await refused(mila.as(`/api/providers/${PROVIDER}/connect`, { method: 'POST', body: {} }), 'connecting Fitbit');
     await refused(mila.as(`/api/providers/${PROVIDER}/sync`, { method: 'POST', body: {} }), 'fetching now');
-    await refused(mila.as(`/api/providers/${PROVIDER}/start`), 'the link that opens Google');
+    // A page for a person, so it says the same in plain words.
+    const link = await mila.as(`/api/providers/${PROVIDER}/start`);
+    assert.equal(link.status, 403);
+    assert.match(link.text, /Olna first needs your permission to keep your health data/);
     await refused(mila.as('/api/replay', { method: 'POST', body: {} }), 'replay');
 
     // The hourly round skips her and fetches for Noor, who agreed.
@@ -908,7 +911,7 @@ test('the privacy statement names every cookie the server sets, and says a Fitbi
   assert.match(row, /There are no other cookies/);
   // A fetch from Fitbit is stored as a payload like any delivery; both places say so.
   assert.match(privacy, /Each delivery from the app or a send link, and each fetch from Fitbit, is also kept in its original form/);
-  assert.match(readFileSync(new URL('../public/views.js', import.meta.url), 'utf8'), /Each fetch is also kept in its original form, like a delivery from a phone, unless Keep original payloads is turned off/);
+  assert.match(readFileSync(new URL('../public/views.js', import.meta.url), 'utf8'), /Olna also keeps a copy of everything exactly as Google sent it, unless you turn off Keep original payloads under Settings/);
 });
 
 test('the texts people decide on say what is sent and what stays', () => {
