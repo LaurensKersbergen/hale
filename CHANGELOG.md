@@ -2,6 +2,16 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- `node hale today` shows where you stand and what to do about it, written for a person. `node hale week` puts the last seven days in a table, next to the week before and your targets. `node hale workout` shows one session with its pace, energy and heart rate.
+- `node hale doctor` checks the server, your key, its address, your data and your assistants, and says how to fix what is wrong. A script gets status 1 and, with `--json`, each check.
+- `node hale up` starts the server in the background, waits until it answers and says what to do next. `node hale down` stops it, and `node hale open` opens the page signed in.
+- `node hale watch` follows what comes in and what agents read or change, as it happens.
+- `node hale` now shows every command in a few words, and `node hale help pair` everything about one. `node hale help --all` is the full text it used to print. A mistyped command is answered with the one you probably meant, and `--version` with the version.
+- `node hale completion zsh` (or `bash`, `fish`) lets the Tab key complete the commands.
+- The commands work from any folder, not only the one the server runs in.
+
 ## 3.6
 
 - **Recovery is judged each morning, from last night.** HRV and resting heart rate are now measured while you sleep, and held against your own usual range: what was normal for you in the 60 days before. Until now a 7-day average was held against a baseline, so one bad night showed up days late. *Recovery* and *Sleep* lead with last night, with the last 7 days next to it.

@@ -31,7 +31,7 @@ cd hale
 npm start
 ```
 
-It prints a sign-in link. Open it.
+It prints a sign-in link. Open it. To run it in the background instead, use `node hale up`; `node hale open` then opens the page, signed in.
 
 **2. Connect your iPhone**
 
@@ -75,19 +75,30 @@ An assistant cannot widen its own permissions: a refresh never adds to them, the
 Everything the page does is also a command, so a script or an agent can do the whole setup and nobody has to open a browser:
 
 ```bash
+node hale up              # starts the server in the background and says what to do next
 node hale pair            # shows the pairing code in the terminal and waits for the iPhone
 node hale agent           # prints the MCP address an agent signs in at
 node hale connect cursor  # the steps, command or config for one app, with your address in it
 node hale agent Claude    # for an agent that cannot sign in: prints a link with a key in it
 node hale source Garmin   # prints a send link for a source that is not the iPhone
 node hale status          # what is connected, and when it last synced
-node hale briefing        # the same briefing your agents get
+node hale today           # where you stand today, and what to do about it
+node hale week            # the last 7 days, day by day, next to the week before
 node hale sleep           # your nights; also: workouts, workouts stats, metrics steps hrv, events
+node hale doctor          # checks everything, and says how to fix what is wrong
 ```
 
-`node hale` lists the rest: links, revoke, targets, profile, import, erase. Add `--json` for output a program can read. The commands talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
+`node hale` lists every command in a few words and `node hale help pair` tells everything about one. Add `--json` for output a program can read. The commands work from any folder (`node /path/to/hale/hale.js today`). They talk to the server on this computer and read the owner key from its data folder; for a server elsewhere, set `HALE_URL` and `OWNER_KEY`.
 
 **Reading your data.** `sleep`, `workouts`, `workouts stats`, `metrics <code ...>` and `events` print the same text an assistant gets, for the last 7 to 30 days. Add `days=90`, or `from=2026-01-01 to=2026-01-31`, for another period. `node hale metrics` without a code lists the kinds you have, and `metrics` also takes `bucket=week` and `source=all`.
+
+`today`, `week` and `workout` are written for a person. `today` is the briefing with its advice first; `week` puts sleep, steps, active minutes, resting heart rate, HRV and workouts in a table with the week before and your targets; `workout` shows one session with its pace and heart rate: the last one, `workout running` or `workout 2026-01-31`. Their numbers are those of the briefing.
+
+**Running the server.** `node hale up` starts it, waits until it answers and says what to do next; `node hale down` stops it. It writes to `server.log` in the data folder and doesn't start by itself after a restart of the computer. `node hale open` opens the page signed in, without putting your key in a command other people on the computer can see; `--print` shows the sign-in link instead. `node hale watch` follows deliveries and what agents read as it happens.
+
+**When something is wrong.** `node hale doctor` checks the server, your key, its address, your data and your assistants, and gives the fix for each problem. It ends with status 1 when there is one, and with `--json` it answers `ok` and `checks`, each with `id`, `status` (`ok`, `note` or `problem`), `text` and `fix`.
+
+**The Tab key.** `node hale completion zsh` (or `bash`, `fish`) prints a script that completes the commands; its first lines say where to put it.
 
 **Waiting for the phone in a script.** In a terminal `node hale pair` waits until the phone has paired and its first data is stored. A script gets the code and goes on, unless it adds `--wait`. `node hale pair --json --wait` prints one JSON object per line: the pairing, then `{"event":"paired","id","name"}`, then `{"event":"first_data","id","name","records","received","window_start","window_end"}`. When nothing arrives within 5 minutes the last line is `{"event":"no_data_yet",...}` and the status is still 0, because the phone is paired. An expired code ends with status 1. The first data is not the whole history: the phone sends the last few days first and more follows.
 
@@ -681,6 +692,7 @@ src/markdown.js      the small Markdown renderer those pages go through
 src/ratelimit.js     counting wrong attempts and requests per key
 src/app.js           routes and access control
 src/routes/, cli/    routes and commands of the parts outside the core
+cli/help.js          the short list of commands, help per command and what a mistyped one meant
 src/scheduler.js     what Olna does by itself on a clock
 public/              the web page, the QR encoder and the export reader that runs in the browser
 public/agents.js     how to connect each assistant: read by the page and by "node hale connect"
