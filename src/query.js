@@ -133,10 +133,11 @@ export function display(metric, value) {
   return Number(value.toFixed(decimals));
 }
 
-// Table of daily values, or per-day averages when grouped by week or month.
+// Table of daily values, or per-day averages when grouped by week or month. Strain and cardio load
+// are there for whoever names them.
 export function metricsTable(db, { metrics, days = 14, end, group = 'day' } = {}) {
-  const cols = (metrics && metrics.length ? metrics : DAILY_METRICS).filter((m) => DAILY_METRICS.includes(m));
-  if (cols.length === 0) throw new RangeError(`Unknown metrics. Available: ${DAILY_METRICS.join(', ')}`);
+  const cols = (metrics && metrics.length ? metrics : DAILY_METRICS).filter((m) => DAILY_METRICS.includes(m) || LOAD_DAILY.includes(m));
+  if (cols.length === 0) throw new RangeError(`Unknown metrics. Available: ${[...DAILY_METRICS, ...LOAD_DAILY].join(', ')}`);
   if (!['day', 'week', 'month'].includes(group)) throw new RangeError('group must be day, week or month');
   const to = requestedDay(db, end, 'end');
   const from = addDays(to, -(clampDays(days, 14) - 1));

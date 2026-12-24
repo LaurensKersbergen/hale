@@ -1,3 +1,4 @@
+import { LOAD_DAILY } from './load.js';
 import { DAILY_METRICS } from './metrics.js';
 import { DEVICE_TYPES, KNOWN_TYPES } from './registry.js';
 
@@ -138,7 +139,7 @@ export function openapi(baseUrl) {
           operationId: 'getLongevityBriefing',
           summary: 'Where the owner stands on the four longevity pillars (sleep, cardio, strength, recovery) against targets, with the actions that matter most today. Call this first.',
           parameters: [{ name: 'date', in: 'query', required: false, schema: { type: 'string' }, description: 'YYYY-MM-DD, defaults to today.' }],
-          responses: ok('Briefing with focus actions, pillar status and a ready-to-read text version.'),
+          responses: ok('Briefing with focus actions, pillar status and a ready-to-read text version. Each pillar has its numbers in facts. Sleep: among others need_tonight_min (the sleep needed tonight) and lights_out (HH:MM). Cardio: strain_pct on strain_day with strain_target_low and strain_target_high, and cardio_load_7d against cardio_load_6w with cardio_load_usual_low and cardio_load_usual_high; strain_needs is birth_year when there is heart rate but no birth year or maximum heart rate.'),
         },
       },
       '/api/context': {
@@ -250,7 +251,7 @@ export function openapi(baseUrl) {
           operationId: 'getMetrics',
           summary: 'Daily values, or weekly/monthly per-day averages, for the selected metrics.',
           parameters: [
-            { name: 'metrics', in: 'query', required: false, schema: { type: 'string' }, description: `Comma-separated. Any of: ${DAILY_METRICS.join(', ')}. Defaults to all.` },
+            { name: 'metrics', in: 'query', required: false, schema: { type: 'string' }, description: `Comma-separated. Any of: ${[...DAILY_METRICS, ...LOAD_DAILY].join(', ')}. Defaults to all but ${LOAD_DAILY.join(' and ')}, which need a birth year or a maximum heart rate.` },
             { name: 'days', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 1100 }, description: 'Days back from the end date. Default 14.' },
             { name: 'group', in: 'query', required: false, schema: { type: 'string', enum: ['day', 'week', 'month'] } },
             { name: 'end', in: 'query', required: false, schema: { type: 'string' }, description: 'YYYY-MM-DD, defaults to today.' },

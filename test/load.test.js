@@ -6,6 +6,7 @@ import { ingest } from '../src/ingest.js';
 import { backfillSteps, setProfile } from '../src/intensity.js';
 import { cardioLoad, heartMinutes, loadDays, loadOf, loadOfMinutes, pointsOf, sleepNeed, strainOf, strainToday } from '../src/load.js';
 import { callTool } from '../src/mcp.js';
+import { metricsTable } from '../src/query.js';
 import { metricTypes, readings } from '../src/read.js';
 import { applyRetention, setRetention } from '../src/retention.js';
 import { addDays } from '../src/time.js';
@@ -177,6 +178,9 @@ test('the briefing, the list of kinds, a table and the page give one number for 
     assert.ok(b.text.includes(`cardio load ${facts.cardio_load_7d} points a day over 7 days`));
     const rows = readings(fresh, { metrics: ['strain', 'cardio_load'], days: 50 }).rows;
     assert.equal(Object.values(rows.at(-1))[1], facts.strain_pct);
+    // The plain table, the only one a key for a website reads, has them for whoever names them.
+    assert.deepEqual(metricsTable(fresh, { metrics: ['strain', 'cardio_load'], days: 50 }).rows, rows.map((r) => ({ ...r })));
+    assert.equal(metricsTable(fresh, { days: 3 }).columns.includes('strain'), false);
     const table = callTool(fresh, 'get_metrics', { metrics: ['strain', 'cardio_load'] });
     for (const code of ['strain', 'cardio_load']) assert.ok(table.includes(types[code].headline.text), table);
     // The chart works the same average and range out of the day values.
