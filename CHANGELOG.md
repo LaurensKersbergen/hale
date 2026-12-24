@@ -2,8 +2,13 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Unreleased
+## 3.7
 
+- **Strain: how hard today was for your heart, and what it can take.** *Today* shows it in percent with a target for the day. The target follows what you did in the last two weeks, how you recovered last night and your cardio load. Every minute of heart rate counts, workout or not.
+- **Cardio load: the last 7 days against the last 6 weeks.** Olna advises easier days when it is well above what you are used to, also when you are short of exercise minutes. You find its chart under *Data*.
+- **Sleep needed tonight.** Your target, plus part of the sleep you missed this week, plus a little after a heavy day, with the time for lights out. It is on *Today* and in the briefing. The advice for lights out now also allows for the time you are usually awake at night.
+- Strain and cardio load need your birth year or maximum heart rate, under *Settings*. Days you already have are worked out once, in the background, after the first start of this version.
+- Assistants and other apps read them as `strain` and `cardio_load`, and in the briefing. A headline can have a `target_range`.
 - `node hale today` shows where you stand and what to do about it, written for a person. `node hale week` puts the last seven days in a table, next to the week before and your targets. `node hale workout` shows one session with its pace, energy and heart rate.
 - `node hale doctor` checks the server, your key, its address, your data and your assistants, and says how to fix what is wrong. A script gets status 1 and, with `--json`, each check.
 - `node hale up` starts the server in the background, waits until it answers and says what to do next. `node hale down` stops it, and `node hale open` opens the page signed in.

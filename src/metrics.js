@@ -36,6 +36,12 @@ export const NIGHT_VALUES = {
 // Per-day values derived from heart rate (see intensity.js).
 export const INTENSITY_DAILY = ['intensity_min', 'intensity_vigorous_min'];
 
+// Kinds that are worked out from the heart rate of a whole day and are never received (load.js).
+export const LOAD_TYPES = [
+  { code: 'strain', unit: '%', agg: 'avg', category: 'activity' },
+  { code: 'cardio_load', unit: 'points', agg: 'sum', category: 'activity' },
+];
+
 export const DAILY_METRICS = [
   ...Object.keys(METRICS).filter((m) => METRICS[m].kind !== 'sleep'),
   ...SLEEP_DAILY,

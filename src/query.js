@@ -1,6 +1,7 @@
 import { METRICS, DAILY_METRICS, NIGHT_VALUES } from './metrics.js';
 import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
 import { preference } from './priorities.js';
+import { LOAD_DAILY, loadValues } from './load.js';
 import { NIGHTS } from '../public/metrics.js';
 
 export const MAX_DAYS = 1100;
@@ -50,6 +51,7 @@ export function nightsOnly(db, metric, rows, from, to) {
 
 // The day values Hale computed for one metric: [{ day, value, night }], oldest first.
 export function ownDays(db, metric, from, to) {
+  if (LOAD_DAILY.includes(metric)) return loadValues(db, metric, from, to);
   const rows = db.all('SELECT day, value, night FROM daily WHERE metric = ? AND day >= ? AND day <= ? ORDER BY day', metric, from, to);
   return metric in NIGHT_VALUES ? nightsOnly(db, metric, rows, from, to) : rows;
 }
@@ -131,10 +133,11 @@ export function display(metric, value) {
   return Number(value.toFixed(decimals));
 }
 
-// Table of daily values, or per-day averages when grouped by week or month.
+// Table of daily values, or per-day averages when grouped by week or month. Strain and cardio load
+// are there for whoever names them.
 export function metricsTable(db, { metrics, days = 14, end, group = 'day' } = {}) {
-  const cols = (metrics && metrics.length ? metrics : DAILY_METRICS).filter((m) => DAILY_METRICS.includes(m));
-  if (cols.length === 0) throw new RangeError(`Unknown metrics. Available: ${DAILY_METRICS.join(', ')}`);
+  const cols = (metrics && metrics.length ? metrics : DAILY_METRICS).filter((m) => DAILY_METRICS.includes(m) || LOAD_DAILY.includes(m));
+  if (cols.length === 0) throw new RangeError(`Unknown metrics. Available: ${[...DAILY_METRICS, ...LOAD_DAILY].join(', ')}`);
   if (!['day', 'week', 'month'].includes(group)) throw new RangeError('group must be day, week or month');
   const to = requestedDay(db, end, 'end');
   const from = addDays(to, -(clampDays(days, 14) - 1));

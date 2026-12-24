@@ -29,7 +29,7 @@ async function load() {
   const [status, briefing, series, workouts, health, me, theirs] = await Promise.all([
     api('/api/status'),
     api('/api/briefing'),
-    api('/api/readings?days=90&bucket=day&metrics=sleep_min,sleep_night_min,steps,exercise_min,vo2max,hrv,hrv_rmssd,resting_hr,intensity_min'),
+    api('/api/readings?days=90&bucket=day&metrics=sleep_min,sleep_night_min,steps,exercise_min,vo2max,hrv,hrv_rmssd,resting_hr,intensity_min,strain'),
     api('/api/workouts?days=7'),
     // The page works without it, so a failing health check must not lock anyone out.
     api('/api/health').catch(() => null),
@@ -549,19 +549,48 @@ function lineOf(code, period) {
 const shortDay = (t) => new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
 const tile = (code, unit) => {
   const { v, period, t } = pillarLead(code, state.briefing);
-  return { to: code, value: code === 'sleep' ? hm(v) : writerFor(metric(code))(v), unit, night: period === 'night' ? t : null, chart: () => lineOf(code, period) };
+  return { to: `#/data/${code}`, value: code === 'sleep' ? hm(v) : writerFor(metric(code))(v), unit, night: period === 'night' ? t : null, chart: () => lineOf(code, period) };
 };
 const PILLARS = {
   sleep: (f, goal) => tile('sleep', `of ${goalOf('sleep', goal).text}`),
   cardio(f, goal) {
     if (f.exercise_min_7d != null) return tile('exercise_min', `of ${goalOf('exercise_min', goal).text} min`);
     if (f.steps_avg_7d != null || f.steps_today != null) return tile('steps', `of ${goalOf('steps', goal).text} steps ${f.steps_avg_7d != null ? 'a day' : 'today'}`);
+    if (f.vo2max == null) return tile('cardio_load', 'points a day');
     return tile('vo2max', `VO₂ max on ${shortDay(Date.parse(f.vo2max_measured))}`);
   },
   strength: (f, goal) => ({ value: String(f.last_7d_days), unit: `of ${plural(goal.strength_days_week, 'day')}`, chart: weekBlocks }),
   // HRV, or resting heart rate when that is further off: the briefing says which.
   recovery: (f) => tile(f.led_by, `${metric(f.led_by).unit} ${metricInText(f.led_by)}`),
 };
+
+// The last seven days as bars, each filled as far as it got of `full`.
+function weekBars(code, full) {
+  const end = state.briefing.date;
+  const by = new Map(state.series.map((r) => [r.day, r[code]]));
+  return h('span', { cls: 'spark week is-filled', 'aria-hidden': 'true' }, [-6, -5, -4, -3, -2, -1, 0].map((n) => {
+    const day = shiftDay(end, n);
+    const bar = h('b', {});
+    bar.style.height = `${Math.round(100 * Math.min(1, (by.get(day) || 0) / full))}%`;
+    return h('span', {}, h('i', {}, bar), new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { weekday: 'narrow' }));
+  }));
+}
+
+// What today can take and what tonight asks for. Neither is there when the numbers are of an
+// earlier day.
+function todayTiles() {
+  const b = state.briefing;
+  const facts = Object.fromEntries(b.pillars.map((p) => [p.id, p.facts || {}]));
+  const { strain_pct: strain, strain_day: day, strain_target_low: low, strain_target_high: high, strain_needs: needs } = facts.cardio;
+  const { need_tonight_min: need, lights_out: lights } = facts.sleep;
+  if (b.stopped) return [];
+  const most = Math.max(100, ...state.series.map((r) => r.strain || 0));
+  return [
+    strain != null && day === b.date && { p: { id: 'strain', name: 'Strain' }, to: '#/data/strain', value: `${strain}%`, unit: low == null ? 'so far' : `of ${low}–${high}%`, chart: () => weekBars('strain', most) },
+    needs && { p: { id: 'strain', name: 'Strain' }, to: '#/settings/general', value: '–', unit: 'Add your birth year' },
+    need != null && { p: { id: 'sleep', name: 'Sleep tonight' }, to: '#/data/sleep', value: hm(need), unit: lights ? `lights out ${lights}` : 'needed', chart: () => weekBars('sleep_min', goalOf('sleep', b.targets).v) },
+  ].filter(Boolean);
+}
 
 // The night and the week apart, each under a heading that says what its numbers cover. A night that
 // is not the one the heading names has its date beside the number.
@@ -571,13 +600,14 @@ function pillarBlocks() {
   const tiles = b.pillars.map((p) => ({ p, ...(p.status !== 'no_data' && p.facts ? PILLARS[p.id](p.facts, b.targets) : { value: '–', unit: 'No data yet', night: p.id === 'sleep' ? 0 : null }) }));
   const newest = Math.max(...tiles.map((t) => t.night ?? 0));
   const cell = ({ p, to, value, unit, night, chart }) => h('li', { cls: `pillar is-${p.id}` },
-    to ? h('a', { cls: 'pillar-name', href: `#/data/${to}` }, p.name, icon('chevron', 14)) : h('span', { cls: 'pillar-name' }, p.name),
+    to ? h('a', { cls: 'pillar-name', href: to }, p.name, icon('chevron', 14)) : h('span', { cls: 'pillar-name' }, p.name),
     h('div', { cls: 'pillar-value' }, h('strong', {}, value), h('span', {}, night && night !== newest ? `${unit}, ${shortDay(night)}` : unit)),
     chart ? chart() : h('span', { cls: 'spark' }),
   );
   const block = (title, list) => list.length > 0 && h('section', { cls: 'pillar-block' }, h('h2', { cls: 'eyebrow' }, title), h('ul', { cls: 'pillars' }, list.map(cell)));
   return h('div', { cls: 'pillar-blocks' },
     block(!newest || newest === Date.parse(b.date) ? 'Last night' : `Night of ${shortDay(newest)}`, tiles.filter((t) => t.night != null)),
+    block('Today', todayTiles()),
     block(b.stopped ? `7 days up to ${asOf}` : 'Last 7 days', tiles.filter((t) => t.night == null)),
   );
 }

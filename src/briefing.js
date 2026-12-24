@@ -1,5 +1,6 @@
-import { NIGHTS, hoursText, metric, metricInText, num, withUnit, writerFor } from '../public/metrics.js';
+import { LOAD, NIGHTS, hoursText, metric, metricInText, num, withUnit, writerFor } from '../public/metrics.js';
 import { getProfile } from './intensity.js';
+import { cardioLoad, loadDays, loadOfMinutes, sleepNeed, strainToday } from './load.js';
 import { newestNight } from './nights.js';
 import { requestedDay, series, today as todayOf } from './query.js';
 import { addDays, dayDiff, hhmm, hm, localDay, weekdayIndex, weekdayName } from './time.js';
@@ -73,7 +74,14 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   const daysLeft = 7 - weekdayIndex(asked);
   const monday = -weekdayIndex(asked);
 
-  const pillars = [sleep(), cardio(), strength(), recovery()];
+  // What the days asked of the heart (load.js), and with last night what today can take.
+  const loads = loadDays(db, addDays(day, -LOAD.long), day);
+  const load = cardioLoad(loads, day, loadOfMinutes(targets.aerobic_min_week));
+  const rested = recovery();
+  const strain = strainToday(loads, day, { recovery: rested.night, level: load?.level });
+  delete rested.night;
+
+  const pillars = [sleep(), cardio(), strength(), rested];
   if (stopped) for (const p of pillars) p.action = null;
 
   const open = pillars
@@ -145,8 +153,15 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     if (status === 'on_track' && irregular) status = 'attention';
 
     let action = null;
+    // Tonight asks for the target, for part of what was missed and for a heavy day. In bed it takes a
+    // quarter of an hour to fall asleep, and the time awake this person has in a night.
+    const tonight = sleepNeed(nights, day, goal, behind ? null : strain);
+    const need = tonight?.need ?? goal;
+    const awake = Math.min(60, mean(nums('sleep_awake_min', -6)) ?? 0);
+    const lightsOut = wakes.length ? hhmm(Math.round((mean(wakes) - need - awake - 15) / 5) * 5) : null;
+    const extra = tonight ? [tonight.debt > 0 && `${tonight.debt} min for missed sleep`, tonight.strain > 0 && `${tonight.strain} min for a heavy day`].filter(Boolean).join(', ') : '';
     if (avg < goal && wakes.length) {
-      action = `Sleep: 7-day average is ${hm(avg)} of ${hoursText(targets.sleep_hours)}. Lights out by ${hhmm(mean(wakes) - goal - 15)} tonight to get ${hoursText(targets.sleep_hours)} before your usual ${hhmm(mean(wakes))} wake-up.`;
+      action = `Sleep: 7-day average is ${hm(avg)} of ${hoursText(targets.sleep_hours)}. Lights out by ${lightsOut} tonight to get ${hoursText(need / 60)}${extra ? `: your ${hoursText(targets.sleep_hours)}, ${extra}.` : ` before your usual ${hhmm(mean(wakes))} wake-up.`}`;
     } else if (irregular) {
       action = `Sleep: duration is fine but bedtime varies by ±${Math.round(spread)} min. Go to bed within 30 min of ${hhmm(mean(onsets))} tonight.`;
     }
@@ -157,7 +172,8 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       status,
       summary:
         `${nightLabel(last.day)} ${hm(lastNight)}${stages}; 7-day average ${hm(avg)} a night${naps ? ' with naps' : ''}${nights.length < 7 ? ` over ${plural(nights.length, 'night')}` : ''} (target ${hoursText(targets.sleep_hours)})` +
-        (spread != null ? `; bedtime around ${hhmm(mean(onsets))} ±${Math.round(spread)} min` : ''),
+        (spread != null ? `; bedtime around ${hhmm(mean(onsets))} ±${Math.round(spread)} min` : '') +
+        (tonight ? `; sleep needed tonight ${hoursText(need / 60)}` : ''),
       facts: {
         last_night_min: round(lastNight),
         last_night_date: last.day,
@@ -167,18 +183,21 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
         bedtime_avg: onsets.length ? hhmm(mean(onsets)) : null,
         wake_avg: wakes.length ? hhmm(mean(wakes)) : null,
         bedtime_sd_min: round(spread),
+        // What tonight asks for: the target, part of the sleep missed this week, and a heavy day.
+        ...(tonight ? { need_tonight_min: need, need_from_debt_min: tonight.debt, need_from_strain_min: tonight.strain, lights_out: lightsOut } : {}),
       },
       action,
     };
   }
 
-  // One pillar, three measures: the training itself, everyday movement, and what they add up to.
+  // One pillar: the training itself, everyday movement, the fitness they add up to, and what all of
+  // it asks of the heart.
   function cardio() {
-    const parts = [aerobic(), steps(), fitness()];
+    const parts = [aerobic(), steps(), fitness(), effort()];
     const known = parts.filter((x) => x.status !== 'no_data');
     // Heart rate that cannot be judged yet is worth a line: it is one setting away from counting.
     const hint = parts[0].hint ?? null;
-    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: hint ?? 'No exercise minutes, steps or VO₂ max received yet.' };
+    if (known.length === 0) return { id: 'cardio', name: 'Cardio', status: 'no_data', summary: hint ?? 'No exercise minutes, steps or VO₂ max received yet.', ...(parts[3].facts.strain_needs ? { facts: parts[3].facts } : {}) };
     const bySeverity = [...known].sort((a, b) => SEVERITY[a.status] - SEVERITY[b.status]);
     return {
       id: 'cardio',
@@ -186,9 +205,40 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       status: bySeverity[0].status,
       summary: [...known.map((x) => x.summary), ...(hint ? [hint] : [])].join('; '),
       parts: Object.fromEntries(parts.map((x) => [x.id, x.status])),
-      facts: Object.assign({}, ...known.map((x) => x.facts)),
-      // The advice comes from the measure that is behind, not from one that is fine.
-      action: bySeverity.find((x) => x.action && (x.status === 'off_track' || x.status === 'attention'))?.action ?? null,
+      facts: Object.assign({}, ...known.map((x) => x.facts), parts[3].facts),
+      // The advice comes from the measure that is behind, not from one that is fine. With a load well
+      // above what someone is used to, more minutes are the wrong advice.
+      action: parts[3].action ?? bySeverity.find((x) => x.action && (x.status === 'off_track' || x.status === 'attention'))?.action ?? null,
+    };
+  }
+
+  // Strain is today, cardio load is seven days against six weeks. Neither is a target to reach: only a
+  // load well above the usual one asks for something.
+  function effort() {
+    const p = { id: 'load' };
+    if (!loads.length) {
+      // Heart rate arrives but there is no maximum to hold it against.
+      const profile = getProfile(db);
+      const waiting = !profile.max_hr && !profile.birth_year && db.get('SELECT 1 AS x FROM heart_minutes WHERE day >= ? LIMIT 1', addDays(day, -6));
+      return { ...p, status: 'no_data', facts: waiting ? { strain_needs: 'birth_year' } : {} };
+    }
+    const said = [];
+    if (strain.value != null) said.push(`strain ${behind ? `on ${day}` : 'today so far'} ${strain.value}%${strain.lo == null ? '' : ` (target ${strain.lo}–${strain.hi}%)`}`);
+    if (load) {
+      const place = load.lo == null ? `no usual range yet (${LOAD.leastLong} days of heart rate needed)` : `${load.average < load.lo ? 'below' : load.average > load.hi ? 'above' : 'within'} your usual ${num(load.lo)}–${num(load.hi)}`;
+      said.push(`cardio load ${num(load.average)} points a day over 7 days, ${place}`);
+    }
+    if (!said.length) return { ...p, status: 'no_data', facts: {} };
+    const times = load?.ratio == null ? null : load.ratio.toFixed(1);
+    return {
+      ...p,
+      status: load?.level ? ['attention', 'off_track'][load.level - 1] : 'info',
+      summary: said.join('; '),
+      facts: {
+        ...(strain.value == null ? {} : { strain_pct: strain.value, strain_day: day, strain_usual_pct: round(strain.usual), strain_target_low: strain.lo, strain_target_high: strain.hi }),
+        ...(load ? { cardio_load_7d: load.average, cardio_load_6w: round(load.usual), cardio_load_ratio: round(load.ratio, 2), cardio_load_usual_low: load.lo, cardio_load_usual_high: load.hi } : {}),
+      },
+      action: load?.level ? `Cardio: your load of the last 7 days is ${times} times what you are used to. ${load.level === 2 ? 'Rest or walk today, and build up more slowly.' : 'Keep the next days easy.'}` : null,
     };
   }
 
@@ -363,8 +413,11 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       ...signs.map(([code, n]) => `${metricInText(code)} was ${valueText(code, n.v)}, ${n.place} your usual ${rangeText(code, n)}`),
     ];
     const why = off.length ? `last night's ${off.join('; ')}.` : top === 2 ? 'HRV and/or resting heart rate are well off your baseline.' : 'slightly below your baseline.';
+    // Better than usual: one of the two is on the good side of its range, and nothing on the other.
+    const better = (hrv?.night?.day === day && hrv.night.place === 'above') || (rhr?.night?.day === day && rhr.night.place === 'below');
     return {
       ...p,
+      night: { info: null, off_track: 'poor', attention: 'low', on_track: better ? 'good' : 'usual' }[status],
       status,
       summary: parts.join('; '),
       facts: {

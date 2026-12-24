@@ -34,9 +34,10 @@ const SAME_NUMBERS =
   'So that the user hears the same number everywhere: call a kind by its name (Resting heart rate, not resting_hr), with its unit, rounded as given. ' +
   'For how a kind is doing, give its headline number and say what it covers (last night, a 7-day average, a total of the last 7 days, or the latest value); do not work out another average. One day is one day: say which.';
 const NIGHT_NUMBERS =
-  'HRV and resting heart rate are measured during sleep and counted on the day of waking up; judge them only against the usual range that is given with them. Resting heart rate is the average during sleep, so it can differ from the one in Apple Health. There is no recovery score: do not make one up.';
+  'HRV and resting heart rate are measured during sleep and counted on the day of waking up; judge them only against the usual range that is given with them. Apple Health can give another resting heart rate. There is no recovery score: do not make one up.';
 const SLEEP_AND_CARDIO =
-  'Targets for a week are held against the last 7 days, not the calendar week. Write sleep as 6h15, not as 375 min. The minutes of a workout are its length; only exercise minutes count for the cardio target.';
+  'Targets for a week are held against the last 7 days, not the calendar week. Write sleep as 6h15, not as 375 min. The minutes of a workout are its length; only exercise minutes count for the cardio target. ' +
+  'Strain is today so far and can pass 100%. Cardio load says nothing about injury risk. For tonight use the sleep needed and lights out as given.';
 
 const INSTRUCTIONS =
   "Read-only access to the user's own health data. " +
@@ -191,7 +192,7 @@ export const TOOLS = [
     name: 'get_metrics',
     title: 'Readings over time',
     description:
-      'Any kind of reading over a range, as CSV with a units line. Codes come from list_metrics. Without metrics you get the pillar metrics (steps, exercise_min, resting_hr, hrv, hrv_rmssd, vo2max, weight, body_fat, waist), the nightly values (sleep_min, sleep_deep_min, sleep_rem_min, sleep_awake_min, and sleep_onset and sleep_wake as local HH:MM) and the active minutes counted from heart rate (intensity_min, of which intensity_vigorous_min). ' +
+      'Any kind of reading over a range, as CSV with a units line. Codes come from list_metrics. Without metrics you get the pillar metrics (steps, exercise_min, resting_hr, hrv, hrv_rmssd, vo2max, weight, body_fat, waist), the nightly values (sleep_min, sleep_deep_min, sleep_rem_min, sleep_awake_min, and sleep_onset and sleep_wake as local HH:MM) and the active minutes counted from heart rate (intensity_min, of which intensity_vigorous_min). strain (percent) and cardio_load (points) are given by name, one value a day. ' +
       'Readings in a bucket are combined the way the kind says: steps add up, so a week or month is a total; heart rate is averaged; weight is the latest. Empty cells mean no reading. Under a table that reaches today are the headline numbers, the same as in the briefing: give those for how someone is doing, and the rows for a day or a trend. ' +
       'source best (default) uses one source per metric per day, the one the user prefers; all gives a column per source; a provider name uses only that provider. ' +
       'computed_by hale (default) is calculated from the readings; provider shows the day values a provider computed itself (day bucket only). ' +
@@ -353,7 +354,7 @@ export const TOOLS = [
     name: 'set_body',
     title: 'Set birth year and maximum heart rate',
     description:
-      'Sets the birth year and the maximum heart rate, from which Olna counts the heart rate zones and active minutes. Without a maximum heart rate Olna estimates it from the birth year. ' +
+      'Sets the birth year and the maximum heart rate, from which Olna counts the heart rate zones, active minutes, strain and cardio load. Without a maximum heart rate Olna estimates it from the birth year. ' +
       'Use the numbers the user gives you; do not guess them. Changing either counts the zones again. The user can undo it in Olna.',
     inputSchema: {
       type: 'object',
@@ -800,7 +801,7 @@ function promptQuestion(name, perm, args) {
       'Read my profile above and ask me, a few questions at a time, about what is missing: who I am, my goals, conditions, injuries and medication, and how I want advice.',
       has('remember') && has('update_profile') ? 'Save what I tell you: each lasting fact with remember (kind fact, in its section), and when I want my own words kept, the section with update_profile. Recall first, so you replace what changed instead of adding it twice.' : 'Then write my answers out as a short profile per section, so I can paste it in Olna under Settings › Profile.',
       has('set_targets') ? 'Propose targets for sleep, steps, exercise and strength training that fit my goals and what my data shows, and set them with set_targets once I agree.' : 'Propose targets for sleep, steps, exercise and strength training that fit my goals, so I can set them in Olna under Settings.',
-      has('set_body') ? 'Ask for my birth year and, if I know it, my maximum heart rate, and save them with set_body.' : 'Remind me to enter my birth year and maximum heart rate in Olna under Settings › Profile, for the heart rate zones.',
+      has('set_body') ? 'Ask for my birth year and, if I know it, my maximum heart rate, which strain and cardio load need, and save them with set_body.' : 'Remind me to enter my birth year and maximum heart rate in Olna under Settings › Profile, for the heart rate zones, strain and cardio load.',
       'End with what you saved and changed, in a few lines.',
     ].filter(Boolean);
     return `Set up Olna with me, starting from my Olna health context above. Go step by step and wait for my answers:\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}\n\nNever save other people's details, passwords or keys.${advice}`;

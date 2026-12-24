@@ -53,13 +53,14 @@ function headline(code, type, lead, briefing) {
   const place = usual && placeIn(lead.v, usual);
   const said = usual && `${place === 'in' ? 'usual' : `${place} usual`} ${write(usual.lo * m.scale)}–${write(usual.hi * m.scale)}`;
   const heart = code === 'exercise_min' && minutesFromHeart(briefing) ? ', counted from heart rate as intensity_min' : '';
-  const target = goal && `, target ${goal.text}${goal.week ? ' in 7 days' : ''}`;
+  const target = goal ? `, target ${goal.text}${goal.week ? ' in 7 days' : ''}` : lead.aim ? `, target ${withUnit(`${write(lead.aim.lo)}–${write(lead.aim.hi)}`, m.unit)}` : said ? `, ${said}` : '';
   return {
     value: Number(lead.v.toFixed(m.exact)),
     unit: sleep ? 'min' : type.unit,
     period: lead.period,
     day,
     target: goal ? goal.v : null,
+    ...(lead.aim ? { target_range: { low: lead.aim.lo, high: lead.aim.hi } } : {}),
     usual: usual ? { low: usual.lo, high: usual.hi } : null,
     text: lead.period === 'night' ? night() : `${number}${perDay ? ' a day' : ''} (${when}${heart}${target || ''})`,
   };

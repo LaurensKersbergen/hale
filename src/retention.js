@@ -89,6 +89,7 @@ export function* retentionSteps(db, { now = Date.now() / 1000, slice = 5000 } = 
   // Frozen before the first slice, not after the last: between slices a day can already have
   // lost its readings, and nothing may then work its day values out again.
   db.run('INSERT OR IGNORE INTO frozen_daily (day, metric) SELECT day, metric FROM daily WHERE day < ?', beforeDay);
+  db.run("INSERT OR IGNORE INTO frozen_daily (day, metric) SELECT day, 'heart_minutes' FROM heart_minutes WHERE day < ?", beforeDay);
   const removed = {};
   for (const [table, steps] of slices(db, beforeDay, before)) {
     removed[table] = 0;

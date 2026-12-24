@@ -1509,7 +1509,8 @@ select.select-title {
   --kind-pale: var(--hue-recovery-pale);
 }
 
-.chart-area[data-kind="heart"] {
+.chart-area[data-kind="heart"],
+.pillar.is-strain {
   --kind: var(--hue-heart);
   --kind-pale: var(--hue-heart-pale);
 }
@@ -1853,6 +1854,11 @@ tbody tr:last-child > * {
   gap: var(--space-2);
 }
 
+/* A tile without a neighbour takes the row. */
+.pillar:only-child {
+  grid-column: 1 / -1;
+}
+
 .pillar {
   --kind: var(--ui-ink-2);
 
@@ -2001,8 +2007,22 @@ svg.spark .ring {
   background: var(--ui-selected);
 }
 
-.spark.week .is-on i {
+.spark.week .is-on i,
+.spark.week b {
   background: linear-gradient(to top, var(--kind-pale), var(--kind));
+}
+
+/* The same seven, each filled as far as the day got. */
+.spark.week.is-filled i {
+  display: flex;
+  align-items: flex-end;
+  height: 2.5rem;
+  overflow: hidden;
+}
+
+.spark.week b {
+  width: 100%;
+  border-radius: inherit;
 }
 
 .spark.week > :last-child {
@@ -2053,6 +2073,14 @@ svg.spark .ring {
 
   .pillar-block + .pillar-block .pillar:nth-child(2) {
     --i: 3;
+  }
+
+  .pillar-block + .pillar-block + .pillar-block .pillar {
+    --i: 4;
+  }
+
+  .pillar-block + .pillar-block + .pillar-block .pillar:nth-child(2) {
+    --i: 5;
   }
 
   .page-today.is-first .page-foot-action {
@@ -3388,6 +3416,7 @@ input.command-input:focus-visible {
   }
 
   .spark.week .is-on i,
+  .spark.week b,
   .chart {
     forced-color-adjust: none;
   }

@@ -17,6 +17,7 @@ The [hospital-to-home handover](vision.md) is a proposed use of the health memor
 | `workouts` | Sessions: `start`, `end`, `type`, `strength`, `minutes`, `source_id`, `external_id`, `details` (JSON: `energy_kcal`, `distance_m`, `avg_hr`, `max_hr`, `elevation_m`, ...) |
 | `events` | Anything else with a beginning and an end: a night as the provider summarised it, a meal, a cycle. `category`, `type`, `start`, `end`, `day`, `final` (0 while the provider may still add to it), `details` (JSON) |
 | `daily` | Day values **Olna computed** from `samples`: the pillar metrics, the two kinds of HRV, active minutes counted from heart rate (`intensity_min`, `intensity_vigorous_min`), `sleep_nap_min` on a day with a nap, `sleep_night_min`, the night without its naps, and `sleep_core_min`, the sleep a source staged as core. `night` is 1 for a value measured during sleep (see Measured asleep) |
+| `heart_minutes` | How many minutes a `day` had at each heart rate: `minutes`, JSON such as `{"62": 410, "140": 25}`. Strain and cardio load are worked out from it (see Strain and cardio load) |
 | `frozen_daily` | The day values retention left behind when it removed their detail: `day`, `metric`. A value listed here is final (see Removing data) |
 | `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
@@ -132,6 +133,14 @@ An export is for reading the history without Olna. A backup is for restoring the
 `resting_hr`, `hrv`, `hrv_rmssd`, `respiratory_rate`, `spo2` and `wrist_temperature` have a day value from the night that ended on that day: the average of the readings taken while asleep in its main block, from one source. `resting_hr` is worked out from `heart_rate`, at least five readings. Awake periods, naps and the rest of the day do not count, and a night that was only recorded as time in bed is no night. Such a value has `night` = 1 in `daily`.
 
 A day without a night keeps the average of its own readings, with `night` = 0. When there are 14 or more nights within 60 days of it, such a day is left out of tables, charts and the briefing, because a value measured awake would read as a bad night. With fewer nights every day stays, and last night has no usual range yet. Its readings are still there in a bucket of an hour or shorter. Values of nights that were stored before schema 5 are worked out once after the upgrade; frozen ones stay as they are.
+
+## Strain and cardio load
+
+`strain` and `cardio_load` are kinds of readings to `get_metrics` and `/api/metrics`, one value a day, and are not stored. They are worked out in `load.js` from `heart_minutes`, the resting heart rate (the average of the 60 days up to that day, 60 bpm for someone without one) and the maximum heart rate, so a new maximum or an older night counts for every day at once. Without a maximum heart rate or a birth year there are none.
+
+`heart_minutes` is counted from the heart rate of one source a day. Between two readings at most ten minutes apart the heart rate is taken to go from the one to the other; a longer gap counts for nothing. Days from before this table existed are counted once in the background after the upgrade, the newest first. Removing old detail keeps the row and makes it final.
+
+A minute at `x`, the share of the way from resting to maximum, is worth `x (0.64 e^(1.92x) + 0.86 e^(1.67x)) / 2` points from `x` = 0.3 up, and nothing below. `cardio_load` is the sum of a day. `strain` is `100 ln(1 + load/30) / ln(1 + full/30)`, where `full` is an hour at `x` = 0.8. A minute above the maximum counts as one at the maximum.
 
 ## Naps
 
