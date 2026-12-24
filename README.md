@@ -15,7 +15,7 @@ There are two ways to connect to your archive:
 
 **Before you connect anything:** The iPhone app sends readings off your phone to the server you pair with. Olna keeps a [separate database per person](#several-people-on-one-server), but the operator and host can read the files. An approved assistant can ask for individual readings and sensitive events beyond the briefing, even after you close the chat. [Check what it can read and how to stop it](#what-your-agent-gets).
 
-![The daily view: focus for today and the four pillars](docs/today.png)
+![The daily view: focus for today, last night, and the week behind it](docs/today.png)
 
 ## Set up
 
