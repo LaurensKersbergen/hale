@@ -2,7 +2,7 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
-## Unreleased
+## 3.7
 
 - **Strain: how hard today was for your heart, and what it can take.** *Today* shows it in percent with a target for the day. The target follows what you did in the last two weeks, how you recovered last night and your cardio load. Every minute of heart rate counts, workout or not.
 - **Cardio load: the last 7 days against the last 6 weeks.** Olna advises easier days when it is well above what you are used to, also when you are short of exercise minutes. You find its chart under *Data*.
