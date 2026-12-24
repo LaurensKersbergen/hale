@@ -345,12 +345,12 @@ const RUN_KIND = { live: 'Live', historical: 'History', fetch: 'Fetch', import: 
 
 // Removes everything one provider delivered. The connection stays: a source that keeps
 // sending fills the archive again.
-async function forget(provider, button, close) {
+async function deleteDelivered(provider, button, close) {
   const name = providerName(provider);
   const sure = await confirmAction({
-    title: `Forget what ${name} delivered?`,
-    body: `Its readings, workouts, stored payloads and delivery log go. The day values are worked out again from your other sources. One thing stays: days whose detail retention has already removed keep their day values, and those may still include what ${name} measured. This cannot be undone. The connection stays: disconnect it first if it should stop sending.`,
-    action: 'Forget',
+    title: `Delete all data from ${name}?`,
+    body: `Its readings, workouts, stored payloads and delivery log are deleted. The day values are worked out again from your other sources. One thing stays: days whose detail retention has already removed keep their day values, and those may still include what ${name} measured. This cannot be undone. The connection stays: disconnect it first if it should stop sending.`,
+    action: 'Delete data',
     danger: true,
   });
   if (!sure) return;
@@ -360,7 +360,7 @@ async function forget(provider, button, close) {
       // The answer says for how many days at most a day value was kept as it was.
       if (done.frozen_days) await tell('Some day values stayed', done.frozen);
       close();
-      toast(`${name} forgotten`);
+      toast(`Data from ${name} deleted`);
       await refresh(true);
     } catch (err) {
       toast(err.message, { error: true });
@@ -382,12 +382,12 @@ function providersPart() {
     const name = providerName(provider);
     const names = devices.map((d) => d.name || d.device_model || 'Unnamed');
     const open = () => {
-      const forgetBtn = h('button', { cls: 'btn btn-quiet-danger', type: 'button', 'aria-label': `Forget ${name}` }, 'Forget');
-      forgetBtn.addEventListener('click', () => forget(provider, forgetBtn, () => sheet.close()));
+      const deleteBtn = h('button', { cls: 'btn btn-quiet-danger', type: 'button', 'aria-label': `Delete data from ${name}` }, 'Delete data');
+      deleteBtn.addEventListener('click', () => deleteDelivered(provider, deleteBtn, () => sheet.close()));
       const sheet = openDialog(name, h('div', { cls: 'stack' },
         h('p', { cls: 'sheet-status' }, badge(kind, text)),
         h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', { cls: 'row-name' }, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, d.device_model, `seen ${ago(d.last_seen)}`].filter(Boolean).join(' · '))))),
-      ), { actions: [forgetBtn] });
+      ), { actions: [deleteBtn] });
     };
     return h('li', { cls: 'row row-link source' },
       h('button', { cls: 'row-press', type: 'button', 'aria-label': `${name}, ${text}. Show devices`, onclick: open },
@@ -597,7 +597,7 @@ export function keepingRows(exportLink) {
   const save = h('button', { cls: 'btn btn-small', type: 'button' }, 'Save');
   save.addEventListener('click', async () => {
     const wanted = keep.value === 'all' ? null : Number(days.value);
-    if (wanted != null && !(await confirmAction({ title: `Keep readings for ${wanted} days?`, body: 'Once a day, readings, workouts and events older than that are removed for good. The day values stay, so trends keep working.', action: 'Keep for this long', danger: true }))) return;
+    if (wanted != null && !(await confirmAction({ title: `Remove readings older than ${num(wanted)} days?`, body: 'Once a day, readings, workouts, events, original payloads and delivery log entries older than that are removed for good. The day values stay, so trends keep working.', action: 'Remove older readings', danger: true }))) return;
     busy(save, async () => {
       try {
         const res = await api('/api/retention', { method: 'PUT', body: wanted == null ? { days: null } : { days: wanted, confirm: true } });
@@ -653,7 +653,7 @@ export function keepingRows(exportLink) {
 
 export function serverSection() {
   const hl = state.health;
-  if (!hl) return h('div', { cls: 'empty empty-small' }, 'The server did not report how it is doing.');
+  if (!hl) return h('div', { cls: 'empty empty-small' }, 'The status of the server could not be loaded. Reload the page to try again.');
   const disk = hl.disk;
   const lines = [
     ['Version', hl.version],
@@ -790,7 +790,7 @@ export function fitbitRow() {
         h('li', {}, h('strong', {}, 'What Olna cannot do: '), 'change or delete anything at Google or Fitbit. Olna sends Google no health data.'),
         h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Olna uses it for your daily briefing and keeps it in your archive. Each fetch is also kept in its original form, like a delivery from a phone, unless Keep original payloads is turned off under Settings. The sign-in Google gives Olna is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
         h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect here under Connections. Olna asks Google to withdraw the access and forgets the sign-in. You can also remove Olna in your Google account.'),
-        h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Forget under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
+        h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Delete data under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
       ),
       h('p', { cls: 'caption' }, 'More in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy statement'), '.'),
     ), { actions: [cancel, goOn] });
@@ -822,7 +822,7 @@ export function fitbitRow() {
       fetchNow.addEventListener('click', () => busy(fetchNow, async () => {
         try {
           await api('/api/providers/google-health/sync', { method: 'POST', body: {} });
-          said.textContent = 'Done. New readings are in.';
+          said.textContent = 'Done. Fitbit is up to date.';
         } catch (err) {
           said.textContent = err.message;
         }

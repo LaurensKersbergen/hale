@@ -1081,6 +1081,8 @@ input.switch:checked::before {
 }
 
 .saved.is-bad {
+  /* An error is a sentence: it wraps where "Saved" never has to. */
+  flex: 0 1 auto;
   color: var(--ui-danger);
 }
 

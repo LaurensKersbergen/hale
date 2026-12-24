@@ -29,7 +29,7 @@ Checked by reading the code on 2026-12-11.
 - [x] The web page has no analytics or third-party scripts. The server sets `hale_session` for sign-in and `hale_connect` when connecting Fitbit.
 - [x] Removed rows are overwritten in the file (`PRAGMA secure_delete`, `src/db.js`). Every removal also empties the write-ahead log, in a person's database and in `system.db`, which has `secure_delete` too.
 - [x] The copy made before an upgrade is removed after 14 days, at once when all health data is deleted, and with the account. `/api/health` reports it while it exists (`src/db.js`, `src/health.js`).
-- [x] Forgetting one source has a button: *Sources › Forget* (`public/views.js`).
+- [x] Deleting the data of one source has a button: *Sources › Delete data* (`public/views.js`).
 - [x] You can turn off *Keep original payloads* under *Settings › Data › Advanced*.
 
 **Consent and the papers**
@@ -160,7 +160,7 @@ The regulation is the GDPR: <https://eur-lex.europa.eu/eli/reg/2016/679/oj>. Art
 
 - [ ] **Breach procedure (articles 33 and 34).** Who decides, within which hours, where to report, and how people are told. The authority is told within 72 hours of finding out, where feasible. Keep a register of every breach, reported or not. In the Netherlands breaches are reported to the Autoriteit Persoonsgegevens; its report form was not opened for this page. If Fitbit is offered, Google also wants to hear of a breach, see [google-verification.md](google-verification.md).
 
-- [ ] **Requests from people (articles 12 to 22).** Answer within one month (article 12(3)). Export, removal, forgetting one source and retention are in the product. Decide who reads the privacy mailbox.
+- [ ] **Requests from people (articles 12 to 22).** Answer within one month (article 12(3)). Export, removal, deleting the data of one source and retention are in the product. Decide who reads the privacy mailbox.
 
 - [ ] **Age (article 8).** Set the minimum age with the lawyer.
 
@@ -180,7 +180,7 @@ Checked, and the documents now say what the code does:
 - [x] **Account removal:** *Settings › Account › Remove my account* removes the member’s keys and folder, including the database, its `-wal` and `-shm` files and any `hale.db.before-upgrade` copy. One row without a name or key stays in the list of people.
 - [x] **Retention:** *Settings › Data › Advanced › How long to keep readings* removes older detail after confirmation. Olna keeps the daily summaries it calculated.
 - [x] **Export:** *Settings › Data › Export everything* leaves out keys and credentials. Members can see their name and consent record under *Settings › Account*.
-- [x] **Forgetting one source**: *Sources › Forget*. Stored payloads and log lines of that provider go too.
+- [x] **Deleting the data of one source**: *Sources › Delete data*. Stored payloads and log lines of that provider go too.
 - [x] **Sign-in for agents through OAuth.** No key in a link. Links with a key still work, as the older way, until the person turns them off under *Connections*; `docs/security.md` and the privacy statement say so.
 - [x] **The key that `scripts/watch.sh` uses** is `OWNER_KEY`, the admin's.
 - [x] `package.json` and `VERSION` say 3.0.0.

@@ -548,7 +548,7 @@
         </div>
         <div class="bottom">
           <a class="wordmark" href="/" aria-label="Olna, home">olna</a>
-          <p class="legal">© <span data-year>2026</span> Olna Health, Inc. All rights reserved.</p>
+          <p class="legal">© <span data-year>2026</span> Olna B.V. All rights reserved.</p>
         </div>
       </div>
     </footer>
@@ -610,7 +610,7 @@
               body: JSON.stringify({ email, list: meta("waitlist-list"), website: data.get("website") ?? "" }),
             });
             const body = await res.json().catch(() => ({}));
-            if (!res.ok) return show(body.error ?? "Something went wrong. Try again.", "error");
+            if (!res.ok) return show(body.error ?? "Couldn’t add you to the list. Try again in a moment.", "error");
             form.reset();
             show("You’re on the list. We’ll email you when it’s ready.");
             track("waitlist_joined");

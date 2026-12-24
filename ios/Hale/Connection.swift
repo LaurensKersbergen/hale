@@ -57,7 +57,7 @@ enum ConnectionStore {
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
-            throw HaleError.message("The connection could not be saved in the Keychain (error \(status)).")
+            throw HaleError.message("The connection could not be saved in the Keychain (error \(status)). Restart your iPhone and pair again.")
         }
     }
 
@@ -210,7 +210,7 @@ enum Server {
         let body = try JSONSerialization.data(withJSONObject: ["code": link.code, "name": deviceName])
         let (data, status, takes, _) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil, session: patient)
         guard status == 200, let reply = try? JSONDecoder().decode(PairReply.self, from: data) else {
-            throw HaleError.message(message(from: data) ?? "The server did not accept this code (status \(status)).")
+            throw HaleError.message(message(from: data) ?? "The server did not accept this code (status \(status)). Choose Pair iPhone on your Olna server for a new one.")
         }
         GzipServers.shared.note(link.server, takes)
         return Connection(server: link.server, token: reply.token)
@@ -249,7 +249,7 @@ enum Server {
                 status = answer
                 comeBackAfter = seconds
                 problem = Server.restarting(answer, retryAfter: seconds, from: connection.server)
-                    ?? HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
+                    ?? HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)). Olna keeps what it has not sent yet and tries again at the next sync.")
             } catch let error as HaleError where error != .revoked {
                 status = 0
                 problem = error

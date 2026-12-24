@@ -158,9 +158,9 @@ export class ProviderError extends Error {
 }
 
 const NOT_LINKED_MESSAGE =
-  'This Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in with this Google account and finish the setup (existing Fitbit users: move your Fitbit account to Google there). Then run: node hale fetch fitbit';
+  'This Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in with this Google account and finish the setup (existing Fitbit users: move your Fitbit account to Google there). Then choose Fetch now for Fitbit under Connections, or run: node hale fetch fitbit';
 const RECONNECT_MESSAGE =
-  'Google no longer accepts the stored sign-in. For an app with publishing status "Testing" that happens after 7 days. Run: node hale connect fitbit';
+  'Google no longer accepts the stored sign-in. For an app with publishing status "Testing" that happens after 7 days. Connect Fitbit again under Connections, or run: node hale connect fitbit';
 
 // --- connecting -----------------------------------------------------------------------
 
@@ -285,8 +285,8 @@ async function accountOf(fetch, accessToken) {
 // encrypted. The cursor of an earlier connection is kept, so signing in again after an
 // expired token does not fetch years of history a second time.
 export async function completeConnect({ db, secrets, fetch = globalThis.fetch, baseUrl, code, state, env = process.env, now = Date.now() / 1000 }) {
-  if (!takeState(state, now)) throw new ProviderError('This sign-in link is not valid any more (it works once, for ten minutes). Run "node hale connect fitbit" again.', { status: 400 });
-  if (!code) throw new ProviderError('Google sent no authorisation code.', { status: 400 });
+  if (!takeState(state, now)) throw new ProviderError('This sign-in link is not valid any more (it works once, for ten minutes). Open Olna and connect Fitbit again under Connections.', { status: 400 });
+  if (!code) throw new ProviderError('Google sent no authorization code. Open Olna and connect Fitbit again under Connections.', { status: 400 });
   const { clientId, clientSecret } = clientConfig(env);
   const body = await tokenRequest(fetch, { grant_type: 'authorization_code', code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri(baseUrl) });
   const existing = db.get('SELECT secret FROM connections WHERE provider = ?', PROVIDER);

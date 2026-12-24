@@ -76,10 +76,10 @@ export async function handle(ctx) {
   if (method === 'GET' && path === `${BASE}/callback`) {
     if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
     const denied = url.searchParams.get('error');
-    if (denied) return send(res, 400, page('Fitbit is not connected', `Google answered "${denied}". Nothing was stored. Run "node hale connect fitbit" to try again.`), HTML), true;
+    if (denied) return send(res, 400, page('Fitbit is not connected', `Google answered "${denied}". Nothing was stored. To try again, open Olna and connect Fitbit under Connections.`), HTML), true;
     const state = url.searchParams.get('state');
     const info = stateInfo(state);
-    if (!info) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Run "node hale connect fitbit" again.'), HTML), true;
+    if (!info) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Open Olna and connect Fitbit again under Connections.'), HTML), true;
     const refuse = (text) => {
       dropState(state);
       send(res, 403, page('Fitbit is not connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
@@ -103,7 +103,7 @@ export async function handle(ctx) {
     }
     if (ctx.consentNeeded()) return refuse(ctx.consentFirst);
     const held = ctx.multi ? ctx.acquireById(info.owner) : { db: ctx.db, release() {} };
-    if (!held) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Run "node hale connect fitbit" again.'), HTML), true;
+    if (!held) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Open Olna and connect Fitbit again under Connections.'), HTML), true;
     const { db } = held;
     let fetching = false;
     try {
@@ -115,7 +115,7 @@ export async function handle(ctx) {
       }
       const text = result.linked
         ? `Olna now fetches from ${result.account || 'your Google account'} every hour. The first fetch has started and brings in your history. You can close this page.`
-        : 'Olna stored the sign-in, but this Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in and finish the setup, then run "node hale fetch fitbit".';
+        : 'Olna stored the sign-in, but this Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in and finish the setup. Then open Olna and choose Manage › Fetch now next to Fitbit under Connections.';
       send(res, 200, page('Fitbit is connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;
@@ -148,8 +148,8 @@ export async function handle(ctx) {
 
   if (method === 'POST' && path === `${BASE}/sync`) {
     const result = await ctx.hold(syncGoogleHealth({ db, secrets, cause: 'manual', store: ctx.storeIn(db) }));
-    if (result.skipped === 'not connected') throw new HttpError(404, 'Fitbit is not connected. Run: node hale connect fitbit');
-    if (result.skipped) throw new HttpError(409, 'A fetch is already running. Its result shows up in: node hale providers');
+    if (result.skipped === 'not connected') throw new HttpError(404, 'Fitbit is not connected. Connect it under Connections, or run: node hale connect fitbit');
+    if (result.skipped) throw new HttpError(409, 'A fetch is already running. The result shows under Connections when it is done, and in: node hale providers');
     // A failed fetch is an answer, not a broken server: the caller gets the reason.
     return send(res, result.ok ? 200 : 502, result), true;
   }
