@@ -37,8 +37,8 @@ function generalPart() {
       try {
         state.status.targets = await api('/api/targets', { method: 'PUT', body: { [key]: Number(input.value) } });
         flash(saved, 'Saved');
-      } catch {
-        flash(saved, `Between ${limits.min} and ${limits.max}`, true);
+      } catch (err) {
+        flash(saved, err.status === 400 ? `Enter a number from ${num(limits.min)} to ${num(limits.max)}` : err.message, true);
         input.value = before;
       }
     });
@@ -69,7 +69,7 @@ function dataPart() {
     ? `${plural(days, 'day')} of history since ${new Date(first + 'T12:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}, ${plural(state.status.workouts.n, 'workout')}.`
     : 'Nothing is stored yet.';
 
-  const importState = h('div', { cls: 'row-sub', id: 'import-state', 'aria-live': 'polite' }, importing.text ?? 'export.zip from the Health app. It is unpacked on this device.');
+  const importState = h('div', { cls: 'row-sub', id: 'import-state', 'aria-live': 'polite' }, importing.text ?? 'In the Health app, tap your profile picture › Export All Health Data, then choose the export.zip here. It is unpacked on this device.');
   const file = h('input', { type: 'file', accept: '.zip,.xml,application/zip,text/xml', cls: 'visually-hidden', id: 'export-file' });
   file.disabled = importing.busy;
   file.addEventListener('change', async () => {
@@ -194,10 +194,10 @@ function accountPart() {
   const agreed = given?.given_at ? `You agreed to the storing of your health data on ${dateText(given.given_at)}, with version ${given.version} of the privacy statement.` : null;
   // Every time the key was replaced is shown, so a replacement the member did not make
   // themselves does not go unseen.
-  const when = (at) => new Date(at * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  const when = (at) => new Date(at * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   const changes = state.me?.key_changes || [];
   const how = (c) => `${when(c.at)} (${c.how === 'self' ? 'by you, while signed in' : 'with a reset code from the admin'})`;
-  const replaced = changes.length > 0 && `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you. Change your key now and tick "Also end every agent key, send key and connected agent": a key or an agent they added keeps working otherwise. Then look at the keys and connected agents on this page and at your data for anything you do not know.`;
+  const replaced = changes.length > 0 && `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you. Change your key now and tick "Also end every agent key, send key and connected agent": a key or an agent they added keeps working otherwise. Then look at the keys and connected agents under Connections, and at your data, for anything you do not know.`;
   const out = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   out.addEventListener('click', () => busy(out, signOut));
   return [

@@ -296,7 +296,7 @@ export const APPS = [
     guide: (mcp) => ({
       link: {
         label: 'Add to Goose',
-        href: `goose://extension?${new URLSearchParams({ url: mcp, type: 'streamable_http', id: SERVER_NAME, name: 'Olna', description: 'Your health data, read only' }).toString().replace(/\+/g, '%20')}`,
+        href: `goose://extension?${new URLSearchParams({ url: mcp, type: 'streamable_http', id: SERVER_NAME, name: 'Olna', description: 'Your health data and profile' }).toString().replace(/\+/g, '%20')}`,
       },
       steps: [
         'Choose Add to Goose and confirm. Or run goose configure, choose Add Extension, then Remote Extension (Streamable HTTP), and give it the MCP address.',
