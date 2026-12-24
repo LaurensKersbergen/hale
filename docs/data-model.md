@@ -140,7 +140,7 @@ A day without a night keeps the average of its own readings, with `night` = 0. W
 
 `heart_minutes` is counted from the heart rate of one source a day. Between two readings at most ten minutes apart the heart rate is taken to go from the one to the other; a longer gap counts for nothing. Days from before this table existed are counted once in the background after the upgrade, the newest first. Removing old detail keeps the row and makes it final.
 
-A minute at `x`, the share of the way from resting to maximum, is worth `x (0.64 e^(1.92x) + 0.86 e^(1.67x)) / 2` points from `x` = 0.3 up, and nothing below. `cardio_load` is the sum of a day. `strain` is `100 ln(1 + load/30) / ln(1 + full/30)`, where `full` is an hour at `x` = 0.8. A minute above the maximum counts as one at the maximum.
+A minute at `x`, the share of the way from resting to maximum, is worth `x (0.64 e^(1.92x) + 0.86 e^(1.67x)) / 2` points from `x` = 0.3 up, and nothing below. `cardio_load` is the sum of a day. `strain` is `100 ln(1 + load/15) / ln(1 + full/15)`, where `full` is three hours at `x` = 0.8. A minute above the maximum counts as one at the maximum.
 
 ## Naps
 

@@ -180,7 +180,7 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     const slept = (sleep) => Object.assign(sleep, { need_tonight_min: 490, lights_out: '21:30' });
     assert.deepEqual(await today((c, s) => (none(c, s), slept(s), (c.strain_needs = 'birth_year'))), [['Strain', '– Add your birth year', '#/settings/general'], tonight]);
     const strain = (c, day) => Object.assign(c, { strain_pct: 112, strain_day: day, strain_target_low: 40, strain_target_high: 60 });
-    assert.deepEqual(await today((c, s, b) => (none(c, s), slept(s), strain(c, b.date))), [['Strain', '112% of 40–60%', '#/data/strain'], tonight]);
+    assert.deepEqual(await today((c, s, b) => (none(c, s), slept(s), strain(c, b.date))), [['Strain', '112% (target 40–60%)', '#/data/strain'], tonight]);
     // Yesterday's strain is not today's, and without either there is no heading.
     assert.deepEqual(await today((c, s) => (none(c, s), strain(c, '2026-01-01'))), []);
   });

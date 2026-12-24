@@ -585,7 +585,7 @@ function todayTiles() {
   if (b.stopped) return [];
   const most = Math.max(100, ...state.series.map((r) => r.strain || 0));
   return [
-    strain != null && day === b.date && { p: { id: 'strain', name: 'Strain' }, to: '#/data/strain', value: `${strain}%`, unit: low == null ? 'so far' : `of ${low}–${high}%`, chart: () => weekBars('strain', most) },
+    strain != null && day === b.date && { p: { id: 'strain', name: 'Strain' }, to: '#/data/strain', value: `${strain}%`, unit: low == null ? 'so far' : `(target ${low}–${high}%)`, chart: () => weekBars('strain', most) },
     needs && { p: { id: 'strain', name: 'Strain' }, to: '#/settings/general', value: '–', unit: 'Add your birth year' },
     need != null && { p: { id: 'sleep', name: 'Sleep tonight' }, to: '#/data/sleep', value: hm(need), unit: lights ? `lights out ${lights}` : 'needed', chart: () => weekBars('sleep_min', goalOf('sleep', b.targets).v) },
   ].filter(Boolean);
