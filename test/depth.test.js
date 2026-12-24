@@ -574,7 +574,7 @@ test('the command line applies retention and forgets a provider only with --yes'
     assert.match(applied.out, /\nRemoved now: 13 samples, 1 workouts, 1 events, 1 provider_daily, 1 provider_scores, 1 sync_runs, 1 raw \(everything before \d{4}-\d\d-\d\d\)\.\n$/);
     assert.equal(dayValue(s.db, '2026-06-01', 'steps'), 4000);
     assert.equal(JSON.parse((await hale('retention', '--json')).out).removed.samples, 13);
-    assert.match((await hale('help')).out, /retention \[days\|forever\] \[--apply\]/);
+    assert.match((await hale('help', 'retention')).out, /retention \[days\|forever\] \[--apply\]/);
 
     const asked = await hale('forget', 'fitbit');
     assert.notEqual(asked.code, 0);

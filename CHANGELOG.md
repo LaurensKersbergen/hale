@@ -9,6 +9,13 @@ What you can do with each version of Olna, newest first. The history of the repo
 - **Sleep needed tonight.** Your target, plus part of the sleep you missed this week, plus a little after a heavy day, with the time for lights out. It is on *Today* and in the briefing. The advice for lights out now also allows for the time you are usually awake at night.
 - Strain and cardio load need your birth year or maximum heart rate, under *Settings*. Days you already have are worked out once, in the background, after the first start of this version.
 - Assistants and other apps read them as `strain` and `cardio_load`, and in the briefing. A headline can have a `target_range`.
+- `node hale today` shows where you stand and what to do about it, written for a person. `node hale week` puts the last seven days in a table, next to the week before and your targets. `node hale workout` shows one session with its pace, energy and heart rate.
+- `node hale doctor` checks the server, your key, its address, your data and your assistants, and says how to fix what is wrong. A script gets status 1 and, with `--json`, each check.
+- `node hale up` starts the server in the background, waits until it answers and says what to do next. `node hale down` stops it, and `node hale open` opens the page signed in.
+- `node hale watch` follows what comes in and what agents read or change, as it happens.
+- `node hale` now shows every command in a few words, and `node hale help pair` everything about one. `node hale help --all` is the full text it used to print. A mistyped command is answered with the one you probably meant, and `--version` with the version.
+- `node hale completion zsh` (or `bash`, `fish`) lets the Tab key complete the commands.
+- The commands work from any folder, not only the one the server runs in.
 
 ## 3.6
 

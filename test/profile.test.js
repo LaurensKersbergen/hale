@@ -405,7 +405,7 @@ test('the profile is read, written and edited from the terminal', async () => {
     // An editor that fails changes nothing. Either way the file with the profile is gone after.
     assert.equal((await hale(['profile', 'edit'], { env: editor('process.exit(3);') })).code, 1);
     assert.deepEqual(readdirSync(dir).filter((f) => f.startsWith('olna-profile-')), []);
-    assert.match((await hale(['help'])).out, /profile edit +write the profile every agent reads/);
+    assert.match((await hale(['help', 'profile'])).out, /profile edit +write the profile every agent reads/);
   } finally {
     await s.close();
     rmSync(dir, { recursive: true, force: true });

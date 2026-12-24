@@ -174,7 +174,7 @@ test('node hale connect lists the apps and prints the steps for one, for this se
     const fitbit = await s.hale(['connect', 'fitbit']);
     assert.match(fitbit.err, /provider/);
     assert.doesNotMatch(fitbit.err + fitbit.out, /no app|MCP address/);
-    assert.match((await s.hale(['help'])).out, /connect \[app\] +the apps you can connect/);
+    assert.match((await s.hale(['help', 'connect'])).out, /connect \[app\] +the apps you can connect/);
   } finally {
     s.close();
   }

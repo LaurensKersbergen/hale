@@ -1,21 +1,20 @@
 #!/usr/bin/env node
 // Everything the web page can do, from a terminal or a script: node hale <command>
 // It talks to a running server as the owner, over the same API the page uses.
-import { createWriteStream, openAsBlob, readFileSync, renameSync, statSync } from 'node:fs';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
-import { join, resolve } from 'node:path';
-import { APPS, APP_GROUPS, HOW, connectGuide, findApp, reachable } from './public/agents.js';
-import { importFile } from './public/import.js';
-import { qrMatrix } from './public/qr.js';
-import { qrBlock } from './src/terminal-qr.js';
-import { newKey } from './src/secrets.js';
+// What only one command needs is loaded by that command, so every other one starts sooner.
+import { createWriteStream, existsSync, openAsBlob, readFileSync, renameSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import completionCli from './cli/completion.js';
 import contextCli from './cli/context.js';
+import { allHelp, closest, helpFor, overview } from './cli/help.js';
 import profileCli from './cli/profile.js';
 import providersCli from './cli/providers.js';
 import dataCli from './cli/data.js';
 import readCli from './cli/read.js';
 import replayCli from './cli/replay.js';
+import serverCli from './cli/server.js';
+import todayCli from './cli/today.js';
 import usersCli from './cli/users.js';
 import memoryCli from './cli/memory.js';
 
@@ -60,9 +59,11 @@ const USAGE = `Usage: node hale <command>
   runs [provider]             the log of deliveries: what arrived, what failed
   export [file] [--raw]       everything you have stored as JSON lines, readable without Olna
   backup [file]               a copy of the database itself, safe to take while it runs
-  retention [days|forever]    show or set how long readings are kept (--apply removes now)
   health                      how the server is doing: version, disk, deliveries, what needs
                               attention. Ends with status 1 when something does
+  help [command] [--all]      the commands in short; with one, everything about it; --all
+                              everything about all of them
+  version                     the version of these commands (also --version)
   rotate [--tokens]           print fresh keys and how to put them in place; --tokens also
                               disconnects every agent and source
 
@@ -71,7 +72,8 @@ const USAGE = `Usage: node hale <command>
 The server is looked for on this computer. For one elsewhere, set HALE_URL and OWNER_KEY.
 On a server you joined with an invitation, set HALE_URL and HALE_KEY (your own key).`;
 
-const args = process.argv.slice(2);
+const SHORT = { '-h': '--help', '-v': '--version' };
+const args = process.argv.slice(2).map((a) => SHORT[a] ?? a);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const [command, ...rest] = args.filter((a) => !a.startsWith('--'));
 const asJson = flags.has('--json');
@@ -96,42 +98,87 @@ function fail(message) {
   process.exit(1);
 }
 
-function ownerKey() {
+// The folder this file is in: where "npm start" runs the server and puts its data folder.
+const root = dirname(fileURLToPath(import.meta.url));
+
+// The data folder of the server on this computer: DATA_DIR, the one in the folder you are in,
+// or the one next to this file, so the commands work from every folder. The last one only for a
+// server on this computer: its key is not one to try on a server elsewhere.
+const isHere = URL.canParse(base) && /^(localhost|\[::1\]|127\.[\d.]+)$/.test(new URL(base).hostname);
+function dataFolder() {
+  if (process.env.DATA_DIR) return resolve(process.env.DATA_DIR);
+  const here = resolve('./data');
+  return existsSync(join(here, 'owner-key')) || !isHere ? here : join(root, 'data');
+}
+
+// { key, from } or { missing }, the file that is not there.
+function findKey() {
   // Someone who joined a server with an invitation signs in with their own key.
-  if (process.env.HALE_KEY) return process.env.HALE_KEY;
-  if (process.env.OWNER_KEY) return process.env.OWNER_KEY;
-  const file = join(resolve(process.env.DATA_DIR || './data'), 'owner-key');
+  for (const from of ['HALE_KEY', 'OWNER_KEY']) if (process.env[from]) return { key: process.env[from], from };
+  const file = join(dataFolder(), 'owner-key');
   try {
-    return readFileSync(file, 'utf8').trim();
+    return { key: readFileSync(file, 'utf8').trim(), from: file };
   } catch {
-    return fail(`The owner key was not found at ${file}. Run this in the folder the server runs in, or set OWNER_KEY.`);
+    return { missing: file };
   }
+}
+
+function ownerKey() {
+  if (!URL.canParse(base)) return fail(`HALE_URL is "${base}", which is not an address. Write it as https://hale.example.com.`);
+  const found = findKey();
+  return found.key ?? fail(`The owner key was not found at ${found.missing}. Run this in the folder the server runs in, or set OWNER_KEY.`);
 }
 
 let session = null;
 
-async function request(path, { method = 'GET', body, headers = {} } = {}) {
+// One request. Gives { res, data }, or null when nothing answers.
+async function send(path, { method = 'GET', body, headers = {}, timeout } = {}) {
   let res;
   try {
     res = await fetch(base + path, {
       method,
       headers: { ...headers, ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
+      ...(timeout ? { signal: AbortSignal.timeout(timeout) } : {}),
     });
   } catch {
-    return fail(`No Olna server answers at ${base}. Start it with "npm start", or set HALE_URL.`);
+    return null;
   }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) fail(data.error || `The server answered with status ${res.status}.`);
-  return { res, data };
+  return { res, data: await res.json().catch(() => ({})) };
+}
+const cookieOf = (res) => res.headers.getSetCookie()[0]?.split(';')[0] ?? null;
+
+async function request(path, options) {
+  const answer = await send(path, options);
+  if (!answer) return fail(`No Olna server answers at ${base}. Start it with "node hale up", or set HALE_URL.`);
+  if (!answer.res.ok) fail(answer.data.error || `The server answered with status ${answer.res.status}.`);
+  return answer;
 }
 
 async function api(path, options = {}) {
-  if (!session) {
-    const { res } = await request('/api/login', { method: 'POST', body: { key: ownerKey() } });
-    session = res.headers.getSetCookie()[0].split(';')[0];
-  }
+  if (!session) session = cookieOf((await request('/api/login', { method: 'POST', body: { key: ownerKey() } })).res);
   return (await request(path, { ...options, headers: { cookie: session } })).data;
+}
+
+// The same for a command that goes on when something is wrong: { status, data }, with status 0
+// when nothing answers. It signs in again when the session is no longer good.
+async function look(path, options = {}) {
+  for (let fresh = false; ; fresh = true) {
+    if (!session) {
+      const found = findKey();
+      if (!found.key) return { status: 401, data: { error: `The owner key was not found at ${found.missing}.` } };
+      const login = await send('/api/login', { method: 'POST', body: { key: found.key }, timeout: 10_000 });
+      if (!login) return { status: 0, data: {} };
+      if (!login.res.ok) return { status: login.res.status, data: login.data };
+      session = cookieOf(login.res);
+    }
+    const answer = await send(path, { timeout: 30_000, ...options, headers: { cookie: session } });
+    if (answer?.res.status === 401 && !fresh) {
+      session = null;
+      continue;
+    }
+    return answer ? { status: answer.res.status, data: answer.data } : { status: 0, data: {} };
+  }
 }
 
 // Saves a download next to its final name first, so a broken transfer never replaces a good file.
@@ -145,6 +192,7 @@ async function download(path, file) {
   }
   if (!res.ok || !res.body) fail(`The server answered with status ${res.status}.`);
   const partial = `${file}.part`;
+  const [{ Readable }, { pipeline }] = await Promise.all([import('node:stream'), import('node:stream/promises')]);
   await pipeline(Readable.fromWeb(res.body), createWriteStream(partial, { mode: 0o600 }));
   renameSync(partial, file);
   return statSync(file).size;
@@ -220,6 +268,7 @@ async function arrivedFrom({ name, created }) {
 
 // How to connect each assistant, from public/agents.js: the web page shows the same.
 async function connectApp() {
+  const { APPS, APP_GROUPS, HOW, connectGuide, findApp, reachable } = await import('./public/agents.js');
   const s = await api('/api/status');
   const url = s.base_url;
   const cloudOff = (app) => !reachable(app, url, s.reach);
@@ -280,7 +329,8 @@ const commands = {
     const tell = (event, text) => console.log(asJson ? JSON.stringify(event) : text);
     if (asJson) console.log(JSON.stringify(p));
     else {
-      const matrix = process.stdout.isTTY ? qrMatrix(p.link) : null;
+      const [{ qrMatrix }, { qrBlock }] = process.stdout.isTTY ? await Promise.all([import('./public/qr.js'), import('./src/terminal-qr.js')]) : [{}, {}];
+      const matrix = qrMatrix?.(p.link);
       if (matrix) console.log(`\n${qrBlock(matrix)}\n`);
       console.log('Open the Olna app on your iPhone and scan this code, or enter it by hand:\n');
       console.log(table([['Server', p.server.replace(/^https?:\/\//, '')], ['Code', `${p.code.slice(0, 4)}-${p.code.slice(4)}`], ['Link', p.link]]));
@@ -312,7 +362,7 @@ const commands = {
   },
 
   async agent() {
-    let s = await api('/api/status');
+    const s = await api('/api/status');
     const cloud = '\nAssistants that run in the cloud can only reach a public HTTPS address, and this server is not on one yet.\nThe README shows a free way to add it; this link keeps working afterwards.';
     const areas = option('areas');
     const writes = writeOption();
@@ -328,7 +378,6 @@ const commands = {
       return;
     }
     const t = await api('/api/tokens', { method: 'POST', body: { name: wanted || 'Agent', scope: 'read', ...(areas ? { areas: areas === 'all' ? 'all' : areas.split(',') } : {}), ...(writes ? { writes } : {}) } });
-    s = await api('/api/status');
     const reads = `${t.areas ? ` It may read ${readsText(t.areas, s.areas)} only.` : ''}${t.writes?.length ? ' It may also remember things for you (see "node hale memories").' : ''}`;
     const inLink = s.key_in_link !== 'off';
     const links = { ...(inLink ? { link: `${s.base_url}/mcp/${t.token}` } : {}), mcp_url: `${s.base_url}/mcp`, authorization: `Bearer ${t.token}`, openapi: `${s.base_url}/openapi.json` };
@@ -500,6 +549,7 @@ const commands = {
       'unsupported-compression': 'This zip uses unsupported compression. Unpack it and choose export.xml.',
     };
     let totals;
+    const { importFile } = await import('./public/import.js');
     try {
       totals = await importFile(file, {
         upload: (batch) => api('/ingest', { method: 'POST', body: batch }),
@@ -569,18 +619,8 @@ const commands = {
     if (!h.ok) process.exit(1);
   },
 
-  async retention() {
-    let { retention_days: days } = await api('/api/status');
-    if (rest[0]) {
-      const wanted = /^(forever|off|all)$/i.test(rest[0]) ? null : Number(rest[0]);
-      if (wanted !== null && !Number.isInteger(wanted)) fail('Give a number of days, or "forever".');
-      days = (await api('/api/retention', { method: 'PUT', body: { days: wanted } })).retention_days;
-    }
-    if (asJson) return console.log(JSON.stringify({ retention_days: days }));
-    console.log(days == null ? 'Everything is kept.' : `Readings are to be kept for ${num(days)} days. Older detail is removed once a day.`);
-  },
-
   async rotate() {
+    const { newKey } = await import('./src/secrets.js');
     const keys = { OWNER_KEY: newKey(), MASTER_KEY: newKey() };
     let revoked = null;
     if (flags.has('--tokens')) revoked = (await api('/api/tokens', { method: 'DELETE' })).revoked;
@@ -603,10 +643,11 @@ const commands = {
 };
 
 // Each part of Hale outside the core brings its own commands.
+const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 let moreUsage = '';
-for (const part of [readCli, dataCli, profileCli, memoryCli, contextCli, providersCli, replayCli, usersCli]) {
+for (const part of [todayCli, readCli, dataCli, profileCli, memoryCli, contextCli, providersCli, replayCli, serverCli, usersCli, completionCli]) {
   // earlier: the commands so far, for a part that adds to one of the same name (forget).
-  const added = part({ api, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base, earlier: { ...commands } });
+  const added = part({ api, look, send, findKey, dataFolder, isHere, root, version, download, fail, table, num, plural, ago, size, stamp, asJson, flags, rest, base, reach: REACH, names: () => Object.keys(commands), earlier: { ...commands } });
   Object.assign(commands, added.commands);
   moreUsage += added.usage ? `\n${added.usage.replace(/\n+$/, '')}\n` : '';
 }
@@ -616,10 +657,23 @@ for (const part of [readCli, dataCli, profileCli, memoryCli, contextCli, provide
 const connectProvider = commands.connect;
 commands.connect = () => (/^(fitbit|google-health|google)$/i.test(rest[0] || '') ? connectProvider() : connectApp());
 
-if (!command || command === 'help' || flags.has('--help')) {
-  console.log(USAGE.replace('\n  --json ', `${moreUsage}\n  --json `));
-} else if (!Object.hasOwn(commands, command)) {
-  fail(`There is no command "${command}".\n\n${USAGE}`);
-} else {
-  await commands[command]();
-}
+const usage = USAGE.replace('\n  --json ', `${moreUsage}\n  --json `);
+const unknown = (name) => {
+  const near = closest(name, Object.keys(commands));
+  fail(`There is no command "${name}".${near ? ` Did you mean "${near}"?` : ''}\n"node hale help" lists them.`);
+};
+commands.version = () => console.log(asJson ? JSON.stringify({ version }) : `Olna ${version}`);
+commands.help = () => {
+  const [name] = rest;
+  if (!name) return console.log(flags.has('--all') ? allHelp(usage) : overview());
+  if (!Object.hasOwn(commands, name)) unknown(name);
+  console.log(helpFor(name, usage));
+};
+
+if (flags.has('--help') && command) {
+  if (command !== 'help') rest.unshift(command);
+  commands.help();
+} else if (flags.has('--version') && !command) commands.version();
+else if (!command) commands.help();
+else if (!Object.hasOwn(commands, command)) unknown(command);
+else await commands[command]();
