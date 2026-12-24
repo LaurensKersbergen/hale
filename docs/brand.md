@@ -6,7 +6,7 @@
 
 Use the same name on the phone, on the web and when talking to care teams or developers.
 
-- **Product:** Write **Olna**. Change the name beneath the app icon, in navigation and in conversation. Keep the icon itself unchanged.
+- **Product:** Write **Olna**. Change the name beneath the app icon, in navigation and in conversation. The app icon is the [four-colour clover](olna-app-icons/README.md).
 - **Company:** Use **Olna Health** for the organisation behind Olna. Legal notices and store listings must identify the verified operator.
 - **Website:** We want `olna.health` as the primary address, `olnahealth.com` as a redirect and `olna.nl` for Dutch visitors.
 - **GitHub:** We want `@olnahealth` for the organisation and `olnahealth/olna` for the repository. Until the move, use [the current repository](https://github.com/LaurensKersbergen/hale) for links and installation commands.
@@ -29,7 +29,7 @@ These questions describe our ambition. Check the [current release](../README.md)
 
 Write like someone who has time to listen. Lead with an ordinary moment, use words people recognise and show the evidence behind a conclusion. “You slept longer on the nights before your walks” leaves room for uncertainty. “Walking gave you more energy” claims a cause we haven’t established.
 
-Keep Hale’s existing visual identity. The mark, app icon, favicon, colours, typography, spacing, layout, motion and light and dark themes stay the same. Where the name appears alongside the mark, replace only the text and preserve its styling. The Basie kit is an earlier exploration.
+The app icon, the favicon and the mark inside the app are the [four-colour clover](olna-app-icons/README.md): one lobe for each pillar Olna covers today (sleep, cardio, strength and recovery). Keep the rest of Hale’s visual identity. The colours, typography, spacing, layout, motion and light and dark themes stay the same. Where the name appears alongside the mark, replace only the text and preserve its styling. The Basie kit is an earlier exploration.
 
 ## How we release the rename
 
@@ -37,7 +37,7 @@ Work in separate, reviewable changes. An agent can prepare the next step without
 
 1. **Confirm the name:** Check for confusion with Olna.ai and Ona Health, verify Dutch and EU name clearance and recheck the domains and GitHub handle. Get the owner’s approval before registering, buying or publishing anything.
 2. **Change the visible name:** Update the README, vision, strategy, web screens, page titles, iOS display name and permission prompts in `ios/project.yml`, connection screens, briefings, CLI help and release materials. Check privacy notices, terms and store copy against the actual operator. Use “Olna (formerly Hale)” once in the transition release notes.
-3. **Check visual continuity:** Compare the same screens before and after the rename in both themes and on the iPhone home screen. Update screenshots and previews only where the old name is visible. Keep the existing artwork and design tokens untouched.
+3. **Check visual continuity:** Compare the same screens before and after the rename in both themes and on the iPhone home screen. Update screenshots and previews only where the old name is visible. Apart from the app icon, keep the existing artwork and design tokens untouched.
 4. **Verify an upgrade:** Run `npm test` and test an upgrade with a fictional Hale archive. Confirm the same history opens, old pairing links work, existing connections still sync and exports still import. Check a clean install too. Review remaining Hale references individually, including generated assets and test expectations.
 
 GitHub, deployment links, domains and provider callbacks are outside this rename. Any future move requires separate approval.

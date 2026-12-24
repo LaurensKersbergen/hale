@@ -1,1 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#5e6ad2"/><path d="M9 26h7.5l3.5-10 7 19 4.5-12 2 3H39" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Olna</title>
+  <defs>
+    <clipPath id="tile"><rect width="1024" height="1024" rx="230"/></clipPath>
+    <path id="clover" d="M536.34 216.38A192 192 0 0 1 807.62 487.66A36 36 0 0 0 807.62 536.34A192 192 0 0 1 536.34 807.62A36 36 0 0 0 487.66 807.62A192 192 0 0 1 216.38 536.34A36 36 0 0 0 216.38 487.66A192 192 0 0 1 487.66 216.38A36 36 0 0 0 536.34 216.38Z"/>
+    <clipPath id="in"><use href="#clover"/></clipPath>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfaf6"/><stop offset=".6" stop-color="#f7f1ea"/><stop offset="1" stop-color="#f1e7dd"/></linearGradient>
+    <radialGradient id="sky" cx=".92" cy=".02" r=".8"><stop offset="0" stop-color="#a5b0e6" stop-opacity=".55"/><stop offset="1" stop-color="#a5b0e6" stop-opacity="0"/></radialGradient>
+    <radialGradient id="blush" cx="0" cy=".45" r=".7"><stop offset="0" stop-color="#f2a58c" stop-opacity=".24"/><stop offset="1" stop-color="#e58a6e" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rowTop" x1="317.85072170133265" y1="0" x2="706.1492782986674" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.24" stop-color="#ffb52e"/><stop offset="0.76" stop-color="#ff5a1f"/></linearGradient>
+    <linearGradient id="rowBot" x1="317.85072170133265" y1="0" x2="706.1492782986674" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0.24" stop-color="#ec2f6e"/><stop offset="0.76" stop-color="#8a43de"/></linearGradient>
+    <linearGradient id="fadeG" x1="0" y1="317.85072170133265" x2="0" y2="706.1492782986674" gradientUnits="userSpaceOnUse"><stop offset="0.24" stop-color="#000"/><stop offset="0.76" stop-color="#fff"/></linearGradient>
+    <mask id="fade" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024"><rect width="1024" height="1024" fill="url(#fadeG)"/></mask>
+    <g id="mesh"><rect width="1024" height="1024" fill="url(#rowTop)"/><rect width="1024" height="1024" fill="url(#rowBot)" mask="url(#fade)"/></g>
+    <clipPath id="in85"><use href="#clover" transform="translate(41.0 41.0) scale(0.92)"/></clipPath>
+    <clipPath id="in56"><use href="#clover" transform="translate(174.1 174.1) scale(0.66)"/></clipPath>
+    <radialGradient id="mid" cx="512" cy="512" r="200" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff5e6" stop-opacity="0.3"/><stop offset="1" stop-color="#fff5e6" stop-opacity="0"/></radialGradient>
+    <linearGradient id="body" x1="0" y1="186" x2="0" y2="838" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#fbeef0"/></linearGradient>
+    <linearGradient id="edge" x1="0" y1="186" x2="0" y2="838" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#e9c9b4"/><stop offset=".5" stop-color="#d9a0a0"/><stop offset="1" stop-color="#a86a9c"/></linearGradient>
+    <filter id="b4" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="4"/></filter><filter id="b10" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="10"/></filter><filter id="b16" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="16"/></filter><filter id="b26" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="26"/></filter><filter id="b36" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="36"/></filter><filter id="b60" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="60"/></filter>
+  </defs>
+  <g clip-path="url(#tile)">
+  <rect width="1024" height="1024" fill="url(#plate)"/>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <rect width="1024" height="1024" fill="url(#blush)"/>
+  <g filter="url(#b60)" opacity=".3" transform="translate(0 36)"><g clip-path="url(#in)"><use href="#mesh"/></g></g>
+  <use href="#clover" fill="#5b2c4a" filter="url(#b26)" opacity="0.22499999999999998" transform="translate(0 37.5)"/>
+  <use href="#clover" fill="#7a3a5c" filter="url(#b4)" opacity=".28" transform="translate(0 5)"/>
+  <use href="#clover" fill="url(#body)"/>
+  <g clip-path="url(#in)">
+    <g filter="url(#b16)"><g clip-path="url(#in85)"><use href="#mesh"/></g></g>
+    <g filter="url(#b16)" opacity=".85"><g clip-path="url(#in56)"><use href="#mesh"/></g></g>
+    <circle cx="512" cy="512" r="200" fill="url(#mid)"/>
+    <use href="#clover" fill="none" stroke="#8a3a78" stroke-width="24" filter="url(#b10)" opacity=".2" transform="translate(0 -8)"/>
+    <use href="#clover" fill="none" stroke="#fff" stroke-width="22" filter="url(#b10)" opacity=".95" transform="translate(0 9)"/>
+    <use href="#clover" fill="none" stroke="#fff" stroke-width="7" filter="url(#b4)" opacity=".9"/>
+  </g>
+  <use href="#clover" fill="none" stroke="url(#edge)" stroke-width="2.5" opacity="1"/>
+  </g>
+</svg>

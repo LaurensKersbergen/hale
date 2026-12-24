@@ -147,6 +147,11 @@ Pairing a phone: on a phone "Open in the Olna app" leads and the code, for anoth
 under "Need help?". On a wide screen the code leads. "What is sent" says in full what the app
 sends, and is always there.
 
+**Coming back from another service** (`src/link-page.js`): the page Google sends the browser to is
+a flow screen too, made on the server and without a script. A line runs from the mark to what was
+connected and says how it went: drawn with a tick, or dashed with a ring in which something is
+left to do or went wrong. The title says the same in words. Its one button goes on in Olna.
+
 ## Dialogs
 
 Everything that opens over the page is `openDialog`, the platform's own `<dialog>`: focus
@@ -197,7 +202,7 @@ somewhere else travels (`--ease-travel`). The rarer the moment, the more time it
 | A page opened with a key, the command menu | nothing: it is there at once |
 | Dialog, sheet, toast | arrive in 180 to 480ms, leave in 180ms |
 | A step of a flow, the first look at Today | out of a soft blur, 700ms, 60ms apart. Lines are drawn once |
-| The tick when a phone is paired | a spring, once |
+| The tick when a phone is paired or a service is connected | a spring, once. The line to the service is drawn first, 400ms |
 
 Nothing moves on a redraw because data changed, or on typing. All of it is off under
 `prefers-reduced-motion`. Nothing blocks input while it plays.
@@ -225,6 +230,10 @@ stays word for word, and consent stays required.
 
 Sentence case. Short labels. A button says what happens. An error says what went wrong and
 what to do, beside the field. Address the reader as "you". No exclamation marks.
+
+Write for someone who is not technical. Say what they notice, not what the server does: "New data:
+every hour", not "Fetches: every hour". A page someone lands on has no commands, no error codes and
+no words such as fetch, server, credentials or key; the details of an error go to the log.
 
 ## Checks before a change ships
 

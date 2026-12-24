@@ -19,17 +19,28 @@
 //   DELETE /api/providers/google-health           owner   revoke and forget
 import { randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
-import { escape as escapeHtml } from '../markdown.js';
+import { linkPage } from '../link-page.js';
+import * as logger from '../log.js';
 import { PROVIDER, ProviderError, completeConnect, consentUrl, disconnect, dropState, listConnections, stateInfo, syncGoogleHealth } from '../providers/google-health.js';
 
 const BASE = `/api/providers/${PROVIDER}`;
 
-
-// A page without scripts or inline styles: the content security policy allows neither. It
-// uses the stylesheet of the web page, so it looks like the rest of Olna.
-// head and more are HTML made here, never text from a request.
-const page = (title, text, { head = '', more = '' } = {}) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="color-scheme" content="light dark">${head}<title>${escapeHtml(title)} · Olna</title><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head><body><main class="doc"><p class="doc-nav"><a href="/">Olna</a></p><h1>${escapeHtml(title)}</h1><p>${escapeHtml(text)}</p>${more}</main></body></html>`;
+// The pages the browser lands on (src/link-page.js). Connecting starts under Connections, where
+// people read first what Hale does with their data, so that is where a new try begins too.
+// Whoever reads these is not a technical person: no commands, codes or messages of the server.
+// What went wrong in detail goes to the log.
+const CONNECTIONS = '/#/connections';
+const notConnected = (lead, { title = 'Fitbit is not connected', state = 'bad', label = 'Try again' } = {}) =>
+  linkPage({ title, state, lead, action: { href: CONNECTIONS, label } });
+const notSetUp = () => notConnected('Fitbit is not set up on this Olna yet. Ask the person who looks after it to do that first.', { label: 'Open Olna' });
+const needsConsent = () => notConnected('Olna first needs your permission to keep your health data. Open Olna to give it, then connect Fitbit again.', { state: 'todo', label: 'Open Olna' });
+// Also what someone sees who loads the page again after connecting, so it does not say that
+// Fitbit is not connected.
+const usedUp = () => notConnected('Each link works once, for ten minutes. Open Olna to see if Fitbit is connected, or to start again.', { title: 'This link is not valid any more', state: 'todo', label: 'Open Olna' });
+const failed = (err) => {
+  logger.warn(`Connecting Fitbit failed: ${err.message}`);
+  return notConnected(err.plain || 'Something went wrong at Google, so nothing was saved. Wait a few minutes and try again.');
+};
 
 const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
 
@@ -56,16 +67,16 @@ export async function handle(ctx) {
   // The link "node hale connect fitbit" prints. The terminal cannot hand a cookie to the
   // browser, so the consent starts here, in the browser where the person is signed in.
   if (method === 'GET' && path === `${BASE}/start`) {
-    if (!identify(req).owner) return send(res, 401, page('Sign in to Olna first', 'Open Olna in this browser and sign in. Then open this link again.'), HTML), true;
-    if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
+    if (!identify(req).owner) return send(res, 401, linkPage({ title: 'Sign in to Olna first', state: 'todo', lead: 'Sign in to Olna in this browser, then open this link again.', action: { href: '/', label: 'Sign in' } }), HTML), true;
+    if (!secrets) return send(res, 503, notSetUp(), HTML), true;
     // Nothing is fetched for someone who has not agreed to the storing of their health data.
-    if (ctx.consentNeeded()) return send(res, 403, page('Fitbit is not connected', ctx.consentFirst), HTML), true;
+    if (ctx.consentNeeded()) return send(res, 403, needsConsent(), HTML), true;
     try {
       const started = begin();
       return send(res, 302, null, { Location: started.url, 'Set-Cookie': started.cookie }), true;
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;
-      return send(res, 400, page('Fitbit is not connected', err.message), HTML), true;
+      return send(res, 400, failed(err), HTML), true;
     }
   }
 
@@ -74,20 +85,20 @@ export async function handle(ctx) {
   // the person who started it. A link that was started by one person and finished by another
   // connects nothing.
   if (method === 'GET' && path === `${BASE}/callback`) {
-    if (!secrets) return send(res, 503, page('Fitbit is not connected', 'This server has no master key to store credentials with.'), HTML), true;
+    if (!secrets) return send(res, 503, notSetUp(), HTML), true;
     const denied = url.searchParams.get('error');
-    if (denied) return send(res, 400, page('Fitbit is not connected', `Google answered "${denied}". Nothing was stored. To try again, open Olna and connect Fitbit under Connections.`), HTML), true;
+    if (denied) return send(res, 400, notConnected(denied === 'access_denied' ? 'You did not give Olna access at Google. Nothing was saved.' : 'Something went wrong at Google, so nothing was saved. Wait a few minutes and try again.'), HTML), true;
     const state = url.searchParams.get('state');
     const info = stateInfo(state);
-    if (!info) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Open Olna and connect Fitbit again under Connections.'), HTML), true;
-    const refuse = (text) => {
+    if (!info) return send(res, 400, usedUp(), HTML), true;
+    const refuse = (html) => {
       dropState(state);
-      send(res, 403, page('Fitbit is not connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
+      send(res, 403, html, { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
       return true;
     };
     const bind = readCookie(req, BIND_COOKIE);
     if (!info.bind || !bind || !safeEqual(sha256(bind), info.bind)) {
-      return refuse('This sign-in was started in another browser, or by someone else. Nothing was connected. Start again from the browser where you are signed in to Olna.');
+      return refuse(notConnected('You started in another browser, or someone else sent you this link. Nothing was connected. Try again in the browser where you use Olna.'));
     }
     const who = identify(req);
     if (!who.owner || (ctx.multi && who.user?.id !== info.owner)) {
@@ -96,14 +107,14 @@ export async function handle(ctx) {
       if (!url.searchParams.has('again')) {
         const next = new URL(url.pathname + url.search, 'http://local');
         next.searchParams.set('again', '1');
-        const href = escapeHtml(next.pathname + next.search);
-        return send(res, 200, page('One more step', 'Olna is checking that you are signed in.', { head: `<meta http-equiv="refresh" content="0;url=${href}">`, more: `<p><a href="${href}">Continue</a></p>` }), HTML), true;
+        const href = next.pathname + next.search;
+        return send(res, 200, linkPage({ title: 'One more step', state: 'wait', lead: 'Olna is checking that you are signed in.', action: { href, label: 'Continue' }, next: href }), HTML), true;
       }
-      return refuse('You are not signed in to Olna in this browser as the person who started this. Nothing was connected. Sign in and start again.');
+      return refuse(notConnected('You are signed out of Olna, or signed in as someone else. Nothing was connected. Sign in as yourself and try again.'));
     }
-    if (ctx.consentNeeded()) return refuse(ctx.consentFirst);
+    if (ctx.consentNeeded()) return refuse(needsConsent());
     const held = ctx.multi ? ctx.acquireById(info.owner) : { db: ctx.db, release() {} };
-    if (!held) return send(res, 400, page('Fitbit is not connected', 'This sign-in link is not valid any more (it works once, for ten minutes). Open Olna and connect Fitbit again under Connections.'), HTML), true;
+    if (!held) return send(res, 400, usedUp(), HTML), true;
     const { db } = held;
     let fetching = false;
     try {
@@ -113,13 +124,25 @@ export async function handle(ctx) {
         fetching = true;
         syncGoogleHealth({ db, secrets, cause: 'connect', store: ctx.storeIn(db) }).catch(() => {}).finally(held.release);
       }
-      const text = result.linked
-        ? `Olna now fetches from ${result.account || 'your Google account'} every hour. The first fetch has started and brings in your history. You can close this page.`
-        : 'Olna stored the sign-in, but this Google account is not linked to Google Health yet. Open the Google Health app on your phone, sign in and finish the setup. Then open Olna and choose Manage › Fetch now next to Fitbit under Connections.';
-      send(res, 200, page('Fitbit is connected', text), { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
+      // Without an e-mail address the account is an id at Google, which says nothing to a person.
+      const account = result.account?.includes('@') ? [['Account', result.account]] : [];
+      const landed = result.linked
+        ? linkPage({
+          title: 'Fitbit is connected', state: 'ok', lead: 'Your health history is on its way to Olna. The first time can take a while.',
+          facts: [...account, ['New data', 'Every hour']],
+          action: { href: CONNECTIONS, label: 'Open Olna' }, note: 'You can also close this page.',
+        })
+        // The sign-in is kept, and the scheduler asks again every hour, so nothing has to be
+        // done here once the phone is.
+        : linkPage({
+          title: 'Finish on your phone', state: 'todo', lead: 'Open the Google Health app on your phone, sign in with the same Google account and follow the steps. If you already use Fitbit, move your Fitbit account to Google there.',
+          facts: account,
+          action: { href: CONNECTIONS, label: 'Open Olna' }, note: 'After that, your data comes in by itself, usually within the hour.',
+        });
+      send(res, 200, landed, { ...HTML, 'Set-Cookie': bindCookie('', 0, secure()) });
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;
-      send(res, err.status >= 400 && err.status < 500 ? 400 : 502, page('Fitbit is not connected', err.message), HTML);
+      send(res, err.status >= 400 && err.status < 500 ? 400 : 502, failed(err), HTML);
     } finally {
       if (!fetching) held.release();
     }

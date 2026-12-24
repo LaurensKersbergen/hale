@@ -2,6 +2,16 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## 3.7.2
+
+- **Olna has a new icon: a clover in four colours.** One lobe for each pillar Olna covers today: sleep, cardio, strength and recovery. You see it in the browser tab, on the sign-in and pairing screens, beside the name in the web app and, from the next build of the iPhone app, on your home screen. It replaces the pulse line.
+
+## 3.7.1
+
+- **Connecting Fitbit looks like the rest of Olna and speaks plainly.** The page you land on after Google shows at a glance whether it worked, and always has a button to go on. If something is left to do on your phone, it says so instead of "Fitbit is connected".
+- The Fitbit part of *Connections*, and the text you read before you go to Google, are in everyday words. Right after connecting it says that your history is on its way; it used to say *Quiet*.
+- `/api/providers` gives a connection a `problem`: `reconnect`, `not_linked`, `failed` or nothing. When connecting from the browser fails, the technical reason is in the log of the server.
+
 ## 3.7
 
 - **Strain: how hard today was for your heart, and what it can take.** *Today* shows it in percent with a target for the day. The target follows what you did in the last two weeks, how you recovered last night and your cardio load. Every minute of heart rate counts, workout or not.

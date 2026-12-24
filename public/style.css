@@ -2625,6 +2625,110 @@ svg.spark .ring {
   gap: var(--space-3);
 }
 
+/* A connection: what another service sends the browser back to (src/link-page.js). The mark stands
+   where it stands in every flow; a line runs from it to what was connected, and says how it went. */
+.link-line {
+  display: flex;
+  align-items: center;
+}
+
+.link-end {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 23%;
+  background: var(--raised);
+  box-shadow: var(--glass-control);
+  color: var(--ui-ink);
+}
+
+/* A border and not a background, so the line is still there in forced colours. */
+.link-wire {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 5rem;
+  height: 2.5rem;
+}
+
+.link-wire::before,
+.is-ok > .flow-top .link-wire::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 0.75px) var(--space-2) auto;
+  border-top: 1.5px solid var(--ui-line-2);
+}
+
+.is-ok > .flow-top .link-wire::after {
+  border-color: var(--ui-ink);
+}
+
+.is-todo > .flow-top .link-wire::before,
+.is-bad > .flow-top .link-wire::before {
+  border-top-style: dashed;
+  border-color: var(--field-edge);
+}
+
+/* The page shows through around the mark, so the line stops short of it. */
+.link-mark {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  outline: 4px solid var(--ui-bg);
+  background: var(--ui-bg);
+}
+
+.is-ok > .flow-top .link-mark {
+  background: var(--ui-strong) var(--glass-light);
+  box-shadow: var(--glass-filled);
+  color: var(--ui-on-strong);
+}
+
+.is-todo > .flow-top .link-mark {
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  color: var(--ui-vivid-orange);
+}
+
+.is-bad > .flow-top .link-mark {
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  color: var(--ui-danger);
+}
+
+.link-facts {
+  padding: var(--space-4);
+  border-radius: var(--field-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
+}
+
+.link-page .btn-block {
+  margin-top: var(--space-2);
+}
+
+/* The line is drawn once, and the tick lands on it as it arrives. */
+@media (prefers-reduced-motion: no-preference) {
+  .is-ok > .flow-top .link-wire::after {
+    transform-origin: 0 50%;
+    animation: draw var(--move-page) backwards;
+  }
+
+  .is-ok > .flow-top .link-mark {
+    animation: land var(--ui-duration-spring-y) var(--ui-ease-spring-y) 160ms backwards;
+  }
+}
+
+/* This one goes on by itself, mostly before anyone can read it: its words wait, so a quick step
+   shows the mark and the line only. */
+.link-page.is-wait > :not(.flow-top) {
+  animation: arrive var(--move-hover) var(--slow-start) backwards;
+}
+
 /* ---------------------------------------------------------------- dialogs */
 
 .dialog {
@@ -3345,6 +3449,15 @@ input.command-input:focus-visible {
   }
 }
 
+/* A tick that lands. */
+@keyframes land {
+  from {
+    opacity: 0;
+    scale: 0.8;
+    filter: blur(4px);
+  }
+}
+
 @keyframes arrive {
   from {
     opacity: 0;
@@ -3413,6 +3526,11 @@ input.command-input:focus-visible {
 }
 
 @media (forced-colors: active) {
+  /* The gap around the mark would become a thick ring. */
+  .link-mark {
+    outline: 0;
+  }
+
   .spark.week i {
     border: 1px solid CanvasText;
   }
@@ -3425,6 +3543,9 @@ input.command-input:focus-visible {
 
   .btn,
   .list,
+  .link-end,
+  .link-mark,
+  .link-facts,
   .pillar,
   .focus,
   .chart-area,

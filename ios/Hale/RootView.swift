@@ -26,19 +26,16 @@ struct RootView: View {
     }
 }
 
-/// The app's mark: a pulse line on the accent colour.
+/// The app's mark: the four-colour clover of the app icon, in the drawing for small sizes.
 struct Mark: View {
     let size: CGFloat
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.23, style: .continuous)
-            .fill(Color.accentColor)
+        Image("Mark")
+            .resizable()
+            .interpolation(.high)
             .frame(width: size, height: size)
-            .overlay {
-                Image(systemName: "waveform.path.ecg")
-                    .font(.system(size: size * 0.5, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
             .accessibilityHidden(true)
     }
 }

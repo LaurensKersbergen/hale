@@ -753,6 +753,15 @@ export function peopleSection() {
 
 // ------------------------------------------------------------------ Fitbit
 
+// What stands in the way, in words for someone who is not technical. The server's own message is
+// for whoever runs it: node hale providers shows it.
+const FITBIT_SETUP = 'https://github.com/LaurensKersbergen/hale/blob/main/docs/fitbit.md';
+const FITBIT_PROBLEMS = {
+  reconnect: 'Google asks you to sign in again.',
+  not_linked: 'Open the Google Health app on your phone, sign in with this Google account and follow the steps. After that, your data comes in by itself.',
+  failed: 'The last update did not work completely. Olna tries again every hour.',
+};
+
 // The Fitbit row of Connections: whether it is connected, and the one thing to do next.
 // Returns the row and a line under the list for what happens after the person goes to Google.
 export function fitbitRow() {
@@ -767,9 +776,11 @@ export function fitbitRow() {
         const res = await api('/api/providers/google-health/connect', { method: 'POST', body: {} });
         // A browser may block a window opened after a request, so the address is also shown as a link.
         const opened = window.open(res.url, '_blank', 'noopener');
-        note.replaceChildren(opened ? 'Google opened in a new tab. Come back here when you are done. ' : '', h('a', { href: res.url, target: '_blank', rel: 'noopener' }, 'Open the Google sign-in'), h('span', {}, ` (valid for 10 minutes). Google must allow this return address: ${res.redirect_uri}`));
+        note.replaceChildren(opened ? 'Google opened in a new tab. Come back here when you are done. ' : '', h('a', { href: res.url, target: '_blank', rel: 'noopener' }, 'Open the Google sign-in'), h('span', {}, '.'));
       } catch (err) {
-        note.textContent = err.message;
+        // 400 and 503: whoever runs this server has not set up what connecting needs.
+        if (![400, 503].includes(err.status)) note.textContent = 'That did not work. Try again in a few minutes.';
+        else note.replaceChildren('Fitbit is not set up on this Olna yet. Ask the person who looks after it to do that first. ', h('a', { href: FITBIT_SETUP, target: '_blank', rel: 'noopener' }, 'How to set it up'));
       }
     });
   // Nobody is sent to Google before they have read what Hale will do there and pressed
@@ -784,24 +795,26 @@ export function fitbitRow() {
     });
     cancel.addEventListener('click', () => dialog.close());
     dialog = openDialog('Before you go to Google', h('div', { cls: 'disclosure', id: 'fitbit-disclosure' },
-      h('p', {}, 'Google will ask whether Olna may read your Fitbit data. This is what Olna does with it.'),
+      h('p', {}, 'Google will ask if Olna may see your Fitbit data. This is what Olna does with it.'),
       h('ul', { cls: 'plain' },
-        h('li', {}, h('strong', {}, 'What Olna reads: '), 'three groups of data, read-only: activity and fitness, health metrics and measurements, and sleep. Of those it fetches steps, heart rate, SpO2, weight, body fat, HRV, active zone minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. It also reads the e-mail address of your Google account, to show which account is connected.'),
+        h('li', {}, h('strong', {}, 'What Olna sees: '), 'your activity and fitness, your health measurements and your sleep. That is steps, heart rate, blood oxygen, weight, body fat, heart rate variability, active minutes, cardio fitness, resting heart rate, breathing rate, sleep and workouts. Olna also sees the email address of your Google account, to show which account is connected.'),
         h('li', {}, h('strong', {}, 'What Olna cannot do: '), 'change or delete anything at Google or Fitbit. Olna sends Google no health data.'),
-        h('li', {}, h('strong', {}, 'Where it goes: '), 'into your own database file on this server, fetched once an hour. Olna uses it for your daily briefing and keeps it in your archive. Each fetch is also kept in its original form, like a delivery from a phone, unless Keep original payloads is turned off under Settings. The sign-in Google gives Olna is stored encrypted. The agents you connect can read the readings; nobody else who signs in here can.'),
-        h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect here under Connections. Olna asks Google to withdraw the access and forgets the sign-in. You can also remove Olna in your Google account.'),
-        h('li', {}, h('strong', {}, 'How to delete: '), 'readings already fetched stay until you remove them: Delete data under Sources removes what Fitbit delivered, and Delete all health data under Settings removes everything.'),
+        h('li', {}, h('strong', {}, 'Where it goes: '), 'to the computer this Olna runs on, kept apart from everyone else’s data. New data comes in every hour. Olna uses it for your daily briefing and keeps it in your history. Olna also keeps a copy of everything exactly as Google sent it, unless you turn off Keep original payloads under Settings. The access Google gives Olna is stored encrypted. The AI assistants you connect can see your data; other people who sign in here cannot.'),
+        h('li', {}, h('strong', {}, 'How to stop: '), 'choose Disconnect under Connections. Olna asks Google to end the access and forgets the sign-in. You can also remove Olna in your Google account.'),
+        h('li', {}, h('strong', {}, 'How to delete: '), 'data that is already in Olna stays until you remove it. Delete data under Sources removes what came from Fitbit. Delete all health data under Settings removes everything.'),
       ),
       h('p', { cls: 'caption' }, 'More in the ', h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'privacy statement'), '.'),
     ), { actions: [cancel, goOn] });
   };
 
+  const connection = async () => (await api('/api/providers')).providers.find((p) => p.provider === 'google-health');
+
   const load = async () => {
     let c;
     try {
-      c = (await api('/api/providers')).providers.find((p) => p.provider === 'google-health');
-    } catch (err) {
-      sub.textContent = err.message;
+      c = await connection();
+    } catch {
+      sub.textContent = 'Olna could not check this. Try again in a few minutes.';
       return;
     }
     if (!c) {
@@ -812,45 +825,51 @@ export function fitbitRow() {
       return;
     }
     const needs = c.status === 'reconnect';
-    const state_ = needs ? ['is-bad', 'Needs a new sign-in'] : c.quiet ? ['is-warn', 'Quiet'] : ['is-ok', 'Connected'];
-    sub.replaceChildren(`${c.account || 'Google account'} · fetched ${ago(c.last_synced)}`);
+    // Just connected: the first update takes a while, and that is not a problem yet.
+    const first = !c.last_synced && !c.problem && Date.now() / 1000 - c.connected < 2 * 86400;
+    const state_ = needs ? ['is-bad', 'Sign in again'] : c.problem === 'not_linked' ? ['is-warn', 'Finish on your phone'] : c.quiet && !first ? ['is-warn', 'Quiet'] : ['is-ok', 'Connected'];
+    const sofar = c.last_synced ? `updated ${ago(c.last_synced)}` : first ? 'your history is on its way' : 'no data yet';
+    // Without an e-mail address the account is an id at Google, which says nothing to a person.
+    const account = c.account?.includes('@') ? c.account : 'Google account';
+    sub.replaceChildren(`${account} · ${sofar}`);
     const manage = h('button', { cls: 'btn btn-small', type: 'button', 'aria-label': 'Manage Fitbit' }, 'Manage');
     manage.addEventListener('click', () => {
       let dialog = null;
       const said = h('p', { cls: 'caption', role: 'status', 'aria-live': 'polite' });
-      const fetchNow = h('button', { cls: 'btn', type: 'button' }, 'Fetch now');
-      fetchNow.addEventListener('click', () => busy(fetchNow, async () => {
+      const updateNow = h('button', { cls: 'btn', type: 'button' }, 'Update now');
+      updateNow.addEventListener('click', () => busy(updateNow, async () => {
         try {
           await api('/api/providers/google-health/sync', { method: 'POST', body: {} });
-          said.textContent = 'Done. Fitbit is up to date.';
+          said.textContent = 'Done. Your newest data is in.';
         } catch (err) {
-          said.textContent = err.message;
+          if (err.status === 409) said.textContent = 'Olna is already updating. Look again in a few minutes.';
+          else said.textContent = FITBIT_PROBLEMS[(await connection().catch(() => null))?.problem] || 'The update did not work. Try again in a few minutes.';
         }
       }));
       const again = needs && h('button', { cls: 'btn btn-primary', type: 'button' }, 'Connect again');
       if (again) again.addEventListener('click', () => (dialog.close(), disclose(manage)));
       const leave = h('button', { cls: 'btn btn-quiet-danger', type: 'button' }, 'Disconnect');
       leave.addEventListener('click', async () => {
-        if (!(await confirmAction({ title: 'Disconnect Fitbit?', body: 'Olna stops fetching and forgets the sign-in. Readings already stored are kept.', action: 'Disconnect', danger: true }))) return;
+        if (!(await confirmAction({ title: 'Disconnect Fitbit?', body: 'No new data comes in from Fitbit, and Olna forgets the sign-in. Data that is already in Olna stays.', action: 'Disconnect', danger: true }))) return;
         busy(leave, async () => {
           try {
             await api('/api/providers/google-health', { method: 'DELETE' });
             toast('Fitbit disconnected');
             dialog.close();
-          } catch (err) {
-            said.textContent = err.message;
+          } catch {
+            said.textContent = 'That did not work. Try again in a few minutes.';
           }
         });
       });
       dialog = openDialog('Fitbit', h('div', { cls: 'stack' },
         h('dl', { cls: 'facts' },
-          h('dt', {}, 'Account'), h('dd', {}, c.account || 'Google account'),
+          h('dt', {}, 'Account'), h('dd', {}, account),
           h('dt', {}, 'Status'), h('dd', {}, badge(...state_)),
-          h('dt', {}, 'Last fetched'), h('dd', {}, ago(c.last_synced)),
-          c.last_error && [h('dt', {}, 'Last error'), h('dd', { cls: 'run-error' }, c.last_error)],
+          h('dt', {}, 'Your data'), h('dd', {}, sofar.replace(/^./, (l) => l.toUpperCase())),
         ),
+        c.problem && h('p', { cls: 'hint' }, FITBIT_PROBLEMS[c.problem]),
         said,
-      ), { actions: [leave, fetchNow, again].filter(Boolean), onClose: () => refresh(true) });
+      ), { actions: [leave, !needs && updateNow, again].filter(Boolean), onClose: () => refresh(true) });
     });
     end.replaceChildren(badge(...state_), manage);
   };
