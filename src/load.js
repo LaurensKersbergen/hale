@@ -63,9 +63,10 @@ export function loadOf(minutes, resting, max) {
   return Math.round(sum);
 }
 
-// An hour at 80 percent of the reserve is 100. Half the points is well over half the strain.
-const FULL = 60 * pointsOf(0.8);
-const BEND = 30;
+// Three hours at 80 percent of the reserve is 100, so only an exceptional day gets there: a hard hour
+// is about 70. Half the points is well over half the strain.
+const FULL = 180 * pointsOf(0.8);
+const BEND = 15;
 export const strainOf = (load) => Math.round((100 * Math.log1p(load / BEND)) / Math.log1p(FULL / BEND));
 
 // [{ day, load, strain }] for every day with heart rate, oldest first. Empty without a maximum
@@ -125,8 +126,7 @@ export function strainToday(days, day, { recovery = null, level = 0 } = {}) {
   const before = days.filter((r) => r.day < day && r.day >= addDays(day, -STRAIN.span)).map((r) => r.strain);
   const usual = before.length >= STRAIN.least ? mean(before) : null;
   const factor = Math.min({ good: 1.1, low: 0.8, poor: 0.5 }[recovery] ?? 1, level ? 0.8 : Infinity);
-  const five = (x) => Math.round(x / 5) * 5;
-  const middle = usual == null ? null : five(usual * factor);
+  const middle = usual == null ? null : Math.round(usual * factor);
   return { value: now?.strain ?? null, usual, lo: middle == null ? null : Math.max(0, middle - STRAIN.reach), hi: middle == null ? null : middle + STRAIN.reach };
 }
 
@@ -140,7 +140,7 @@ const five = (x) => Math.round(x / 5) * 5;
 // The target, and what comes on top of it:
 //   debt    what was missed in the last seven days, the newest counting most and more sleep than the
 //           target paying some of it back, made up over four nights
-//   strain  half a minute for every percent today is above the person's own two weeks
+//   strain  a minute for every percent today is above the person's own two weeks
 // Someone who sleeps the same bit too short every night is asked for just that bit more.
 //   nights  [{ day, value }] minutes asleep, naps included; strain { value, usual } of strainToday
 export function sleepNeed(nights, day, goal, strain = null) {
@@ -148,6 +148,6 @@ export function sleepNeed(nights, day, goal, strain = null) {
   if (recent.length < LEAST_NIGHTS) return null;
   const owed = recent.reduce((sum, n) => sum + (goal - n.value) * (1 - (Date.parse(day) - Date.parse(n.day)) / DAY / 7), 0);
   const debt = five(Math.min(MOST_DEBT, Math.max(0, owed / 4)));
-  const more = strain?.value != null && strain.usual != null ? five(Math.min(MOST_STRAIN, Math.max(0, strain.value - strain.usual) / 2)) : 0;
+  const more = strain?.value != null && strain.usual != null ? five(Math.min(MOST_STRAIN, Math.max(0, strain.value - strain.usual))) : 0;
   return { need: goal + debt + more, debt, strain: more };
 }
