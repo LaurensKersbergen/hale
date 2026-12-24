@@ -5,16 +5,20 @@ import { hm, metricInText, metricName, num } from './metrics.js';
 
 export { hm, metricInText, metricName, num };
 
+// What went wrong is shown as it is thrown here, so each message says what to do next. A 401 that
+// means something else than an ended session (a wrong key or code) is told by the form that asked.
 export async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
+  }).catch(() => {
+    throw new Error('The server cannot be reached. Check your connection and try again.');
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`);
+    const err = new Error(res.status === 401 ? 'You are signed out. Reload the page and sign in again.' : data.error || `The server could not answer (status ${res.status}). Try again in a moment.`);
     err.status = res.status;
     throw err;
   }
@@ -31,6 +35,8 @@ export const refresh = (force) => hooks.refresh(force);
 export const addCleanup = (fn) => hooks.addCleanup(fn);
 
 export const signed = (n, digits = 0) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${num(Math.abs(n), digits)}`;
+// "sleep, workouts and readings".
+export const listText = (items) => new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(items);
 export const plural = (n, word) => `${num(n)} ${word}${n === 1 ? '' : 's'}`;
 export const shiftDay = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 export const dayText = (day) => new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -51,14 +57,24 @@ export function ago(epoch) {
 const PROVIDER_NAMES = { direct: 'iPhone', fitbit: 'Fitbit', 'google-health': 'Fitbit', garmin: 'Garmin', oura: 'Oura', whoop: 'Whoop', withings: 'Withings', polar: 'Polar', unknown: 'Unknown source' };
 export const providerName = (code) => PROVIDER_NAMES[String(code).toLowerCase()] || String(code).replace(/^./, (c) => c.toUpperCase());
 
-// A sentence from the server's health check, with the provider written the way people know it.
-// A command to type keeps the code.
+// Where the health check names a command, or stops at what is wrong, the page says where to go on
+// the page: not everyone who reads it can open a terminal on the server.
+const NEXT_STEPS = [
+  [/ See: node hale runs .+$/, ' The reason is under Sources › Deliveries.'],
+  [/(needs a new sign-in\.)$/, '$1 Choose Manage next to it under Connections.'],
+  [/^(Nothing has arrived from iPhone .+)$/, '$1 Open Olna on your iPhone to sync.'],
+  [/^(Nothing has arrived from (?!iPhone ).+)$/, '$1 Check the app or connection that sends it.'],
+  [/^Retention is set to (\d+) days but not confirmed;.*$/, 'Readings are set to be kept for $1 days, but nothing is removed until you confirm. Save the number of days again under Settings › Data › Advanced.'],
+];
+
+// A sentence from the server's health check, with the provider written the way people know it and
+// the next step on this page.
 export function problemText(text) {
   let out = text;
   for (const p of state.health?.providers || []) {
     out = out.split(`from ${p.provider} `).join(`from ${providerName(p.provider)} `).split(`to ${p.provider} `).join(`to ${providerName(p.provider)} `);
   }
-  return out;
+  return NEXT_STEPS.reduce((text, [found, next]) => text.replace(found, next), out);
 }
 
 export const hasData = () => state.status.coverage.length > 0 || state.status.workouts.n > 0;

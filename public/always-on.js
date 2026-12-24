@@ -34,6 +34,6 @@ export function alwaysOnPanel() {
   return more(
     'Always on',
     h('p', { cls: 'hint' }, 'Give an assistant your briefing and profile at the start of every session, before you ask. Make a key for it with node hale context-key <app>.'),
-    h('ul', { cls: 'plain' }, Object.values(ALWAYS_ON).map((a) => h('li', {}, h('strong', {}, `${a.name}: `), `${a.how} `, h('a', { href: a.href, target: '_blank', rel: 'noopener' }, 'How')))),
+    h('ul', { cls: 'plain' }, Object.values(ALWAYS_ON).map((a) => h('li', {}, h('strong', {}, `${a.name}: `), `${a.how} `, h('a', { href: a.href, target: '_blank', rel: 'noopener' }, `Set up ${a.name}`)))),
   );
 }

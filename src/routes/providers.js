@@ -171,8 +171,8 @@ export async function handle(ctx) {
 
   if (method === 'POST' && path === `${BASE}/sync`) {
     const result = await ctx.hold(syncGoogleHealth({ db, secrets, cause: 'manual', store: ctx.storeIn(db) }));
-    if (result.skipped === 'not connected') throw new HttpError(404, 'Fitbit is not connected. Run: node hale connect fitbit');
-    if (result.skipped) throw new HttpError(409, 'A fetch is already running. Its result shows up in: node hale providers');
+    if (result.skipped === 'not connected') throw new HttpError(404, 'Fitbit is not connected. Connect it under Connections, or run: node hale connect fitbit');
+    if (result.skipped) throw new HttpError(409, 'A fetch is already running. The result shows under Connections when it is done, and in: node hale providers');
     // A failed fetch is an answer, not a broken server: the caller gets the reason.
     return send(res, result.ok ? 200 : 502, result), true;
   }

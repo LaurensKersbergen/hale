@@ -630,7 +630,7 @@ const commands = {
     console.log(table([['OWNER_KEY', keys.OWNER_KEY], ['MASTER_KEY', keys.MASTER_KEY]]));
     console.log('\n1. Copy the current MASTER_KEY to a variable named MASTER_KEY_PREVIOUS.');
     console.log('2. Set OWNER_KEY and MASTER_KEY to the values above and restart the server.');
-    console.log('   Signing in again is needed; stored credentials are re-encrypted at start.');
+    console.log('   You need to sign in again; stored credentials are re-encrypted at start.');
     console.log('3. Remove MASTER_KEY_PREVIOUS.');
     console.log('\nWithout these variables the keys live in the data folder as owner-key and master-key;\ndelete owner-key and restart to get a new one. Agents and sources keep working unless you add --tokens.');
   },

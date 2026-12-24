@@ -39,7 +39,7 @@ export function pairPanel({ onPaired } = {}) {
         const { d, size } = qrPath(matrix);
         qrBox.replaceChildren(h('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Pairing code for the Olna iPhone app' }, h('path', { d })));
       } else {
-        qrBox.replaceChildren(h('p', { cls: 'caption' }, 'This server address is too long for a code. Type the details in the app instead.'));
+        qrBox.replaceChildren(h('p', { cls: 'caption' }, 'This server address is too long for a QR code. In the app, choose “Enter the code by hand” and type the server and code from “Need help?”.'));
       }
       serverLine.textContent = p.server.replace(/^https?:\/\//, '');
       codeLine.textContent = `${p.code.slice(0, 4)}-${p.code.slice(4)}`;
@@ -149,7 +149,7 @@ export function agentPanel({ onKey } = {}) {
   return {
     el: h('div', { cls: 'stack agent' },
       copyField('MCP address', `${b}/mcp`),
-      h('p', { cls: 'hint' }, 'Paste it into your agent as a connector. It can only read.'),
+      h('p', { cls: 'hint' }, 'Paste it into your agent as a connector. When you approve it, you choose what it may read and whether it may remember things for you.'),
       notice,
       h('div', { cls: 'field' }, h('label', { cls: 'field-label', for: choose.id }, 'Steps for your app'), choose),
       guide,
@@ -168,7 +168,7 @@ const KEY_LINKS_OFF = 'Links with a key in them are turned off, so this key work
 const KEYS = {
   read: {
     title: 'Agent keys',
-    lead: 'For an agent that cannot sign in. It can only read.',
+    lead: 'For an agent that cannot sign in. A new key can read everything, including meals, the cycle and pregnancy, and change nothing. You can limit it afterwards with Access.',
     placeholder: 'For example Claude',
     name: 'Agent',
     button: 'Create agent link',
@@ -341,7 +341,7 @@ function openAccess(item, kind, redraw) {
 function accessRow(name, meta, revoke, redraw, manage = null) {
   const button = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Revoke ${name}` }, 'Revoke');
   button.addEventListener('click', async () => {
-    if (!(await confirmAction({ title: `Revoke ${name}?`, body: 'It stops working immediately.', action: 'Revoke', danger: true }))) return;
+    if (!(await confirmAction({ title: `Revoke ${name}?`, body: 'It stops working immediately. To use it again, you have to connect it again.', action: 'Revoke', danger: true }))) return;
     busy(button, async () => {
       try {
         await revoke();
@@ -394,7 +394,7 @@ export function openConnectAgent() {
 
 function openSenders() {
   let sheet = null;
-  const another = h('button', { cls: 'btn', type: 'button', onclick: () => (sheet.close(), openPair()) }, 'Pair another phone');
+  const another = h('button', { cls: 'btn', type: 'button', onclick: () => (sheet.close(), openPair()) }, 'Pair another iPhone');
   sheet = listSheet('Phones and other senders', (redraw) => {
     const list = state.status.tokens.filter((t) => t.scope === 'write');
     return [list.length ? h('ul', { cls: 'list' }, list.map((t) => tokenRow(t, redraw))) : h('div', { cls: 'empty empty-small' }, 'Nothing sends yet.')];
@@ -403,7 +403,7 @@ function openSenders() {
 
 function openAgents() {
   let sheet = null;
-  const another = h('button', { cls: 'btn', type: 'button', onclick: () => (sheet.close(), openConnectAgent()) }, 'Connect another');
+  const another = h('button', { cls: 'btn', type: 'button', onclick: () => (sheet.close(), openConnectAgent()) }, 'Connect another agent');
   sheet = listSheet('Agents', (redraw) => {
     const agents = state.status.agents || [];
     return [h('div', { id: 'connected-agents' }, agents.length ? h('ul', { cls: 'list' }, agents.map((a) => agentRow(a, redraw))) : h('div', { cls: 'empty empty-small' }, 'No agent has signed in yet.'))];

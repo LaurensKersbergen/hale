@@ -195,7 +195,7 @@ private struct ManualSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Server", text: $server, prompt: Text("hale.example.com"))
+                    TextField("Server", text: $server, prompt: Text("olna.example.com"))
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)

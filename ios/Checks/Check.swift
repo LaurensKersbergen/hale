@@ -149,7 +149,7 @@ struct Check {
 
         print("2. Pairing that cannot work")
         await model.pair(PairingLink(server: base, code: "WRNG2345")!)
-        expect(model.connection == nil && model.problem == "This pairing code is wrong or has expired.", "a wrong code shows the server's explanation", "\(String(describing: model.problem))")
+        expect(model.connection == nil && model.problem == "This pairing code is wrong or has expired. Choose Pair iPhone on your Olna server for a new one.", "a wrong code shows the server's explanation", "\(String(describing: model.problem))")
         await model.pair(PairingLink(server: "http://127.0.0.1:9", code: "ABCD2345")!)
         expect(model.connection == nil && (model.problem ?? "").contains("cannot be reached"), "an unreachable server says so", "\(String(describing: model.problem))")
         expect(health.authorizations == 0 && FakeKeychain.shared.count == 0, "nothing was read from Health or stored before pairing succeeded")

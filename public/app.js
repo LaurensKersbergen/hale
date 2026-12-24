@@ -1,4 +1,4 @@
-import { api, state, hooks, refresh, num, hm, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
+import { api, state, hooks, refresh, num, hm, listText, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
 import { h, icon, kbd, MOD, busy, toast, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
 import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
@@ -145,7 +145,7 @@ function renderLogin(message) {
         await api('/api/login', { method: 'POST', body: { key: input.value.trim() } });
         await start();
       } catch (err) {
-        error.textContent = err.status === 401 ? 'That key is not right.' : err.status === 429 ? tooMany : err.message;
+        error.textContent = err.status === 401 ? 'That key is not right. Check that you copied all of it.' : err.status === 429 ? tooMany : err.message;
         if (err.status === 401) input.setAttribute('aria-invalid', 'true');
         input.focus();
         input.select();
@@ -172,7 +172,7 @@ function openNoKey() {
   const dialog = openDialog('No key?', h('ul', { cls: 'list' },
     join,
     press('show-reset', 'I lost my key', 'key', renderReset),
-    h('li', { cls: 'row' }, h('span', { cls: 'row-icon' }, icon('server')), h('div', { cls: 'row-main' }, h('div', { cls: 'row-name' }, 'I run this server'), h('div', { cls: 'row-sub' }, h('code', {}, 'data/owner-key')))),
+    h('li', { cls: 'row' }, h('span', { cls: 'row-icon' }, icon('server')), h('div', { cls: 'row-main' }, h('div', { cls: 'row-name' }, 'I run this server'), h('div', { cls: 'row-sub' }, 'Your key is in ', h('code', {}, 'data/owner-key'), ' on the server, or in OWNER_KEY if you set it.'))),
   ), { focus: join.firstChild, onClose: () => root.querySelector('.flow input')?.focus() });
 }
 
@@ -265,12 +265,12 @@ function renderJoinConsent({ code, name }) {
       } catch (err) {
         // A code that does not work is fixed one step back, where the code is.
         if (err.status === 401) return renderJoin(code, { name, message: 'That code is not right, was used already or has expired. Ask for a new one.' });
-        error.textContent = err.status === 429 ? 'Too many attempts. Try again later.' : err.status === 404 ? 'This server does not take new people.' : err.message;
+        error.textContent = err.status === 429 ? 'Too many attempts. Try again later.' : err.status === 404 ? 'This server does not take new people. Ask whoever runs it.' : err.message;
       }
     });
   });
   flow({ title: 'Your health data on this server', step: 2, of: 3, wide: true },
-    h('p', { cls: 'flow-lead' }, 'You get a place of your own on this server. Nobody else who signs in here can read your data, also not the person who invited you. Whoever runs the server itself could still read its disk.'),
+    h('p', { cls: 'flow-lead' }, 'You get a place of your own on this server. Nobody else who signs in here can read your data, not even the person who invited you. Whoever runs the server itself could still read its disk.'),
     form,
     legalLinks(),
   );
@@ -310,7 +310,7 @@ function renderDataConsent() {
     renderLogin('');
   });
   flow({ title: 'Your health data on this server', wide: true },
-    h('p', { cls: 'flow-lead' }, admin ? 'More than you now use this server, or it is run as a service. Olna asks everyone, once, to agree to the storing of their health data. That includes you.' : 'Olna now asks everyone, once, to agree to the storing of their health data. Nobody else who signs in here can read yours. Whoever runs the server itself could still read its disk.'),
+    h('p', { cls: 'flow-lead' }, admin ? 'You are no longer the only one on this server, or it is run as a service. Olna asks everyone, once, to agree to the storing of their health data. That includes you.' : 'Olna now asks everyone, once, to agree to the storing of their health data. Nobody else who signs in here can read yours. Whoever runs the server itself could still read its disk.'),
     form,
     legalLinks(),
   );
@@ -391,7 +391,7 @@ async function renderConsent() {
   // An agent that is connected already and asks for more (a step-up): only what is new.
   if (info.existing) {
     return flow({ title: 'Allow more?', wide: true, cls: 'consent' },
-      h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' is connected already, and asks to also:'),
+      h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' is already connected and asks for more access:'),
       choices.el,
       h('ul', { cls: 'plain consent-facts' },
         h('li', { id: 'consent-existing' }, h('strong', {}, 'It may already: '), mayAlready(info.existing), '. That stays as it is.'),
@@ -410,7 +410,7 @@ async function renderConsent() {
     h('ul', { cls: 'plain consent-facts' },
       // With a box for remembering, what it cannot do is said around that box.
       h('li', {}, h('strong', {}, 'It cannot: '), (info.areas || []).some((a) => a.write)
-        ? 'change or delete your health data, or connect anything. If you let it remember, it saves notes you can see, undo and forget under Settings › Profile. You can change all of this later, under Connections.'
+        ? 'change or delete your health data, or connect anything. If you let it remember, it saves notes you can see and forget under Settings › Profile. You can undo its changes under Connections › Activity, and change all of this later under Connections.'
         : 'change, add or delete anything. You can change what it may read later, under Connections.'),
       h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
       info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
@@ -429,8 +429,7 @@ async function renderConsent() {
 // "read everything and remember things for you": what an agent holds, in words.
 const WRITE_WORDS = { memory: 'remember things for you', settings: 'change your settings' };
 function mayAlready({ reads, writes = [] }) {
-  const parts = [`read ${reads}`, ...writes.map((w) => WRITE_WORDS[w] ?? w)];
-  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  return listText([`read ${reads}`, ...writes.map((w) => WRITE_WORDS[w] ?? w)]);
 }
 
 // ----------------------------------------------------------- approving more
@@ -451,8 +450,8 @@ async function renderApproval() {
     return gone(err.message);
   }
   const error = h('p', { cls: 'error', role: 'alert' });
-  const approve = h('button', { cls: 'btn btn-primary', type: 'button', id: 'approval-approve' }, 'Allow');
-  const refuse = h('button', { cls: 'btn', type: 'button', id: 'approval-refuse' }, 'Don’t allow');
+  const approve = h('button', { cls: 'btn btn-primary', type: 'button', id: 'approval-approve' }, 'Approve');
+  const refuse = h('button', { cls: 'btn', type: 'button', id: 'approval-refuse' }, 'Refuse');
   const leave = () => {
     history.replaceState(null, '', '/');
     return start();
@@ -462,7 +461,7 @@ async function renderApproval() {
       error.textContent = '';
       try {
         await api('/api/approvals/decide', { method: 'POST', body: { id: approvalId, approve: yes } });
-        toast(yes ? `${info.name} may now ${info.items.map((i) => (i.write ? i.short : `read ${i.short}`)).join(' and ')}.` : `${info.name} was not allowed. Nothing changed.`);
+        toast(yes ? `${info.name} may now ${listText(info.items.map((i) => (i.write ? i.short : `read ${i.short}`)))}.` : `Refused. What ${info.name} may do stays the same.`);
         await leave();
       } catch (err) {
         error.textContent = err.message;
@@ -471,7 +470,7 @@ async function renderApproval() {
   approve.addEventListener('click', () => decide(true));
   refuse.addEventListener('click', () => decide(false));
   flow({ title: 'Allow more?', wide: true, cls: 'consent' },
-    h('p', { cls: 'flow-lead' }, h('strong', { id: 'approval-name' }, info.name), info.kind === 'agent' ? ' asks to also:' : ' (a key) asks to also:'),
+    h('p', { cls: 'flow-lead' }, h('strong', { id: 'approval-name' }, info.name), info.kind === 'agent' ? ' asks for more access:' : ' (a key) asks for more access:'),
     h('ul', { cls: 'plain consent-facts', id: 'approval-items' }, info.items.map((i) => h('li', {}, h('strong', {}, i.name), ' ', h('span', { cls: 'hint' }, i.detail)))),
     h('p', { cls: 'hint' }, 'You can take this back at any time, under Connections.'),
     error,
@@ -718,7 +717,7 @@ function openMenu() {
     { group: 'Go to', label: 'Sources: deliveries', icon: 'sources', run: to('#/sources/deliveries'), words: 'log runs' },
     { group: 'Go to', label: 'Sources: which source counts', icon: 'sources', run: to('#/sources/priority'), words: 'priority prefer' },
     ...settingsPages().map((p) => ({ group: 'Go to', label: `Settings: ${p.label.toLowerCase()}`, icon: 'settings', run: to(`#/settings/${p.id}`), words: p.words })),
-    { group: 'Actions', label: 'Pair a phone', icon: 'phone', run: () => openPair(), words: 'iphone qr' },
+    { group: 'Actions', label: 'Pair iPhone', icon: 'phone', run: () => openPair(), words: 'phone qr' },
     { group: 'Actions', label: 'Connect an agent', icon: 'agent', run: () => openConnectAgent(), words: 'mcp claude chatgpt' },
     { group: 'Actions', label: 'Export everything', icon: 'download', run: () => h('a', { href: '/api/export', download: 'hale-export.ndjson.gz' }).click(), words: 'download backup' },
     { group: 'Actions', label: 'What your agent sees', icon: 'agent', run: openAgentView, words: 'briefing text' },
@@ -815,7 +814,7 @@ async function start() {
     lastSnapshot = await load();
   } catch (err) {
     state.status = null;
-    return renderLogin(err.status === 401 ? '' : 'The server cannot be reached. Try again in a moment.');
+    return renderLogin(err.status === 401 ? '' : err.message);
   }
   if (!hasData() && state.status.tokens.length === 0 && !(state.status.agents || []).length && !localStorage.getItem('hale-onboarded')) state.onboarding = { step: 1 };
   askingConsent = false;
