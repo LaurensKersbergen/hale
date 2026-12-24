@@ -58,9 +58,39 @@ jobs:
           curl --silent --output /dev/null --retry 10 --retry-connrefused "$SERVER"
       - run: ios/Checks/run.sh "$SERVER" "$OWNER_KEY"
 
+  # GitHub often has no Mac free: a job that waits too long for one is cancelled ("not acquired
+  # by Runner"). So the app is only built when something it is built from changed, and three
+  # Macs are not asked for on every change to the server.
+  app-changed:
+    name: Did the iPhone app change?
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Run by hand, a new branch, or a base that is not in the history: build.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$(git merge-base "$BASE" HEAD)" HEAD -- ios .github/workflows/ci.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
   app-build:
     name: iPhone app, built with Xcode ${{ matrix.xcode }}
+    needs: app-changed
+    if: needs.app-changed.outputs.changed == 'true'
     runs-on: ${{ matrix.runner }}
+    # Time on a Mac, not the wait for one: a build takes a minute or two.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
