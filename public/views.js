@@ -1,6 +1,6 @@
 import { nightsChart, timeOf, trendChart } from './chart.js';
 import { DAY, byWeek, mean, placeIn, rolling, usual, weekOf } from './trend.js';
-import { devicesOf, modelName } from './devices.js';
+import { devicesOf } from './devices.js';
 import { NIGHTS, RESTARTS, goalOf, loadRange, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
 import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, hm, shiftDay, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
 import { h, icon, busy, copyButton, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
@@ -411,7 +411,7 @@ function providersPart() {
       deleteBtn.addEventListener('click', () => deleteDelivered(provider, deleteBtn, () => sheet.close()));
       const sheet = openDialog(name, h('div', { cls: 'stack' },
         h('p', { cls: 'sheet-status' }, badge(kind, text)),
-        h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', { cls: 'row-name' }, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, modelName(d.device_model), `seen ${ago(d.last_seen)}`].filter(Boolean).join(' · '))))),
+        h('ul', { cls: 'list devices' }, devicesOf(devices).sort((a, b) => b.last_seen - a.last_seen).map((d) => h('li', { cls: 'row' }, deviceParts(d)))),
       ), { actions: [deleteBtn] });
     };
     return h('li', { cls: 'row row-link source' },
@@ -426,6 +426,29 @@ function providersPart() {
   return h('ul', { cls: 'list' }, rows);
 }
 
+// How a device is told, wherever devices are listed: what sort of thing it is as a sign, its
+// name, and what tells it from the others. The one in use has the dot of what is on.
+//   through  say the source it sends through: for two that would read the same without it
+const DEVICE_ICON = { watch: 'sources', band: 'band', ring: 'ring', phone: 'phone', scale: 'scale', headphones: 'headphones' };
+const NOT_WORN = ['scale', 'bp_monitor', 'glucose_meter', 'thermometer'];
+const isWorn = (type) => !NOT_WORN.includes(type);
+function deviceParts(d, { through = false } = {}) {
+  const now = (state.status.switches || []).filter((s) => isWorn(s.device_type) === isWorn(d.device_type)).at(-1);
+  const used = now?.provider === d.provider && now.device_type === d.device_type && now.name === d.label;
+  const kind = !['unknown', 'other'].includes(d.device_type) && groupName(d.device_type);
+  const facts = [
+    used && 'In use',
+    // "Apple Watch Ultra 2" needs no "Watch" under it.
+    kind && !d.label.toLowerCase().includes(kind.toLowerCase()) && kind,
+    through && `through ${providerName(d.provider)}`,
+    `last sent ${ago(d.last_seen)}`,
+  ].filter(Boolean).join(' · ');
+  return [
+    h('span', { cls: `row-icon${used ? ' is-on' : ''}` }, icon(DEVICE_ICON[d.device_type] ?? 'pulse')),
+    h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, d.label), h('span', { cls: 'row-sub' }, facts.replace(/^./, (c) => c.toUpperCase()))),
+  ];
+}
+
 // ---------------------------------------------------------- switching device
 
 const WORN_FIRST = ['watch', 'band', 'ring', 'chest_strap', 'sleep_monitor', 'bike_computer', 'scale', 'bp_monitor', 'glucose_meter', 'thermometer', 'headphones', 'phone'];
@@ -438,40 +461,41 @@ function devicesToChoose() {
   return devicesOf(state.status.sources).sort((a, b) => order(a) - order(b) || b.last_seen - a.last_seen);
 }
 
-// Step 1: which device. One press on a row goes on.
+// Step 1: which device. One press on a row goes on, to the next page of the same sheet.
 export function openSwitchDevice() {
+  const title = 'Which device do you use now?';
   const devices = devicesToChoose();
-  const press = (d) => h('li', { cls: 'row-link' }, h('button', { cls: 'row-press', type: 'button', onclick: () => (sheet.close(), confirmSwitch(d)) },
-    h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, d.label), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type !== 'other' && groupName(d.device_type), `through ${providerName(d.provider)}`, `last sent ${ago(d.last_seen)}`].filter(Boolean).join(' · '))),
+  const alike = (d) => devices.filter((o) => o.label === d.label).length > 1;
+  const press = (d, i) => h('li', { cls: 'row-link' }, h('button', { cls: 'row-press', type: 'button', id: `switch-${i}`, onclick: () => confirmSwitch(sheet, d, () => sheet.show(title, list(), { from: 'back', focus: `#switch-${i}` })) },
+    deviceParts(d, { through: alike(d) }),
     h('span', { cls: 'row-chevron' }, icon('chevron'))));
-  const missing = more('It is not in the list',
+  const missing = () => more('It is not in the list',
     h('p', { cls: 'hint lead' }, 'A device shows up here once it has sent data. Wear it for a while, then open Olna on your iPhone, or connect its service under Connections.'),
     h('p', {}, h('a', { cls: 'btn btn-small', href: '#/connections' }, 'Connections')));
-  const sheet = openDialog('Which device do you use now?', h('div', { cls: 'stack' },
+  const list = () => h('div', { cls: 'stack' },
     devices.length ? h('ul', { cls: 'list', id: 'switch-devices' }, devices.map(press)) : h('div', { cls: 'empty empty-small' }, 'No device has sent data yet.'),
-    missing,
-  ));
+    missing(),
+  );
+  const sheet = openDialog(title, list());
 }
 
 // Step 2: since when, and what it does, in three lines. The button does all of it at once.
-function confirmSwitch(d) {
+function confirmSwitch(sheet, d, toList) {
   const name = d.label;
-  const worn = !['scale', 'bp_monitor', 'glucose_meter', 'thermometer'].includes(d.device_type);
+  const worn = isWorn(d.device_type);
   // A device that is new here started on the day it first sent data. One that was here all along
   // (going back to an old watch) starts today.
   const first = localDay(d.first_seen);
   const day = h('input', { type: 'date', id: 'switch-day', name: 'day', required: true, max: today(), value: first > shiftDay(today(), -60) && first <= today() ? first : today() });
   const error = h('p', { cls: 'error', role: 'alert' });
-  const submit = h('button', { cls: 'btn btn-primary', type: 'submit', id: 'switch-go' }, 'Switch');
-  const back = h('button', { cls: 'btn', type: 'button', onclick: () => (sheet.close(), openSwitchDevice()) }, 'Back');
-  const form = h('form', { cls: 'stack' },
+  const submit = h('button', { cls: 'btn btn-primary btn-block', type: 'submit', id: 'switch-go', form: 'switch-form' }, 'Switch');
+  const form = h('form', { cls: 'stack', id: 'switch-form' },
     h('div', { cls: 'field' }, h('label', { cls: 'field-label', for: day.id }, 'Since'), day, h('p', { cls: 'hint' }, 'The first day you used it.'), error),
     h('ul', { cls: 'plain switch-does' },
       h('li', {}, icon('check', 16), h('span', {}, `${name} counts first for everything it measures.`)),
       worn && h('li', {}, icon('check', 16), h('span', {}, `Your usual ranges for heart rate, HRV and breathing start again from that day, so a new device is not mistaken for a change in you. They are back after ${NIGHTS.least} nights.`)),
       h('li', {}, icon('check', 16), h('span', {}, 'Your charts show the day you switched. Nothing is deleted.')),
     ),
-    h('div', { cls: 'flow-actions' }, back, submit),
   );
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -497,7 +521,7 @@ function confirmSwitch(d) {
       }
     });
   });
-  const sheet = openDialog(`Switch to ${name}?`, form, { focus: submit });
+  sheet.show(`Switch to ${name}?`, form, { back: toList, actions: [submit], focus: '#switch-go' });
 }
 
 // The switches made so far, newest first, each with the way to take it back.

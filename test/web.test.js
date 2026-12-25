@@ -1047,11 +1047,30 @@ test('swapping without setting up again: a device in one action, a second agent 
     await page.click('#switch-device');
     const sheet = page.locator('dialog.is-sheet');
     await sheet.getByText('Apple Watch Series 6', { exact: true }).waitFor();
-    await sheet.getByText('Apple Watch Ultra 2', { exact: true }).click();
+    const newer = sheet.locator('#switch-devices li', { hasText: 'Apple Watch Ultra 2' });
+    assert.doesNotMatch(await newer.innerText(), /In use/);
+    await newer.getByRole('button').click();
     await page.getByText('Switch to Apple Watch Ultra 2?').waitFor();
     await fits();
+    // Both steps are one sheet: Back gives the list, on the row the person came from.
+    await sheet.getByRole('button', { name: 'Back' }).click();
+    assert.match(await page.evaluate(() => document.activeElement.innerText), /^Apple Watch Ultra 2/);
+    await newer.getByRole('button').click();
     await page.click('#switch-go');
     await page.locator('#switches').getByText('Apple Watch Ultra 2').waitFor();
+    // From now on the lists say which one is in use, and only that one.
+    await page.click('#switch-device');
+    assert.match(await newer.innerText(), /In use · last sent /);
+    assert.equal(await sheet.locator('.row-icon.is-on').count(), 1);
+    await fits();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await sheet.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^Phone, .*Show devices$/ }).click();
+    await sheet.getByText('Apple Watch Series 6', { exact: true }).waitFor();
+    assert.equal(await sheet.locator('.row-icon.is-on').count(), 1);
+    await fits();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await sheet.waitFor({ state: 'detached' });
     // Which counts names the device too.
     await page.goto(`${app.base}/#/sources/priority`);
     await page.getByText('1. Phone (Apple Watch Ultra 2), 2. Phone (watch)').waitFor();
