@@ -655,6 +655,17 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.locator('#key-continue').click();
     // Nothing is connected yet, so the two steps of setting up come first.
     await member.waitForSelector('.onboarding');
+    // The second step: what is waited for stands under the button that starts it, and without
+    // such a button under what there is to copy.
+    await member.evaluate(() => (document.querySelector('.onboarding .btn-primary').disabled = false));
+    await member.getByRole('button', { name: 'Continue' }).click();
+    const top = async (selector) => (await member.locator(selector).boundingBox()).y;
+    await member.locator('#app-cursor').click();
+    assert.ok((await top('#connect-waiting')) > (await top('#connect-open')), 'under the main button');
+    assert.ok((await top('#connect-waiting')) < (await member.getByRole('button', { name: 'Back' }).boundingBox()).y);
+    await member.getByRole('button', { name: 'Back' }).click();
+    await member.locator('#app-claude-code').click();
+    assert.ok((await top('#connect-waiting')) > (await top('.onboarding .field-box')));
     // Signing out and in again with the key works too.
     await memberContext.clearCookies();
     await member.goto(base + '/');
