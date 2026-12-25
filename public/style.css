@@ -3379,15 +3379,17 @@ svg.spark .ring {
   content: "";
   width: 0.375rem;
   height: 0.375rem;
-  margin-top: -0.1875rem;
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
+  translate: 0 -0.125rem;
   rotate: 45deg;
-  transition: rotate var(--move-nudge);
+  transition:
+    translate var(--move-nudge),
+    rotate var(--move-nudge);
 }
 
 .wait.is-open .wait-help::after {
-  margin-top: 0.1875rem;
+  translate: 0 0.125rem;
   rotate: 225deg;
 }
 
