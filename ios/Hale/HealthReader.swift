@@ -84,6 +84,13 @@ struct Batch: Encodable, Sendable {
 
     var count: Int { samples.count + workouts.count + events.count + deleted.count }
 
+    mutating func append(_ other: Batch) {
+        samples += other.samples
+        workouts += other.workouts
+        events += other.events
+        deleted += other.deleted
+    }
+
     /// Takes at most `limit` records off the front, so that one request stays small.
     mutating func take(_ limit: Int) -> Batch {
         var part = Batch()
@@ -473,11 +480,15 @@ private final class FirstCall: @unchecked Sendable {
 }
 
 /// Reads from Apple Health. This type never writes to Health and never talks to the network.
-actor HealthReader {
+/// Not an actor: Health answers several queries at once, and turning thousands of samples into
+/// records takes as long as reading them, so reads that run side by side must not wait for each
+/// other. The store is safe to use from any thread; the one thing kept is behind a lock.
+final class HealthReader: @unchecked Sendable {
     private let store = HKHealthStore()
+    private let lock = NSLock()
     private var observing = false
 
-    nonisolated var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
+    var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
     func authorize() async throws {
         guard isAvailable else { throw HaleError.message("Apple Health is not available on this device. Use Olna on an iPhone with the Health app.") }
@@ -487,8 +498,12 @@ actor HealthReader {
     /// Asks iOS to wake the app when new data is saved to Health. iOS decides how often: at
     /// once for most kinds, about hourly for the ones that change all day, like steps.
     func observe(_ changed: @escaping @Sendable () async -> Void) {
-        guard isAvailable, !observing else { return }
-        observing = true
+        guard isAvailable else { return }
+        let first = lock.withLock { () -> Bool in
+            defer { observing = true }
+            return !observing
+        }
+        guard first else { return }
         for feed in Feed.all where feed.isObserved {
             let type = feed.sampleType
             let first = FirstCall()
@@ -514,7 +529,7 @@ actor HealthReader {
 
     /// Midnight UTC on or before a moment. Hourly totals are cut on UTC hours so that the same
     /// hour always produces the same record on the server, whatever time zone the phone is in.
-    nonisolated static func utcDay(_ date: Date) -> Date {
+    static func utcDay(_ date: Date) -> Date {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
         return utc.startOfDay(for: date)
@@ -554,10 +569,16 @@ actor HealthReader {
         }
     }
 
-    /// Whether Health holds anything of this kind from before a moment.
-    func hasSamples(of metric: Metric, before date: Date) async throws -> Bool {
-        let found = try await samples(of: metric.type, predicate: HKQuery.predicateForSamples(withStart: nil, end: date, options: []), limit: 1, sort: nil)
+    /// Whether Health holds anything of this kind that ended at or before a moment, or with no
+    /// options, that started before it.
+    func hasSamples(of type: HKSampleType, before date: Date, options: HKQueryOptions = .strictEndDate) async throws -> Bool {
+        let found = try await samples(of: type, predicate: HKQuery.predicateForSamples(withStart: nil, end: date, options: options), limit: 1, sort: nil)
         return !found.isEmpty
+    }
+
+    /// When the newest sample of a feed ends, nil when Health has none.
+    func newestEnd(_ feed: Feed) async throws -> Date? {
+        try await samples(of: feed.sampleType, predicate: nil, limit: 1, sort: HealthReader.newestFirst).first?.endDate
     }
 
     // MARK: Individual samples
@@ -611,11 +632,12 @@ actor HealthReader {
         }
     }
 
-    /// The newest samples that ended at or before the cursor, or the newest of all without one.
-    func history(_ feed: Feed, endingBy cursor: Date?, limit: Int) async throws -> Page {
+    /// The newest samples that ended at or before the cursor, or the newest of all without one,
+    /// and not before `start` when there is one.
+    func history(_ feed: Feed, endingBy cursor: Date?, from start: Date? = nil, limit: Int) async throws -> Page {
         // The millisecond keeps samples that end exactly on the cursor in the next page. They
         // are sent twice, which the server ignores; leaving them out would lose them.
-        let predicate = cursor.map { HKQuery.predicateForSamples(withStart: nil, end: $0.addingTimeInterval(0.001), options: .strictEndDate) }
+        let predicate = cursor == nil && start == nil ? nil : HKQuery.predicateForSamples(withStart: start, end: cursor?.addingTimeInterval(0.001), options: .strictEndDate)
         let found = try await samples(of: feed.sampleType, predicate: predicate, limit: limit, sort: HealthReader.newestFirst)
         var page = Page(hasMore: found.count >= limit)
         for sample in found { add(sample, of: feed, to: &page.batch) }

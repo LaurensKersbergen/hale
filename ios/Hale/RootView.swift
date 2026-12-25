@@ -3,7 +3,6 @@ import UIKit
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -20,10 +19,8 @@ struct RootView: View {
             guard let link = PairingLink(url: url) else { return }
             Task { await model.pair(link) }
         }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await model.sync() }
-        }
+        // Opening the app syncs through Wakeups (didBecomeActive): a second call here only
+        // asked the running sync for another pass.
     }
 }
 
@@ -41,8 +38,8 @@ struct StatusView: View {
     @State private var wasAsked = false
     /// The sync someone asked for went well: the button says so for a moment.
     @State private var isConfirming = false
-    /// Most syncs are over in a moment. The words only change for one that takes longer: without
-    /// this they would flicker every time the app opens.
+    /// Looking for what is new is over in a moment. The words only change when it takes longer:
+    /// without this they would flicker every time the app opens.
     @State private var isSlow = false
     @State private var taps = 0
     @State private var successes = 0
@@ -63,16 +60,18 @@ struct StatusView: View {
         var isGood: Bool { self == .allSet || self == .upToDate }
     }
 
+    /// Only the first weeks of history ask anyone to wait. Once every kind of data is on the
+    /// server for the last two weeks the app is up to date, and older history follows quietly
+    /// underneath (see the line under the words).
     private var status: Status {
-        if model.isSyncing {
-            if model.history < 1 || finish == .ending { return .sendingHistory }
-            if isSlow { return .syncing }
-        }
+        if model.isSyncing, !model.hasRecentHistory { return .sendingHistory }
+        if model.isCheckingNew, isSlow { return .syncing }
         // The server has been away for a while. Nothing is lost, so this is not an error.
         if model.problem != nil { return model.unreachableSince != nil ? .away : .failed }
         if model.lastSync == nil { return model.unreachableSince != nil ? .interrupted : .notStarted }
         if !model.hasSentData { return .noData }
-        if model.history < 1 { return .unfinished }
+        // The first sync was stopped before the last weeks were in.
+        if !model.hasRecentHistory { return .unfinished }
         return finish == .none ? .upToDate : .allSet
     }
 
@@ -115,8 +114,21 @@ struct StatusView: View {
         return model.isSyncing || status.isGood ? 1 : 0
     }
 
+    /// Older history that is still on its way, under an "Up to date": how far back the server has
+    /// everything. It moves while the history is sent.
+    private var olderHistory: String? {
+        guard status.isGood, model.hasSentData, let reach = model.historyReach else { return nil }
+        let month = reach.formatted(.dateTime.month(.wide).year())
+        // Between two passes of a sync (new data in Health) it still counts as being added.
+        return model.isSyncing
+            ? "Adding older history · back to \(month)"
+            : "History back to \(month) · the rest follows while Olna is open"
+    }
+
     var body: some View {
-        CloverPage(fill: fill, isTurning: model.isSyncing, celebrations: celebrations, press: ask) {
+        // The clover turns while there is something to wait for, not while older history is
+        // added underneath an "Up to date".
+        CloverPage(fill: fill, isTurning: model.isCheckingNew || status == .sendingHistory, celebrations: celebrations, press: ask) {
             menu
         } words: {
             words
@@ -126,9 +138,9 @@ struct StatusView: View {
         .animation(.easeOut(duration: 0.25), value: status)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
         .sensoryFeedback(.success, trigger: successes)
-        .task(id: model.isSyncing) {
+        .task(id: model.isCheckingNew) {
             isSlow = false
-            guard model.isSyncing else { return }
+            guard model.isCheckingNew else { return }
             try? await Task.sleep(for: .seconds(2))
             isSlow = !Task.isCancelled
         }
@@ -140,17 +152,26 @@ struct StatusView: View {
         .onChange(of: model.history) { old, new in
             finish = old < 1 && new == 1 ? .ending : .none
         }
+        // What was asked for is done once what is new is on the server, also when older
+        // history carries on after it.
+        .onChange(of: model.isCheckingNew) { was, isChecking in
+            guard was, !isChecking, model.isSyncing, wasAsked, model.problem == nil else { return }
+            wasAsked = false
+            successes += 1
+            isConfirming = true
+            AccessibilityNotification.Announcement(title).post()
+        }
         .onChange(of: model.isSyncing) { _, isSyncing in
             if !isSyncing { ended() }
         }
     }
 
     private func ask() {
-        guard !model.isSyncing else { return }
+        guard !model.isCheckingNew, !wasAsked else { return }
         taps += 1
         wasAsked = true
         isConfirming = false
-        Task { await model.sync() }
+        Task { await model.syncNow() }
     }
 
     private func ended() {
@@ -188,6 +209,13 @@ struct StatusView: View {
                     .contentTransition(.numericText(value: Double(model.sent)))
                     .animation(.default, value: model.sent)
                     .transition(.opacity)
+            } else if let olderHistory {
+                Text(olderHistory)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .animation(.default, value: olderHistory)
+                    .transition(.opacity)
             }
         }
     }
@@ -199,7 +227,8 @@ struct StatusView: View {
     }
 
     private var face: Face {
-        if model.isSyncing, wasAsked || isSlow { return .syncing }
+        if model.isSyncing, wasAsked { return .syncing }
+        if model.isCheckingNew, isSlow { return .syncing }
         if isConfirming { return .synced }
         switch status {
         case .unfinished: return .action("Continue")
@@ -225,7 +254,7 @@ struct StatusView: View {
             }
             .animation(.easeOut(duration: 0.2), value: face)
         }
-        .buttonStyle(Capsuled(isProminent: !(status.isGood || status == .syncing || model.isSyncing)))
+        .buttonStyle(Capsuled(isProminent: !(status.isGood || status == .syncing || model.isCheckingNew)))
         // It keeps its place, so that nothing moves when a sync starts or ends.
         .opacity(isHidden ? 0 : 1)
         .allowsHitTesting(!isHidden)
