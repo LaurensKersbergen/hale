@@ -1168,22 +1168,6 @@ input.switch:checked::before {
   font-variant-numeric: tabular-nums;
 }
 
-.devices {
-  display: flex;
-  flex-direction: column;
-}
-
-.devices li {
-  display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  padding: var(--space-2) 0;
-}
-
-.devices li + li {
-  border-top: 1px solid var(--ui-line);
-}
-
 .run-error {
   color: var(--ui-danger);
   font-size: var(--text-control-sm);

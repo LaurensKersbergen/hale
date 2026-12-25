@@ -12,6 +12,7 @@ import { openDb } from '../src/db.js';
 import { ingest } from '../src/ingest.js';
 import { sameAsLast } from '../src/permissions.js';
 import { cleanSwitches, prioritiesAfter, restartOf, setSwitches } from '../src/switches.js';
+import { devicesOf, modelName } from '../public/devices.js';
 import { RESTARTS } from '../public/metrics.js';
 import { DAY as DAY_MS, usual } from '../public/trend.js';
 import { ALWAYS_ON, alwaysOnFor } from '../public/always-on.js';
@@ -212,6 +213,65 @@ test('a switch: the new device first, choices for the same sort of device gone, 
   assert.equal(restartOf(db, 'hrv', '2026-12-05'), null, 'a scale restarts nothing, and the watch came later');
   assert.equal(restartOf(db, 'steps', '2026-12-20'), null, 'steps are steps on every device');
   assert.ok(RESTARTS.includes('resting_hr') && !RESTARTS.includes('weight'));
+});
+
+test('which sources are one device: by name, and by model where two share a name', () => {
+  const source = (name, device_model, seen = 1, more = {}) => ({ provider: 'iPhone', device_type: 'watch', name, device_model, first_seen: seen, last_seen: seen + 10, ...more });
+  const labels = (list) => devicesOf(list).map((d) => d.label);
+  // The same watch under new app ids, once without its model and once with a vaguer one: one device.
+  const same = devicesOf([source('Watch of L', 'Watch7,5', 5), source('Watch of L', 'Watch7,5', 9), source('Watch of L', '', 2), source('Watch of L', 'Watch', 3)]);
+  assert.deepEqual(same, [{ provider: 'iPhone', device_type: 'watch', key: 'Watch of L', label: 'Watch of L', first_seen: 2, last_seen: 19 }]);
+  // The new watch took the name of the old one: the model says which is which.
+  const two = devicesOf([source('Watch of L', 'Watch6,2'), source('Watch of L', 'Watch7,5', 5), source('Watch of L', 'Watch', 3)]);
+  assert.deepEqual(two.map((d) => [d.key, d.label]), [['Watch of L · Watch6,2', 'Apple Watch Series 6'], ['Watch of L · Watch7,5', 'Apple Watch Ultra 2']]);
+  // Two sizes of the same watch, a model nobody knows yet, and names that differ already.
+  assert.deepEqual(labels([source('W', 'Watch7,1'), source('W', 'Watch7,2')]), ['Apple Watch Series 9 (Watch7,1)', 'Apple Watch Series 9 (Watch7,2)']);
+  assert.deepEqual(labels([source('W', 'Watch7,5'), source('W', 'Watch99,1')]), ['Apple Watch Ultra 2', 'Watch99,1']);
+  assert.deepEqual(labels([source('Old', 'Watch7,5'), source('New', 'Watch7,5'), source('', '')]), ['Old', 'New', 'Unnamed']);
+  assert.deepEqual(['Watch6,13', 'Watch6,18', 'Watch7,12', 'Charge 6'].map(modelName), ['Apple Watch SE 2', 'Apple Watch Ultra', 'Apple Watch Ultra 3', 'Charge 6']);
+});
+
+test('two watches with one name from one phone: the chosen one counts first, the other comes after it, and nothing is mixed', async (t) => {
+  const app = await boot();
+  t.after(app.close);
+  const now = Math.floor(Date.now() / 1000);
+  const DAY = 86400;
+  const midnight = Math.floor(now / DAY) * DAY;
+  const iso = (s) => new Date(s * 1000).toISOString().slice(0, 19) + '+00:00';
+  const dayOf = (d) => new Date((midnight - d * DAY) * 1000).toISOString().slice(0, 10);
+  // Both are worn at night; the old one reads HRV lower, counts more steps and saw a longer night.
+  const night = (d, model, { hrv, steps, hours }, shift) => [
+    { metric: 'sleep', start: iso(midnight - d * DAY - 3600 + shift), end: iso(midnight - d * DAY + hours * 3600 + shift), value: 'core' },
+    ...[2, 3, 4].map((h) => ({ metric: 'hrv', start: iso(midnight - d * DAY + h * 3600 + shift), end: iso(midnight - d * DAY + h * 3600 + shift), value: hrv })),
+    { metric: 'steps', start: iso(midnight - d * DAY + 10 * 3600), end: iso(midnight - d * DAY + 11 * 3600 + shift), value: steps },
+  ].map((s, i) => ({ ...s, source: 'Watch of L', device: { type: 'watch', model }, id: `${model}-${d}-${i}` }));
+  const old = { hrv: 40, steps: 3000, hours: 7 };
+  const fresh = { hrv: 70, steps: 2000, hours: 6 };
+  ingest(app.db, { samples: Array.from({ length: 10 }, (_, d) => night(d + 1, 'Watch6,2', old, 0)).flat() }, { now, provider: 'iPhone' });
+  ingest(app.db, { samples: Array.from({ length: 3 }, (_, d) => night(d + 1, 'Watch7,5', fresh, 60)).flat() }, { now, provider: 'iPhone' });
+  // A band that would come first if the phone's watches were not all kept ahead of it.
+  ingest(app.db, { samples: [{ metric: 'steps', start: iso(midnight - 8 * DAY + 10 * 3600), end: iso(midnight - 8 * DAY + 11 * 3600), value: 9000, source: 'Charge', device: { type: 'band' }, id: 'band' }] }, { now, provider: 'fitbit' });
+  const value = (metric, d) => Math.round(app.db.get('SELECT value FROM daily WHERE metric = ? AND day = ?', metric, dayOf(d)).value);
+  const post = (device) => app.owner('/api/switches', { method: 'POST', body: { provider: 'iPhone', device_type: 'watch', device, name: 'Apple Watch', day: dayOf(3) } });
+
+  const res = await post('Watch of L · Watch7,5');
+  assert.equal(res.status, 200, res.text);
+  assert.deepEqual(res.json.priorities, [
+    { metric: '*', provider: 'iPhone', device_type: 'watch', device: 'Watch of L · Watch7,5', rank: 1 },
+    { metric: '*', provider: 'iPhone', device_type: 'watch', device: '*', rank: 2 },
+  ]);
+  assert.deepEqual([value('hrv', 1), value('steps', 1), value('sleep_min', 1)], [70, 2000, 420]);
+  assert.deepEqual([value('hrv', 8), value('steps', 8), value('sleep_min', 8)], [40, 3000, 480], 'before the switch the old watch still counts');
+  const table = (await app.owner(`/api/readings?metrics=hrv&from=${dayOf(1)}&to=${dayOf(1)}`)).json;
+  assert.equal(table.rows[0].hrv, 70);
+  // Back to the old watch: it is one request the other way.
+  assert.equal((await post('Watch of L · Watch6,2')).status, 200);
+  // The new one ended its hour of steps a minute later: that minute only it saw, so it counts.
+  assert.deepEqual([value('hrv', 1), value('steps', 1), value('sleep_min', 1)], [40, 3033, 480]);
+  // Undo puts the list back as it was, the device included.
+  assert.equal((await app.owner('/api/priorities', { method: 'PUT', body: { priorities: res.json.priorities } })).status, 200);
+  assert.equal(value('hrv', 1), 70);
+  assert.equal((await post('Watch of L · Watch9,9')).status, 400);
 });
 
 test('switching device is one request: it counts first, the briefing says why a range is missing, and it can be taken back', async (t) => {

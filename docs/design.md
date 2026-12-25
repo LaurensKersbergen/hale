@@ -158,8 +158,11 @@ lands before the browser goes back. The title names the app that asks. The warni
 and that Olna cannot check the name. *Refuse* and *Approve* are the same size.
 
 Something with consequences in several places is one action that says what it does. *Switch device*
-is two steps in a sheet: which device (one press on a row), then since when, three lines of what
-happens, and the button. The toast has Undo; the list of switches has Remove.
+is two pages of one sheet: which device (one press on a row), then since when, three lines of what
+happens, and the button. A device looks the same wherever devices are listed (`deviceParts` in
+`public/views.js`): a sign for the sort of thing it is, its name, and when it last sent. The one in
+use has the dot of what is on and says "In use". The source it sends through is there only when two
+rows would read the same without it. The toast has Undo; the list of switches has Remove.
 
 The agents are one sheet with pages, never a sheet on top of a sheet (`show` in `openDialog`). The
 list has one line per agent. A press opens its page: *Always on*, *What it can read* and *Recent

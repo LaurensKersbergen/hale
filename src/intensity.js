@@ -15,6 +15,7 @@
 import { frozenValues, oneSourceOf, recompute } from './aggregate.js';
 import { heartMinutes } from './load.js';
 import { INTENSITY_DAILY } from './metrics.js';
+import { listPriorities } from './priorities.js';
 
 export const MODERATE = 0.64;
 export const VIGOROUS = 0.77;
@@ -98,7 +99,7 @@ export const oneSource = (rows, prefs) => oneSourceOf('heart_rate', rows, prefs)
 // those active minutes keep the zones they were counted with, also when the profile is cleared.
 export function* intensitySteps(db, days, slice = 40) {
   const profile = getProfile(db);
-  const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
+  const prefs = listPriorities(db);
   const list = days ? [...days] : db.all("SELECT DISTINCT day FROM samples INDEXED BY samples_day WHERE metric = 'heart_rate'").map((r) => r.day);
   const marks = INTENSITY_DAILY.map(() => '?').join(',');
   const remove = (day) => db.run(`DELETE FROM daily WHERE day = ? AND metric IN (${marks})`, day, ...INTENSITY_DAILY);
@@ -121,7 +122,7 @@ export function* intensitySteps(db, days, slice = 40) {
       if (['heart_minutes', ...INTENSITY_DAILY].some((metric) => frozen(day, metric))) continue;
       const maxHr = maxHeartRate(profile, day);
       const rows = db.all(
-        `SELECT s.start, s.value, s.source, so.provider, so.device_type
+        `SELECT s.start, s.value, s.source, so.provider, so.name, so.device_type, so.device_model
          FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
          WHERE s.metric = 'heart_rate' AND s.day = ? AND s.unit IS NULL`,
         day,

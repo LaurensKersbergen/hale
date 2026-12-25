@@ -216,7 +216,7 @@ test('the read endpoints refuse a write token, and the priorities belong to the 
     // The owner sets the order; the answer says how many days were worked out again.
     const put = await s.owner('/api/priorities', { method: 'PUT', body: { priorities: [{ metric: 'steps', provider: 'garmin', rank: 1 }] } });
     assert.equal(put.status, 200);
-    assert.deepEqual(put.json.priorities, [{ metric: 'steps', provider: 'garmin', device_type: '*', rank: 1 }]);
+    assert.deepEqual(put.json.priorities, [{ metric: 'steps', provider: 'garmin', device_type: '*', device: '*', rank: 1 }]);
     assert.deepEqual((await s.owner('/api/priorities')).json.priorities.length, 1);
     assert.equal((await s.owner('/api/priorities', { method: 'PUT', body: { priorities: [{ metric: 'steps', provider: 'x', rank: 'first' }] } })).status, 400);
   } finally {
