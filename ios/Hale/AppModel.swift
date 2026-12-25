@@ -11,8 +11,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var connection: Connection?
     @Published private(set) var isPairing = false
     @Published private(set) var isSyncing = false
+    /// A sync is looking for what is new in Health. Over in a moment; what makes it "up to date".
+    @Published private(set) var isCheckingNew = false
+    /// A sync is sending the history from before pairing, after what is new is on its way.
+    @Published private(set) var isSendingHistory = false
     /// The share of all kinds of data whose history is on the server to its beginning, 0 to 1.
     @Published private(set) var history = 0.0
+    /// How far back the server has everything, for as long as some history is missing: the
+    /// least far back of the kinds that are not complete yet. Nil once the history is complete.
+    @Published private(set) var historyReach: Date?
     /// Records the server has stored since the app started, or since it was paired.
     @Published private(set) var sent = 0
     @Published private(set) var lastSync: Date?
@@ -34,9 +41,23 @@ final class AppModel: ObservableObject {
 
     private let health = HealthReader()
     private let defaults = UserDefaults.standard
-    /// Set when something asks for a sync while one runs: one more pass follows.
+    /// Set when something asks for a sync while one runs and the running pass may have missed
+    /// what it asks for: one more pass follows.
     private var requestedWhileBusy = false
+    /// What the running pass counts as its cause. A request that allows more takes its place.
+    private var currentCause = SyncCause.appOpen
+    /// Whether the running pass has decided about the history yet, and whether it sends it.
+    private var historyDecided = false
+    private var historyAllowed = false
+    /// When the running pass started looking for what is new.
+    private var newCheckedAt = Date.distantPast
+    /// The person pressed Sync now while the history was being sent: look for what is new at once.
+    private var newWanted = false
+    /// Background tasks that wait for the sync that was running when they started.
+    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var backgroundTime = UIBackgroundTaskIdentifier.invalid
+    /// How long a window of each feed's history is, learnt from how full the previous one was.
+    private var spans: [String: TimeInterval] = [:]
 
     private enum Key {
         static let lastSync = "lastSync"
@@ -63,9 +84,22 @@ final class AppModel: ObservableObject {
         UIApplication.shared.applicationState == .active ? 5000 : 500
     }
 
-    /// Requests under way at the same time while history is sent, so that reading the next part
-    /// from Health does not wait for the network, nor one request for the answer to another.
-    private static let uploads = 3
+    /// Parts of the history under way at the same time, each read from Health and then sent, so
+    /// that neither Health, nor turning samples into records, nor the network waits for the
+    /// others. Fewer in the background, where iOS allows less memory.
+    private var lanes: Int {
+        UIApplication.shared.applicationState == .active ? 6 : 2
+    }
+    /// About how many records one part of the history holds. Parts are windows of time, sized
+    /// from how dense the previous window was; a window that turns out fuller is read in pages
+    /// of this size and sent in requests of chunkSize.
+    private static let partSize = 5000
+    /// New data first: while the history is sent, a request from Health to look for new data
+    /// waits at most this long.
+    private static let newDataPatience: TimeInterval = 60
+    /// The history counts as recent once every kind is on the server this far back. From then
+    /// on the app says it is up to date, and sends the rest without asking anyone to wait.
+    static let recentHistory: TimeInterval = 14 * 86400
     /// Kinds of data that are asked for at the same time when looking for what is new.
     private static let readers = 4
 
@@ -81,6 +115,44 @@ final class AppModel: ObservableObject {
         guard connection != nil else { return }
         Task { await sync(.appOpen) }
     }
+
+    #if DEBUG
+    /// Shows one state of the screen without Health or a server, for screenshots in the Simulator:
+    /// launch with `-preview sending|adding|rest|unfinished|done`. Nothing is stored, and no sync runs.
+    private(set) var isPreview = false
+
+    func preview(_ state: String) {
+        isPreview = true
+        connection = Connection(server: URL(string: "https://olna.example")!, token: "preview")
+        hasSentData = true
+        lastSync = Date()
+        problem = nil
+        let september = Calendar.current.date(byAdding: .month, value: -15, to: Date())
+        switch state {
+        case "sending":
+            isSyncing = true
+            isSendingHistory = true
+            history = 0.4
+            historyReach = Date().addingTimeInterval(-3 * 86400)
+            sent = 31_034
+        case "adding":
+            isSyncing = true
+            isSendingHistory = true
+            history = 0.99
+            historyReach = september
+            sent = 31_034
+        case "rest":
+            history = 0.99
+            historyReach = september
+        case "unfinished":
+            history = 0.4
+            historyReach = Date().addingTimeInterval(-3 * 86400)
+        default:
+            history = 1
+            historyReach = nil
+        }
+    }
+    #endif
 
     // MARK: Pairing
 
@@ -144,7 +216,29 @@ final class AppModel: ObservableObject {
     private var historyRemains: Bool { history < 1 }
 
     private func measureHistory() {
-        history = Double(Feed.all.filter { defaults.bool(forKey: Key.done + $0.name) }.count) / Double(Feed.all.count)
+        let open = Feed.all.filter { !defaults.bool(forKey: Key.done + $0.name) }
+        history = Double(Feed.all.count - open.count) / Double(Feed.all.count)
+        let now = Date()
+        historyReach = open.isEmpty ? nil : open.map { (defaults.object(forKey: Key.cursor + $0.name) as? Date) ?? now }.max()
+    }
+
+    /// Every kind of data is on the server for at least the last two weeks, or completely: enough
+    /// for a briefing and its usual ranges. The rest is history that can follow quietly.
+    var hasRecentHistory: Bool {
+        guard let reach = historyReach else { return history == 1 }
+        return reach <= Date().addingTimeInterval(-AppModel.recentHistory)
+    }
+
+    /// Sync now, pressed by the person. While the history is being sent the running sync first
+    /// looks for what is new, then carries on.
+    func syncNow() async {
+        if isSyncing {
+            guard !isCheckingNew else { return }
+            requestedWhileBusy = true
+            newWanted = true
+            return
+        }
+        await sync(.appOpen)
     }
 
     /// Sends everything that is new since the last sync, then carries on with the history when
@@ -152,16 +246,33 @@ final class AppModel: ObservableObject {
     /// time, and calls that arrive while it runs are folded into one extra pass.
     func sync(_ cause: SyncCause = .appOpen) async {
         guard connection != nil else { return }
+        #if DEBUG
+        if isPreview { return }
+        #endif
         if isSyncing {
-            requestedWhileBusy = true
+            fold(cause)
+            // A background task is over when this function returns: it waits for the sync that
+            // does its work. Health must hear back at once, and the rest has nothing to wait for.
+            if cause == .backgroundProcessing || cause == .backgroundRefresh {
+                await waitForSync(cause)
+            }
             return
         }
 
         isSyncing = true
+        currentCause = cause
+        historyDecided = false
+        historyAllowed = false
         beginBackgroundTime()
         defer {
             isSyncing = false
+            isCheckingNew = false
+            isSendingHistory = false
+            newWanted = false
             endBackgroundTime()
+            let waiters = waiting.values
+            waiting = [:]
+            for waiter in waiters { waiter.resume() }
         }
 
         do {
@@ -171,7 +282,7 @@ final class AppModel: ObservableObject {
             return
         }
         // From here on iOS wakes the app when Health receives new data.
-        await health.observe { [weak self] in
+        health.observe { [weak self] in
             await self?.sync(.observer)
         }
 
@@ -179,12 +290,13 @@ final class AppModel: ObservableObject {
             // Read again for every pass: the person may have paired with another server since.
             guard let connection else { return }
             requestedWhileBusy = false
+            newWanted = false
+            historyDecided = false
+            historyAllowed = false
             do {
-                try await sendEverythingNew(over: connection, cause: cause)
+                try await sendEverythingNew(over: connection)
                 problem = nil
                 serverBack()
-                lastSync = Date()
-                defaults.set(lastSync, forKey: Key.lastSync)
             } catch HaleError.revoked {
                 // Only the token that was refused is given up. A sync that was still running
                 // with the token of an earlier pairing must not undo the new one.
@@ -222,9 +334,42 @@ final class AppModel: ObservableObject {
 
         // Health has its answer by the time this runs. With the app open there is no reason
         // to leave the history for later.
-        if cause == .observer, historyRemains, mayContinueHistory(.appOpen) {
+        if currentCause == .observer, historyRemains, mayContinueHistory(.appOpen) {
             Task { await self.sync(.appOpen) }
         }
+    }
+
+    /// A request for a sync while one runs. The running pass reads everything that is new, so
+    /// opening the app, unlocking it or the network coming back ask for nothing it does not do,
+    /// unless they allow it to send the history and it does not. Only Health saying that it has
+    /// new data needs another look, which may have been passed already.
+    private func fold(_ cause: SyncCause) {
+        if cause == .observer {
+            requestedWhileBusy = true
+            return
+        }
+        guard mayContinueHistory(cause), !(historyDecided && historyAllowed) else { return }
+        if !mayContinueHistory(currentCause) { currentCause = cause }
+        // Decided against it already: one more pass, which sends it.
+        if historyDecided { requestedWhileBusy = true }
+    }
+
+    /// Returns once the running sync is over, or once the task waiting for it is cancelled
+    /// because iOS wants its time back. The history it asked for then stops as well.
+    private func waitForSync(_ cause: SyncCause) async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled { continuation.resume() } else { waiting[id] = continuation }
+            }
+        } onCancel: {
+            Task { @MainActor in self.letGo(id, cause) }
+        }
+    }
+
+    private func letGo(_ id: UUID, _ cause: SyncCause) {
+        if cause == .backgroundProcessing, currentCause == .backgroundProcessing { currentCause = .observer }
+        waiting.removeValue(forKey: id)?.resume()
     }
 
     /// The server could not be reached. Tries again after a pause, at most retryPauses.count
@@ -287,11 +432,13 @@ final class AppModel: ObservableObject {
         backgroundTime = .invalid
     }
 
-    private func sendEverythingNew(over connection: Connection, cause: SyncCause) async throws {
+    private func sendEverythingNew(over connection: Connection) async throws {
+        let cause = currentCause
         let session = UUID().uuidString
         let live = Delivery(historical: false, cause: cause, session: session)
-        let historical = Delivery(historical: true, cause: cause, session: session)
 
+        isCheckingNew = true
+        newCheckedAt = Date()
         // Additive kinds (steps, energy, distance): hourly totals, re-sent for the last few days
         // because an Apple Watch can deliver its data to the phone hours after the fact.
         let now = Date()
@@ -323,7 +470,18 @@ final class AppModel: ObservableObject {
             }
         }
 
-        try await sendHistory(over: connection, as: historical, cause: cause)
+        // What is new is on the server: the app is up to date from here, whatever history follows.
+        guard self.connection == connection else { throw Superseded() }
+        lastSync = Date()
+        defaults.set(lastSync, forKey: Key.lastSync)
+        problem = nil
+        serverBack()
+        measureHistory()
+        isCheckingNew = false
+
+        // A request that came in meanwhile may allow the history where this pass did not.
+        let historical = Delivery(historical: true, cause: currentCause, session: session)
+        try await sendHistory(over: connection, as: historical)
     }
 
     /// Does something for every item, a few at a time, and returns what came out in the order in
@@ -345,111 +503,182 @@ final class AppModel: ObservableObject {
 
     // MARK: History
 
-    /// How far one feed's history has been read, which runs ahead of how far it has been stored.
+    /// One feed's history: windows of time, newest first, several read and sent at once. Progress
+    /// is the start of the oldest window that is stored with every newer one: a window can arrive
+    /// before one that was started before it, and then does not count yet.
     @MainActor
     private final class Place {
-        /// Where the next part starts.
-        var cursor: Date?
-        private var parts: [(id: Int, cursor: Date?, isLast: Bool, isStored: Bool)] = []
-        private var count = 0
-
-        init(cursor: Date?) { self.cursor = cursor }
-
-        /// Notes a part that was read and is about to be sent.
-        func add(isLast: Bool) -> Int {
-            count += 1
-            parts.append((count, cursor, isLast, false))
-            return count
+        enum State {
+            /// The anchor of this moment, or the newest sample, is still to be found.
+            case unprepared, preparing
+            case ready
+            /// Every window there is has been started.
+            case started
         }
 
-        /// The server has this part. Returns how far everything is stored without a gap: a part
-        /// can arrive before the one that was read before it, and then does not count yet.
-        func stored(_ id: Int) -> (cursor: Date?, isDone: Bool)? {
+        var state: State
+        /// Where the next window ends. Nil before the first one: that one has no end, so that a
+        /// sample dated in the future is not left out.
+        var cursor: Date?
+        /// Where the newest sample ends: the first window reaches back from there.
+        var top: Date?
+        /// How long the next window is.
+        var span: TimeInterval
+        /// Hourly totals come in windows of a fixed number of days.
+        let isFixed: Bool
+        private var parts: [(id: Int, start: Date, isLast: Bool?, isStored: Bool)] = []
+        private var count = 0
+
+        static let shortest: TimeInterval = 3600
+        static let longest: TimeInterval = 2 * 365 * 86400
+
+        init(state: State, cursor: Date?, span: TimeInterval, isFixed: Bool) {
+            self.state = state
+            self.cursor = cursor
+            self.span = span
+            self.isFixed = isFixed
+        }
+
+        /// Starts the next older window.
+        func next() -> (id: Int, start: Date, end: Date?, span: TimeInterval) {
+            let end = cursor
+            let start = (end ?? top ?? Date()).addingTimeInterval(-span)
+            cursor = start
+            count += 1
+            parts.append((count, start, nil, false))
+            return (count, start, end, span)
+        }
+
+        /// A window was read. The next ones are sized so that they hold about `target` records.
+        func read(_ id: Int, found: Int, isLast: Bool, length: TimeInterval, target: Int) {
+            if let index = parts.firstIndex(where: { $0.id == id }) { parts[index].isLast = isLast }
+            if isLast { state = .started }
+            guard !isFixed else { return }
+            let ideal = found == 0 ? span * 4 : length * Double(target) / Double(found)
+            span = min(max(ideal, span / 4, Place.shortest), span * 4, Place.longest)
+        }
+
+        /// The server has this window. Returns how far everything is stored without a gap.
+        func stored(_ id: Int) -> (cursor: Date, isDone: Bool)? {
             guard let index = parts.firstIndex(where: { $0.id == id }) else { return nil }
             parts[index].isStored = true
-            var reached: (cursor: Date?, isDone: Bool)?
+            var reached: (cursor: Date, isDone: Bool)?
             while let first = parts.first, first.isStored {
-                reached = (first.cursor, first.isLast)
                 parts.removeFirst()
+                reached = (first.start, first.isLast == true)
+                // Windows older than the last one hold nothing.
+                if first.isLast == true {
+                    parts.removeAll()
+                    break
+                }
             }
             return reached
         }
     }
 
-    /// The newest part of every kind first, one part per kind in turn, so that the last weeks of
-    /// everything are on the server long before the first year of anything. Parts are read one
-    /// after the other and sent a few at a time. Progress is remembered once the server has a
-    /// part and all newer ones of its kind, so a sync that is interrupted resumes where it
-    /// stopped, and nothing is skipped.
-    private func sendHistory(over connection: Connection, as delivery: Delivery, cause: SyncCause) async throws {
+    /// The newest window of every kind first, one window per kind in turn, so that the last weeks
+    /// of everything are on the server long before the first year of anything. A few windows are
+    /// read and sent at the same time. Progress is remembered once the server has a window and all
+    /// newer ones of its kind, so a sync that is interrupted resumes where it stopped, and nothing
+    /// is skipped. Something new in Health interrupts it after a while: new data goes first.
+    private func sendHistory(over connection: Connection, as delivery: Delivery) async throws {
         var open = Feed.all.filter { !defaults.bool(forKey: Key.done + $0.name) }
-        guard !open.isEmpty, mayContinueHistory(cause) else { return }
+        historyDecided = true
+        historyAllowed = !open.isEmpty && mayContinueHistory(currentCause)
+        guard historyAllowed else { return }
 
         // A phone that locks itself halfway stops the sync: iOS suspends the app, and Health
         // cannot be read. This only holds while the app is on the screen.
         UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = false }
+        isSendingHistory = true
+        defer {
+            UIApplication.shared.isIdleTimerDisabled = false
+            isSendingHistory = false
+        }
 
         var places: [String: Place] = [:]
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            var sending = 0
-            // When something new came up the caller starts over, and new data goes before old.
-            while !open.isEmpty, !requestedWhileBusy, mayContinueHistory(cause) {
-                try Task.checkCancellation()
-                let feed = open.removeFirst()
-                let place = places[feed.name] ?? Place(cursor: defaults.object(forKey: Key.cursor + feed.name) as? Date)
-                places[feed.name] = place
+        func place(_ feed: Feed) -> Place {
+            if let known = places[feed.name] { return known }
+            let cursor = defaults.object(forKey: Key.cursor + feed.name) as? Date
+            let made: Place
+            if case .totals = feed {
+                // An hour is one record, so this many days fill one part. The cursor is set with
+                // the first totals, above. Without one there is nothing to go on.
+                made = Place(state: cursor == nil ? .started : .ready, cursor: cursor, span: Double(AppModel.partSize / 24) * 86400, isFixed: true)
+                if cursor == nil {
+                    defaults.set(true, forKey: Key.done + feed.name)
+                    measureHistory()
+                }
+            } else {
+                let prepared = defaults.bool(forKey: Key.caughtUp + feed.name) && cursor != nil
+                made = Place(state: prepared ? .ready : .unprepared, cursor: cursor, span: spans[feed.name] ?? 86400, isFixed: false)
+            }
+            places[feed.name] = made
+            return made
+        }
+        var turn = 0
 
-                let (batch, hasMore) = try await readOlder(feed, from: place, over: connection)
-                if hasMore { open.append(feed) }
-                let part = place.add(isLast: !hasMore)
-                if batch.count == 0 {
-                    try store(part, of: feed, at: place, over: connection)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            var running = 0
+            while true {
+                try Task.checkCancellation()
+                if running >= lanes {
+                    try await group.next()
+                    running -= 1
                     continue
                 }
-                if sending >= AppModel.uploads {
+                guard self.connection == connection else { throw Superseded() }
+                // New data goes before old: Sync now at once, Health after a while.
+                let newDataWaits = requestedWhileBusy && (newWanted || Date().timeIntervalSince(newCheckedAt) >= AppModel.newDataPatience)
+                if newDataWaits || !mayContinueHistory(currentCause) { break }
+                open.removeAll { defaults.bool(forKey: Key.done + $0.name) }
+
+                // The next kind in turn that has something to start.
+                var picked: (Feed, Place)?
+                for step in 0..<open.count {
+                    let feed = open[(turn + step) % open.count]
+                    let candidate = place(feed)
+                    if candidate.state == .unprepared || candidate.state == .ready {
+                        picked = (feed, candidate)
+                        turn = (turn + step + 1) % max(open.count, 1)
+                        break
+                    }
+                }
+                guard let (feed, place) = picked else {
+                    // Everything there is has been started: wait for what is under way.
+                    if running == 0 { break }
                     try await group.next()
-                    sending -= 1
+                    running -= 1
+                    continue
                 }
-                sending += 1
-                group.addTask {
-                    try await self.send(batch, over: connection, as: delivery)
-                    try await self.store(part, of: feed, at: place, over: connection)
+                running += 1
+
+                if place.state == .unprepared {
+                    place.state = .preparing
+                    group.addTask { try await self.prepare(feed, at: place, over: connection) }
+                    continue
                 }
+                let window = place.next()
+                group.addTask { try await self.sendWindow(window, of: feed, at: place, over: connection, as: delivery) }
             }
             try await group.waitForAll()
         }
     }
 
-    /// Remembers that the server has a part.
-    private func store(_ part: Int, of feed: Feed, at place: Place, over connection: Connection) throws {
+    /// Reads one window, sends it, and remembers that the server has it.
+    private func sendWindow(_ window: (id: Int, start: Date, end: Date?, span: TimeInterval), of feed: Feed, at place: Place, over connection: Connection, as delivery: Delivery) async throws {
+        let (batch, hasMore) = try await read(feed, from: window.start, to: window.end)
         guard self.connection == connection else { throw Superseded() }
-        guard let reached = place.stored(part) else { return }
-        if let cursor = reached.cursor { defaults.set(cursor, forKey: Key.cursor + feed.name) }
-        if reached.isDone {
-            defaults.set(true, forKey: Key.done + feed.name)
-            measureHistory()
-        }
+        place.read(window.id, found: batch.count, isLast: !hasMore, length: window.span, target: AppModel.partSize)
+        if !place.isFixed { spans[feed.name] = place.span }
+        try await send(batch, over: connection, as: delivery)
+        try store(window.id, of: feed, at: place, over: connection)
     }
 
-    /// Reads the next older part of one feed and moves its place. The second value is false once
-    /// the feed has been read to its beginning.
-    private func readOlder(_ feed: Feed, from place: Place, over connection: Connection) async throws -> (Batch, Bool) {
-        let size = chunkSize
-
-        if case .totals(let metric) = feed {
-            // An hour is one record, so this many days fill one request.
-            // The cursor is set with the first totals, above. Without one there is nothing to go on.
-            guard let end = place.cursor else { return (Batch(), false) }
-            let start = end.addingTimeInterval(-Double(size / 24) * 86400)
-            let totals = try await health.hourlyTotals(metric, from: start, to: end)
-            let hasMore = try await health.hasSamples(of: metric, before: start)
-            place.cursor = start
-            return (Batch(samples: totals), hasMore)
-        }
-
-        // First the anchor of this moment, so that whatever changes while the history is on its
-        // way is picked up as new data. Health only gives it at the end of all there is.
+    /// Finds where a feed's history starts: first the anchor of this moment, so that whatever
+    /// changes while the history is on its way is picked up as new data (Health only gives it at
+    /// the end of all there is), then the newest sample, which the first window reaches back from.
+    private func prepare(_ feed: Feed, at place: Place, over connection: Connection) async throws {
         if !defaults.bool(forKey: Key.caughtUp + feed.name) {
             var anchor = loadAnchor(feed.name)
             if anchor == nil { anchor = try await health.recentAnchor(feed) }
@@ -465,10 +694,49 @@ final class AppModel: ObservableObject {
             }
             defaults.set(true, forKey: Key.caughtUp + feed.name)
         }
+        if place.cursor == nil {
+            let newest = try await health.newestEnd(feed)
+            guard self.connection == connection else { throw Superseded() }
+            guard let newest else {
+                // Nothing of this kind in Health: its history is complete.
+                place.state = .started
+                defaults.set(true, forKey: Key.done + feed.name)
+                measureHistory()
+                return
+            }
+            place.top = newest
+        }
+        place.state = .ready
+    }
 
-        let page = try await health.history(feed, endingBy: place.cursor, limit: size)
-        if let oldest = page.oldest { place.cursor = oldest }
-        return (page.batch, page.hasMore)
+    /// Reads one window of a feed's history: what ended after `start` and at or before `end`
+    /// (no end: up to now and beyond). The second value is false once Health holds nothing older.
+    private func read(_ feed: Feed, from start: Date, to end: Date?) async throws -> (Batch, Bool) {
+        if case .totals(let metric) = feed {
+            let totals = try await health.hourlyTotals(metric, from: start, to: end ?? Date())
+            // A sample that straddles the start has a share in the hour before it: that counts.
+            return (Batch(samples: totals), try await health.hasSamples(of: metric.type, before: start, options: []))
+        }
+        var batch = Batch()
+        var cursor = end
+        // A window that turns out fuller than expected is read in pages, newest first.
+        while true {
+            try Task.checkCancellation()
+            let page = try await health.history(feed, endingBy: cursor, from: start, limit: AppModel.partSize)
+            batch.append(page.batch)
+            guard page.hasMore, let oldest = page.oldest else { break }
+            cursor = oldest
+        }
+        return (batch, try await health.hasSamples(of: feed.sampleType, before: start))
+    }
+
+    /// Remembers that the server has a window.
+    private func store(_ part: Int, of feed: Feed, at place: Place, over connection: Connection) throws {
+        guard self.connection == connection else { throw Superseded() }
+        guard let reached = place.stored(part) else { return }
+        defaults.set(reached.cursor, forKey: Key.cursor + feed.name)
+        if reached.isDone { defaults.set(true, forKey: Key.done + feed.name) }
+        measureHistory()
     }
 
     /// Sends a batch in requests of at most one chunk. Returns once the server has stored it all.
