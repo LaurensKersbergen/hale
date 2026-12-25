@@ -14,6 +14,10 @@
 
 const REPO = 'https://github.com/LaurensKersbergen/hale/tree/main/integrations';
 
+// The line for a chat app's instructions. The last sentence keeps it from calling Olna in
+// every chat. The same text is in integrations/chat-apps.md.
+export const LINE = "My health data is in Olna, connected as a connector. At the start of any conversation about my health, sleep, training, food or energy, call Olna's get_longevity_briefing and get_profile before you answer, and give advice the way my profile asks. Use Olna's other tools when you need detail or a trend. Don't call Olna for anything else.";
+
 export const ALWAYS_ON = {
   'claude-code': {
     name: 'Claude Code',

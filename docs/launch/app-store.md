@@ -109,11 +109,11 @@ The app needs a server to pair with. We run one for review.
 3. Choose Pair iPhone. A QR code and an 8-character code appear. A code works once and for 10 minutes. Choose Pair iPhone again for a fresh one.
 4. On the iPhone, open Olna and tap "Scan pairing code". Or tap "Enter the code by hand" and type the server address and the code shown on the page.
 5. Allow access in the Health permission sheet.
-6. The app shows "Sending your history" and then "Up to date". The web page on the computer now shows the data.
+6. The app shows "Sending your history" and then "All set". From then on it says "Up to date". The web page on the computer now shows the data.
 
-If the review device has no Health data, the app shows "Health shared no data". To see a sync, add a value by hand in the Health app (Browse › Activity › Steps › Add Data), then tap "Sync now" in Olna.
+If the review device has no Health data, the app shows "No health data yet". To see a sync, add a value by hand in the Health app (Browse › Activity › Steps › Add Data), then tap "Sync now" in Olna.
 
-To end: tap Disconnect in the app. The app tells the server and deletes its key from the Keychain.
+To end: open the menu (•••) at the top right and tap Disconnect. The privacy statement and the link to remove the account and data are in the same menu. The app tells the server and deletes its key from the Keychain.
 
 PERMISSIONS
 • Health (read): the core function, see above.
@@ -182,7 +182,7 @@ These are the remaining categories to check:
 | Purpose strings are required and must describe the use clearly and completely. | Guideline 5.1.1(ii); the HealthKit page above | `NSHealthShareUsageDescription` in `ios/project.yml` says what is read, where it goes and why. No update string, because the app does not write. |
 | Information from HealthKit may not go to a third party without the person's express permission. Even with permission, only to a third party that also provides a health or fitness service to that person. | The HealthKit page above | The app sends to one server. On the hosted service that is the developer's own server. **Open point:** from that server the person can give an AI agent read access. The person sets that up, per agent, and can end it. Whether Apple reads a general AI assistant as "a health or fitness service to the user" is not something these pages answer. Say plainly in the review notes what happens, as above. |
 | HealthKit data may not be sold to advertising platforms, data brokers or information resellers. | The HealthKit page above | Not done. `docs/privacy.md` says so. |
-| A privacy policy is required, linked in App Store Connect and inside the app. It must say what is collected, how it is used, how long it is kept, and how to revoke consent or ask for deletion. | Guideline 5.1.1(i); the HealthKit page above | `docs/privacy.md` covers the content, and the server shows it at `/privacy`. The app links to it from its main screen once it is paired (`ios/Hale/RootView.swift`). Before pairing the app knows no server, so the first screen says in words where the statement is. |
+| A privacy policy is required, linked in App Store Connect and inside the app. It must say what is collected, how it is used, how long it is kept, and how to revoke consent or ask for deletion. | Guideline 5.1.1(i); the HealthKit page above | `docs/privacy.md` covers the content, and the server shows it at `/privacy`. The app links to it from its main screen once it is paired (`ios/Hale/RootView.swift`). Before pairing the app knows no server, so *What is sent* on the first screen says in words where the statement is. |
 | Ask only for data the core function needs. | Guideline 5.1.1(iii) | The app asks for about 120 types. The reason is that the product is a full personal archive, and the person chooses per type. A reviewer may ask. The review notes explain it. |
 | An app that supports account creation must offer account deletion in the app. A link straight to a web page where the person can finish it is allowed. | Guideline 5.1.1(v); <https://developer.apple.com/support/offering-account-deletion-in-your-app/> | The app creates no account. The main screen of the paired app links to the settings page of the server (*Remove account and data*), where *Remove my account* is. The link was not tried on an iPhone. |
 | Give App Review full access: a demo account, a working back end, and a sample QR code where one is needed. | Guideline 2.1 and "Before You Submit" | See the review notes. Pairing codes last ten minutes, so the reviewer makes one with the review account. |

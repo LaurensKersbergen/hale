@@ -112,18 +112,6 @@ struct Metric: Sendable {
 
     var type: HKQuantityType { HKQuantityType(identifier) }
 
-    /// For the screen: "HKQuantityTypeIdentifierStepCount" becomes "step count".
-    var title: String {
-        var words = ""
-        var previous: Character = " "
-        for letter in identifier.rawValue.dropFirst("HKQuantityTypeIdentifier".count) {
-            if letter.isUppercase, previous.isLowercase { words.append(" ") }
-            words.append(letter)
-            previous = letter
-        }
-        return words.lowercased()
-    }
-
     private static func raw(_ identifier: HKQuantityTypeIdentifier, _ unit: HKUnit, _ label: String, scale: Double = 1) -> Metric {
         Metric(identifier: identifier, unit: unit, unitLabel: label, scale: scale)
     }
@@ -403,17 +391,6 @@ enum Feed: Sendable {
         }
     }
 
-    var title: String {
-        switch self {
-        case .totals(let metric), .samples(let metric): return metric.title
-        case .sleep: return "sleep"
-        case .mindful: return "mindful minutes"
-        case .workouts: return "workouts"
-        case .meals: return "meals"
-        case .cycle(let kind): return Cycle.name(kind).replacingOccurrences(of: "_", with: " ")
-        }
-    }
-
     var sampleType: HKSampleType {
         switch self {
         case .totals(let metric), .samples(let metric): return metric.type
@@ -503,7 +480,7 @@ actor HealthReader {
     nonisolated var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
     func authorize() async throws {
-        guard isAvailable else { throw HaleError.message("Apple Health is not available on this device.") }
+        guard isAvailable else { throw HaleError.message("Apple Health is not available on this device. Use Olna on an iPhone with the Health app.") }
         try await store.requestAuthorization(toShare: [], read: Set(Feed.all.compactMap { $0.readType }))
     }
 

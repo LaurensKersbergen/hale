@@ -91,6 +91,16 @@ export function turnOff(db, auth, grantId) {
   return true;
 }
 
+// After the person changed what an agent may read: its key follows, so what they took away is
+// gone there too. With nothing left of the context the key has no use, and it ends.
+export function follow(db, auth, agent) {
+  const now = read(db)[agent.id];
+  if (now?.how !== 'key') return;
+  const areas = CONTEXT_AREAS.filter((area) => agent.areas == null || agent.areas.includes(area));
+  if (areas.length === 0) turnOff(db, auth, agent.id);
+  else auth.limitToken(now.token, { areas });
+}
+
 // Turns it on. With how 'key' the answer holds the key, this one time. The key reads what the
 // context is made of and the agent may read, and nothing else: the agent's own sign-in is for
 // the rest.
@@ -102,7 +112,7 @@ export function turnOn(db, auth, agent, how) {
   let made = null;
   if (how === 'key') {
     const areas = CONTEXT_AREAS.filter((area) => agent.areas == null || agent.areas.includes(area));
-    if (areas.length === 0) throw new RangeError(`${agent.name} may read neither your briefing nor your profile, so there is nothing to give it at the start of a chat. Allow one of them under Access first.`);
+    if (areas.length === 0) throw new RangeError(`${agent.name} may read neither your briefing nor your profile, so there is nothing to give it at the start of a chat. Allow one of them under What it can read first.`);
     made = auth.createToken(`${agent.name.slice(0, 28)} · always on`, 'read', { areas });
     map[agent.id] = { how, token: made.id, by: 'person', at: new Date().toISOString() };
   } else {

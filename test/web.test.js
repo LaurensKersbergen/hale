@@ -15,7 +15,8 @@ import { demoPayload } from '../scripts/demo.js';
 import { getMemory, remember } from '../src/memory.js';
 
 // These tests drive the real page in a real browser. A machine without Playwright or Chrome
-// skips them, so `npm test` still passes there; the reason is printed.
+// skips them, so `npm test` still passes there; the reason is printed. With BROWSER_REQUIRED set,
+// as in CI, a missing browser is a failure: otherwise nobody would notice that nothing ran.
 const KEY = 'web-test-owner-key-0123456789';
 let skip = null;
 let chromium = null;
@@ -36,6 +37,7 @@ if (!skip) {
     skip = `No browser could be started: ${String(err.message).split('\n')[0]}`;
   }
 }
+if (skip && process.env.BROWSER_REQUIRED) throw new Error(skip);
 
 async function boot() {
   const db = openDb(':memory:');
@@ -1403,7 +1405,8 @@ test('an open page asks what changed, and loads again only when something did', 
     await page.waitForTimeout(150);
     return [...asked].sort();
   };
-  const everything = ['/api/briefing', '/api/changes', '/api/health', '/api/me', '/api/metrics', '/api/status', '/api/workouts'];
+  // The readings twice: the values Olna works out, and the days only a provider has one for.
+  const everything = ['/api/briefing', '/api/changes', '/api/health', '/api/me', '/api/readings', '/api/readings', '/api/status', '/api/workouts'];
 
   assert.deepEqual(await during(20_000), everything, 'the first look has nothing to compare with');
   assert.deepEqual(await during(20_000), ['/api/changes']);

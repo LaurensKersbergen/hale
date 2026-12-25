@@ -621,12 +621,13 @@ function openAgents() {
       };
 
       // By hand, for an app that cannot run the setup: the text, where it goes, and your word.
-      const paste = () => page(`Paste it in ${app.name}`, 'Open this in the app, paste the text and save.', untried, {
+      const paste = () => page(`Paste it in ${app.name}`, 'Open this in the app, paste the text and save.', null, {
         picture: pathPicture(app),
         back: () => showText(),
         actions: [
           change(blockButton('I pasted it', 'always-on-pasted'), { on: true, how: 'line' }, () => finished(`Start a new chat and ask: ${TEST_PROMPT}`)),
           copyButton(text, { label: 'Copy again', cls: 'btn btn-quiet btn-block' }),
+          untried,
         ],
       });
       const showText = (why) => {
