@@ -17,7 +17,8 @@ const numbered = (parts) => parts.filter(Boolean);
 //   tools    the names of the tools the caller may call, or null for every tool (the page for
 //            anyone): a step names only what the agent can do, and says what to do otherwise
 //   baseUrl  the address of this server, for the MCP address and the links; null leaves them out
-export function setupGuide({ tools = null, baseUrl = null } = {}) {
+//   dailyBy  the other agent that runs the daily check already, by name; null when there is none
+export function setupGuide({ tools = null, baseUrl = null, dailyBy = null } = {}) {
   const has = (name) => tools == null || tools.includes(name);
   const version = SETUP_VERSION;
   const where = WHERE.map((w) => `- **${w.app}:** ${w.paste ?? `${w.memory} Follow "An app without a box for instructions" below.`}`).join('\n');
@@ -85,7 +86,9 @@ ${has('set_targets') ? 'Then set them with `set_targets`.' : 'Then tell them whe
 
 *Full setup only, and only if your app can run something on a schedule.* If it cannot, skip this step without mentioning it.
 
-Propose one specific plan and get a clear yes for it. Agreeing to setup is not agreeing to be messaged every day.
+${dailyBy ? `**Don't offer it now: ${dailyBy} already runs a daily check for this user,** and two would message them about the same thing. Say so in the wrap-up. ${has('complete_setup') ? 'Only when the user asks you to take it over, do the rest of this step; Olna then tells the other one to stay quiet.' : 'When the user wants it from you instead, they turn it off there first.'}
+
+` : ''}Propose one specific plan and get a clear yes for it. Agreeing to setup is not agreeing to be messaged every day.
 
 > Last thing: I can look at your Olna data once a day and message you only when something is worth your attention, such as a night well outside your usual range or a target you are about to miss. At most one short message a day, and nothing on a normal day. I won't bring up meals or your cycle, and I won't change anything. Shall I, every day at [time, their time zone]?
 

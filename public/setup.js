@@ -54,7 +54,7 @@ export const DAILY_NAME = 'Daily Olna check';
 export function dailyInstructions(version = SETUP_VERSION) {
   return [
     `Call Olna's get_longevity_briefing and get_profile, with instructions_version=${version}.`,
-    'Message me only when something is worth my attention today: a reading outside my usual range, a target I am about to miss this week, a best or a streak, or data that stopped arriving. One short message at most: the number with its unit, what it means for me, and one thing to do, said the way my profile asks. When nothing stands out, send nothing.',
+    'Message me only when something is worth my attention today: a reading outside my usual range, a target I am about to miss this week, a best or a streak, or data that stopped arriving. One short message at most: the number with its unit, what it means for me, and one thing to do, said the way my profile asks. When nothing stands out, send nothing. When the briefing says another agent sends the daily check, send nothing either: once is enough.',
     "Don't repeat what you told me before unless it changed. Never bring up meals, my cycle or pregnancy unless I asked you to follow them. Don't save my health data anywhere but Olna, and don't change my targets or settings.",
     'Once a week, call Olna\'s get_setup_guide with guide "updates". If there is a newer version, tell me what changed and ask before you change any instructions.',
     'Claim only what Olna returned. If Olna cannot be reached, say so once and try again the next day.',

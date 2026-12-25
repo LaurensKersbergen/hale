@@ -672,7 +672,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       const later = (steps) => startJob('count active minutes again', steps, { owner: who.user?.id ?? null, db });
       // What an agent that signed in says about its own setup is kept by its id (always-on.js).
       const agentId = who.token?.grant ?? null;
-      const setup = agentId == null ? null : { seen: (v) => versionSeen(db, agentId, v), done: (said) => agentSetUp(db, agentId, said) };
+      const setup = agentId == null ? null : { id: agentId, seen: (v) => versionSeen(db, agentId, v), done: (said) => agentSetUp(db, agentId, said) };
       const { status, body, stepUp } = answerMcp(db, message, req.headers, { version: VERSION, perm: permOf(who), onCall, writer: writerOf(who), stepUp: stepUpFor(req, who), later, setup });
       // The client is asked to sign in again with more (MCP authorization, step-up).
       if (stepUp) return send(res, 403, body, { 'WWW-Authenticate': oauth.insufficient(req, stepUp.scope, stepUp.message) });

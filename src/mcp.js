@@ -13,7 +13,8 @@ import { MAX_DAYS, requestedDay, today, workouts } from './query.js';
 import { eventsText, metricTypesText, pillarText, range, readingsText, sleepText, sourcesText, workoutsText } from './read.js';
 import { workoutStatsText, workoutsDetailed } from './workouts.js';
 import { GUIDES, setupGuide, updatesGuide } from './setup-guide.js';
-import { SETUP_VERSION, TEST_PROMPT } from '../public/setup.js';
+import { DAILY_NAME, SETUP_VERSION, TEST_PROMPT } from '../public/setup.js';
+import { dailyRunner } from './always-on.js';
 
 // Versions that begin with an initialize handshake, and the one that has none: there every
 // request carries its version and the client's capabilities in _meta.
@@ -508,24 +509,35 @@ const isPillarCall = (a) =>
   a.bucket == null && a.from == null && a.to == null && a.computed_by == null && (a.source == null || a.source === 'best') &&
   (a.metrics == null || (Array.isArray(a.metrics) && a.metrics.length > 0 && a.metrics.every((m) => DAILY_METRICS.includes(m))));
 
+// The agent that runs the daily check when that is another one than the caller, else null. Its
+// name is for a caller that may see what is connected.
+function otherDaily(db, perm, setup) {
+  const runner = dailyRunner(db);
+  if (!runner || runner.id === setup?.id) return null;
+  return mayRead(perm, 'sources') ? runner.name : 'another agent';
+}
+
 //   perm   what the caller may read: the profile and recall hold only that
-//   setup  { done({ version, where, daily }) } for an agent that signed in: where what it says
-//          about its own setup is kept (always-on.js)
+//   setup  { id, done({ version, where, daily }) } for an agent that signed in: where what it
+//          says about its own setup is kept (always-on.js)
 export function callTool(db, name, args = {}, { perm = EVERYTHING, setup = null } = {}) {
   if (name === 'get_setup_guide') {
     if (args.guide === 'updates') return updatesGuide({ holds: args.instructions_version });
-    return setupGuide({ tools: toolsFor(perm).map((t) => t.name) });
+    return setupGuide({ tools: toolsFor(perm).map((t) => t.name), dailyBy: otherDaily(db, perm, setup) });
   }
   if (name === 'complete_setup') {
     if (!setup?.done) return 'Noted, but nothing was recorded: only an agent that signed in to Olna is shown as always on. A key is turned on by the user in Olna, under Connections.';
+    const before = otherDaily(db, perm, setup);
     const kept = setup.done({ version: args.instructions_version, where: args.where, daily: args.daily_check });
     const newer = kept.version === SETUP_VERSION ? '' : ` The newest instructions are version ${SETUP_VERSION}: call get_setup_guide with guide "updates" to see what changed.`;
-    return `Recorded: you hold the Olna instructions, version ${kept.version}${kept.where ? `, in ${kept.where}` : ''}${kept.daily ? ', and you run the daily check' : ''}. Olna now shows the user that you are always on.${newer} Tell the user to try it in a new chat: "${TEST_PROMPT}"`;
+    return `Recorded: you hold the Olna instructions, version ${kept.version}${kept.where ? `, in ${kept.where}` : ''}${dailyRunner(db)?.id === setup.id ? `, and you run the daily check${before ? ` in place of ${before}, which Olna tells to stay quiet. The user can delete "${DAILY_NAME}" there` : ''}` : ''}. Olna now shows the user that you are always on.${newer} Tell the user to try it in a new chat: "${TEST_PROMPT}"`;
   }
   if (name === 'get_longevity_briefing') {
     const now = today(db);
     if (requestedDay(db, args.date, 'date') > now) throw new RangeError(`${args.date} has not happened yet: today is ${now} in the user's time zone. Leave date out for today.`);
-    return buildBriefing(db, { date: args.date }).text;
+    // Every scheduled check starts here, so this is where a second one hears that it is not needed.
+    const other = args.date == null || args.date === now ? otherDaily(db, perm, setup) : null;
+    return `${buildBriefing(db, { date: args.date }).text}${other ? `\n\nDaily check: ${other} sends it to the user. If you are running a scheduled check of your own now, send nothing: they would hear the same thing twice.` : ''}`;
   }
   if (name === 'get_profile') return profileText(db, { perm });
   if (name === 'recall') {
@@ -840,7 +852,7 @@ const PROMPT_ARGUMENT_MAX = 1000;
 export const promptsFor = (perm = EVERYTHING) => PROMPTS.filter((p) => PROMPT_AREAS[p.name].some((area) => mayRead(perm, area)));
 
 // What a prompt asks, after the context. Tools are named only when the caller may use them.
-function promptQuestion(name, perm, args) {
+function promptQuestion(name, perm, args, dailyBy) {
   const can = (tool) => mayUseTool(perm, tool);
   const advice = mayRead(perm, 'profile') ? ' Give advice the way my profile asks.' : '';
   if (name === 'health_check_in') {
@@ -858,7 +870,7 @@ function promptQuestion(name, perm, args) {
   const quoted = (text) => text.split('\n').map((l) => `> ${l}`).join('\n');
   // The same guide get_setup_guide returns, so a prompt and a message set up the same way.
   if (name === 'set_up_olna') {
-    return `Set up Olna with me. My Olna health context is above. Follow this guide, one step at a time, and wait for my answers.\n\n${setupGuide({ tools: [...listed] })}`;
+    return `Set up Olna with me. My Olna health context is above. Follow this guide, one step at a time, and wait for my answers.\n\n${setupGuide({ tools: [...listed], dailyBy })}`;
   }
   if (name === 'update_my_profile') {
     const told = args.what ? `\n\nWhat changed, in my words:\n${quoted(args.what)}` : '\n\nAsk me what changed.';
@@ -877,7 +889,7 @@ function promptQuestion(name, perm, args) {
 }
 
 // The result of prompts/get, or { error } with a message.
-function getPrompt(db, params, { perm = EVERYTHING, onCall = () => {} } = {}) {
+function getPrompt(db, params, { perm = EVERYTHING, onCall = () => {}, setup = null } = {}) {
   const prompt = PROMPTS.find((p) => p.name === params?.name);
   if (!prompt) {
     onCall({ what: typeof params?.name === 'string' && /^[a-z_]{1,64}$/.test(params.name) ? params.name : '?', area: null, summary: '', outcome: 'error', bytes: 0 });
@@ -899,7 +911,7 @@ function getPrompt(db, params, { perm = EVERYTHING, onCall = () => {} } = {}) {
     if (text) args[key] = text;
   }
   const context = buildContext(db, perm, { toolNames: toolsFor(perm).map((t) => t.name) }).text;
-  const question = promptQuestion(prompt.name, perm, args);
+  const question = promptQuestion(prompt.name, perm, args, otherDaily(db, perm, setup));
   onCall({ what: prompt.name, area, summary: '', outcome: 'ok', bytes: Buffer.byteLength(context) + Buffer.byteLength(question) });
   return {
     result: {
@@ -1041,7 +1053,7 @@ function answerStateless(db, msg, headers, version, who) {
 //   later   runs long work in slices (jobs.js): counting heart rate zones again after set_body
 // A StepUp becomes { status: 403, body, stepUp: { scope, message } }: app.js adds the
 // WWW-Authenticate challenge.
-//   setup   where an agent that signed in records its own setup: { seen(version), done(said) }
+//   setup   where an agent that signed in records its own setup: { id, seen(version), done(said) }
 export function answerMcp(db, body, headers = {}, { version = '', perm = EVERYTHING, onCall, writer = PERSON, stepUp = null, later = null, setup = null } = {}) {
   try {
     const inBody = body?.params?._meta?.[`${META}protocolVersion`];

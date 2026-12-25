@@ -75,6 +75,7 @@ test('the standing instructions fit the smallest box, carry their version, and s
   // The daily check: quiet unless there is something, never the sensitive things, never a change.
   const daily = dailyInstructions();
   assert.match(daily, /When nothing stands out, send nothing\./);
+  assert.match(daily, /another agent sends the daily check, send nothing either/);
   assert.match(daily, /One short message at most/);
   assert.match(daily, /Never bring up meals, my cycle or pregnancy unless I asked/);
   assert.match(daily, /ask before you change any instructions/);
@@ -204,6 +205,54 @@ test('the version an agent sends with its calls shows who holds older instructio
   assert.equal((await old.tool('get_profile', { instructions_version: '<script>' })).isError, false);
   assert.equal((await app.agent('Grok')).setup.version, SETUP_VERSION);
   assert.match((await old.tool('get_setup_guide', { guide: 'everything' })).text, /guide must be one of setup, updates/);
+});
+
+test('one agent runs the daily check: a second one is not offered it, and after taking it over the first is told to stay quiet', async (t) => {
+  const app = await boot();
+  t.after(app.close);
+  const quiet = /Daily check: (.+) sends it to the user\. If you are running a scheduled check of your own now, send nothing/;
+  const briefing = async (agent, args = {}) => (await agent.tool('get_longevity_briefing', args)).text;
+  const daily = async () => (await app.owner('/api/status')).json.agents.filter((a) => a.setup?.daily).map((a) => a.name);
+  const done = (agent, daily_check) => agent.tool('complete_setup', { instructions_version: SETUP_VERSION, daily_check });
+
+  const chat = await app.connect('ChatGPT');
+  const grok = await app.connect('Grok');
+  assert.doesNotMatch((await chat.tool('get_setup_guide')).text, /Don't offer it now/);
+  assert.match((await done(chat, true)).text, /and you run the daily check\. Olna now/);
+  assert.deepEqual(await daily(), ['ChatGPT']);
+
+  // The second agent hears who has it: in the guide, the prompt and the briefing. The first does not.
+  assert.match((await grok.tool('get_setup_guide')).text, /Don't offer it now: ChatGPT already runs a daily check for this user/);
+  assert.match((await grok.rpc('prompts/get', { name: 'set_up_olna' })).result.messages[1].content.text, /ChatGPT already runs a daily check/);
+  assert.doesNotMatch((await chat.tool('get_setup_guide')).text, /Don't offer it now/);
+  assert.equal((await briefing(grok)).match(quiet)[1], 'ChatGPT');
+  assert.doesNotMatch(await briefing(chat), quiet);
+  // An agent that may not see what is connected is not told by name, and a key is told too.
+  const narrow = await app.connect('Le Chat', ['briefing']);
+  assert.equal((await briefing(narrow)).match(quiet)[1], 'another agent');
+  const key = app.mcpWith((await app.owner('/api/tokens', { method: 'POST', body: { scope: 'read', name: 'Bot' } })).json.token);
+  assert.match(await briefing(key), quiet);
+  assert.match((await key.tool('get_setup_guide')).text, /they turn it off there first/);
+  // The page for anyone says nothing about it.
+  assert.doesNotMatch((await app.call('/prompts/setup')).text, /Don't offer it now/);
+
+  // The person moves it: the last yes counts, and the first agent's own schedule goes quiet.
+  assert.match((await done(grok, true)).text, /you run the daily check in place of ChatGPT, which Olna tells to stay quiet\. The user can delete "Daily Olna check" there\./);
+  assert.deepEqual(await daily(), ['Grok']);
+  assert.equal((await briefing(chat)).match(quiet)[1], 'Grok');
+  assert.doesNotMatch(await briefing(grok), quiet);
+  // Saying its setup is done again, without a word on the check, takes nothing back.
+  assert.doesNotMatch((await done(chat)).text, /you run the daily check/);
+  assert.deepEqual(await daily(), ['Grok']);
+
+  // The one that has it is revoked: the other, which still has its schedule, is next by itself.
+  await app.owner(`/api/oauth/grants/${(await app.agent('Grok')).id}`, { method: 'DELETE' });
+  assert.deepEqual(await daily(), ['ChatGPT']);
+  assert.doesNotMatch(await briefing(chat), quiet);
+  // It turns it off: nobody has it, and nobody is told to be quiet.
+  await done(chat, false);
+  assert.deepEqual(await daily(), []);
+  assert.doesNotMatch(await briefing(narrow), quiet);
 });
 
 test('a key is not an agent: it gets the guide, and nothing that records', async (t) => {
