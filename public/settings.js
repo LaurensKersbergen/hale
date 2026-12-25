@@ -1,8 +1,9 @@
-import { api, state, refresh, num, plural, dateText, hasData, page, pageHead, row, rowName, rowSub, savedMark, flash, more, END_AGENTS_WHY, endedText } from './core.js';
+import { api, state, refresh, num, plural, dateText, hasData, page, pageHead, row, rowName, rowSub, savedMark, flash, more, lazy, END_AGENTS_WHY, endedText } from './core.js';
 import { h, icon, busy, copyField, textField, openDialog, confirmAction, toast } from './ui.js';
 import { importFile, importSummary } from './import.js';
 import { profileSection, keepingRows, serverSection, peopleSection } from './views.js';
 import { profilePart } from './profile.js';
+import { createPasskey, deviceWay, passkeyAnswer, passkeyProblem, passkeysHere, rememberPasskey, forgetSigninInfo } from './passkey.js';
 
 // Settings is a short list of parts, each with a few rows. What a good default covers sits
 // behind "Advanced"; what removes things sits at the end.
@@ -127,7 +128,25 @@ async function signOut() {
   location.reload();
 }
 
-// Only a member can remove their own account; it asks for their key once more.
+// Someone who signs in with a passkey may have no key at hand. Where they have a passkey and
+// this device can ask for it, it confirms who they are in place of the key.
+function passkeyInstead(label, error, send) {
+  if (!state.me?.passkeys || !passkeysHere()) return null;
+  const btn = h('button', { cls: 'btn btn-quiet btn-block', type: 'button', id: 'confirm-with-passkey' }, label);
+  btn.addEventListener('click', () => {
+    error.textContent = '';
+    busy(btn, async () => {
+      try {
+        await send({ passkey: await passkeyAnswer() });
+      } catch (err) {
+        error.textContent = passkeyProblem(err, 'Or use your key.');
+      }
+    });
+  });
+  return btn;
+}
+
+// Only a member can remove their own account; it asks for their key or passkey once more.
 function openRemoveAccount() {
   const key = h('input', { id: 'remove-key', name: 'key', type: 'password', autocomplete: 'current-password', required: true });
   const error = h('p', { cls: 'error', role: 'alert' });
@@ -137,14 +156,18 @@ function openRemoveAccount() {
     h('p', {}, 'This deletes your account and everything stored for you on this server: readings, keys and connections. It cannot be undone. Take an export first if you want to keep your data.'),
     textField('Your key', key, error),
     h('div', { cls: 'dialog-actions' }, h('button', { cls: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'), submit),
+    passkeyInstead('Remove with my passkey instead', error, (proof) => remove(proof)),
   );
+  async function remove(proof) {
+    await api('/api/account', { method: 'DELETE', body: proof });
+    history.replaceState(null, '', location.pathname);
+    location.reload();
+  }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     busy(submit, async () => {
       try {
-        await api('/api/account', { method: 'DELETE', body: { key: key.value.trim() } });
-        history.replaceState(null, '', location.pathname);
-        location.reload();
+        await remove({ key: key.value.trim() });
       } catch (err) {
         error.textContent = err.status === 401 ? 'That is not your key. Nothing was removed.' : err.message;
       }
@@ -168,23 +191,104 @@ function openChangeKey() {
       h('p', { cls: 'hint' }, END_AGENTS_WHY),
     ),
     h('div', { cls: 'dialog-actions' }, h('button', { cls: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'), submit),
+    passkeyInstead('Use my passkey instead', error, (proof) => change(proof)),
   );
+  async function change(proof) {
+    const made = await api('/api/account/key', { method: 'POST', body: { ...proof, end_agents: endAgents.checked } });
+    form.replaceChildren(
+      h('p', { cls: 'notice is-warn', role: 'status' }, h('strong', {}, 'Save this key now.'), ` It is shown this one time.${endedText(made.ended)}`),
+      copyField('Your new key', made.key, { secret: true }),
+    );
+    state.me = await api('/api/me').catch(() => state.me);
+  }
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     busy(submit, async () => {
       try {
-        const made = await api('/api/account/key', { method: 'POST', body: { key: key.value.trim(), end_agents: endAgents.checked } });
-        form.replaceChildren(
-          h('p', { cls: 'notice is-warn', role: 'status' }, h('strong', {}, 'Save this key now.'), ` It is how you sign in from now on, and it is shown this one time.${endedText(made.ended)}`),
-          copyField('Your new key', made.key, { secret: true }),
-        );
-        state.me = await api('/api/me').catch(() => state.me);
+        await change({ key: key.value.trim() });
       } catch (err) {
         error.textContent = err.status === 401 ? 'That is not your key. Nothing was changed.' : err.message;
       }
     });
   });
   dialog = openDialog('Change your key', form, { focus: key, onClose: () => refresh(true).catch(() => {}) });
+}
+
+// Where whoever runs this server can reach the person about their account.
+function openEmail(onDone) {
+  const input = h('input', { id: 'account-email', name: 'email', type: 'email', autocomplete: 'email', inputmode: 'email', spellcheck: 'false', maxlength: 254, value: state.me?.email || null });
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const submit = h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Save');
+  let dialog = null;
+  const form = h('form', { cls: 'stack', novalidate: true },
+    h('p', {}, 'Only to reach you about your account. It is not shared and not used for anything else.'),
+    textField('E-mail', input, error),
+    h('div', { cls: 'dialog-actions' }, h('button', { cls: 'btn', type: 'button', onclick: () => dialog.close() }, 'Cancel'), submit),
+  );
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    busy(submit, async () => {
+      try {
+        const { email } = await api('/api/account/email', { method: 'PUT', body: { email: input.value.trim() } });
+        state.me = { ...state.me, email };
+        dialog.close();
+        toast(email ? 'E-mail saved' : 'E-mail removed');
+        onDone();
+      } catch (err) {
+        error.textContent = err.message;
+        input.focus();
+      }
+    });
+  });
+  dialog = openDialog('Your e-mail', form, { focus: input });
+}
+
+// The passkeys of the person who is signed in: one for each device, or one their phone and
+// computer share. Removing the last one leaves the key as the only way in.
+function passkeyRows() {
+  const failed = (err) => toast(err.message, { error: true });
+  return lazy(
+    () => api('/api/passkeys'),
+    ({ passkeys }, reload) => {
+      const again = async () => {
+        state.me = await api('/api/me').catch(() => state.me);
+        forgetSigninInfo();
+        reload();
+      };
+      const rows = passkeys.map((p) => {
+        const remove = h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', 'aria-label': `Remove the passkey ${p.name}` }, 'Remove');
+        remove.addEventListener('click', async () => {
+          const last = passkeys.length === 1;
+          if (!(await confirmAction({ title: `Remove the passkey “${p.name}”?`, body: last ? 'It is your only passkey. After this you sign in with your key. If you have no key saved, make a new one under Key first.' : 'That device can no longer sign in with it. Your other passkeys keep working.', action: 'Remove', danger: true }))) return;
+          busy(remove, async () => {
+            await api(`/api/passkeys/${p.id}`, { method: 'DELETE' });
+            toast('Passkey removed');
+            if (last) rememberPasskey(false);
+            await again();
+          }).catch(failed);
+        });
+        return row([rowName(p.name), rowSub(p.last_used ? `Last used ${dateText(p.last_used)}` : `Added ${dateText(p.created)}`)], remove);
+      });
+      const add = passkeysHere() && h('button', { cls: 'btn btn-small', type: 'button', id: 'add-passkey' }, passkeys.length ? 'Add' : 'Create');
+      if (add) add.addEventListener('click', () => busy(add, async () => {
+        try {
+          await createPasskey();
+          toast('Passkey made');
+          await again();
+        } catch (err) {
+          toast(passkeyProblem(err, ''), { error: true });
+        }
+      }));
+      const lead = row(
+        [rowName('Passkeys'), rowSub(passkeys.length ? 'Sign in without a key, on the devices below.' : add ? `Sign in with ${deviceWay()}. No key to save.` : 'This browser cannot make a passkey here. It takes a page served over HTTPS.')],
+        add,
+      );
+      return h('ul', { cls: 'list', id: 'passkeys' }, lead, rows);
+    },
+    // As many grey rows as there usually are: the page keeps its height when they arrive.
+    2,
+  );
 }
 
 function accountPart() {
@@ -198,6 +302,14 @@ function accountPart() {
   const changes = state.me?.key_changes || [];
   const how = (c) => `${when(c.at)} (${c.how === 'self' ? 'by you, while signed in' : 'with a reset code from the admin'})`;
   const replaced = changes.length > 0 && `Your key was replaced on ${how(changes[0])}.${changes.length > 1 ? ` Before that on ${changes.slice(1).map(how).join(', ')}.` : ''} If that was not you, someone else has signed in as you. Change your key now and tick "Also end every agent key, send key and connected agent": a key or an agent they added keeps working otherwise. Then look at the keys and connected agents under Connections, and at your data, for anything you do not know.`;
+  const emailNow = h('div', { cls: 'row-sub', id: 'email-now' });
+  const emailChange = h('button', { cls: 'btn btn-small', type: 'button', id: 'change-email' });
+  const showEmail = () => {
+    emailNow.textContent = state.me?.email || 'None given. It is how you are reached about your account.';
+    emailChange.textContent = state.me?.email ? 'Change' : 'Add';
+  };
+  showEmail();
+  emailChange.addEventListener('click', () => openEmail(showEmail));
   const out = h('button', { cls: 'btn btn-small', type: 'button', id: 'sign-out' }, 'Sign out');
   out.addEventListener('click', () => busy(out, signOut));
   return [
@@ -205,8 +317,10 @@ function accountPart() {
     isMember && replaced && h('p', { cls: 'notice is-warn', id: 'key-replaced' }, replaced),
     h('ul', { cls: 'list' },
       row([rowName(isMember ? `Signed in as ${state.me.name}` : 'Signed in as owner'), agreed && h('div', { cls: 'row-sub', id: 'consent-record' }, agreed)], out),
-      isMember && row([rowName('Key'), rowSub('Replace the key you sign in with.')], h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key', onclick: openChangeKey }, 'Change')),
+      isMember && row([rowName('E-mail'), emailNow], emailChange),
+      isMember && row([rowName('Key'), rowSub(state.me.passkeys ? 'The other way to sign in. A new one replaces the one you had.' : 'Replace the key you sign in with.')], h('button', { cls: 'btn btn-small', type: 'button', id: 'change-key', onclick: openChangeKey }, 'Change')),
     ),
+    isMember && state.me.passkeys != null && passkeyRows(),
     isMember && h('ul', { cls: 'list list-end' }, row([rowName('Remove my account'), rowSub('Deletes everything stored for you on this server. This is also how you take back your consent.')], h('button', { cls: 'btn btn-small btn-quiet-danger', type: 'button', id: 'remove-account', onclick: openRemoveAccount }, 'Remove'))),
   ];
 }

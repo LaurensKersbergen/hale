@@ -2,7 +2,7 @@ import { nightsChart, timeOf, trendChart } from './chart.js';
 import { DAY, byWeek, mean, placeIn, rolling, usual, weekOf } from './trend.js';
 import { NIGHTS, RESTARTS, goalOf, loadRange, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
 import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, hm, shiftDay, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
-import { h, icon, busy, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
+import { h, icon, busy, copyButton, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
 
 // The parts of the page that show what the server holds beyond the daily briefing: readings,
 // sources and deliveries, which source counts, the profile, keeping and leaving, Fitbit, the
@@ -848,6 +848,8 @@ export function peopleSection() {
           [
             // The first account is called Admin unless it was renamed: the role is not said twice.
             rowName(u.name, u.role === 'admin' && u.name.toLowerCase() !== 'admin' && h('span', { cls: 'badge' }, 'Admin')),
+            // Where they asked to be reached: a link that opens a letter to them.
+            u.email && h('div', { cls: 'row-sub' }, h('a', { cls: 'link', href: `mailto:${u.email}` }, u.email)),
             rowSub(`Joined ${dayText(new Date(u.created * 1000).toISOString().slice(0, 10))} · last delivery ${ago(u.last_delivery)} · ${bytes(u.bytes)}${resetText}`),
           ],
           (u.reset?.state === 'open' || u.role === 'member') && h('div', { cls: 'row-controls' }, u.reset?.state === 'open' && withdrawReset, u.role === 'member' && newKey, u.role === 'member' && remove),
@@ -876,7 +878,11 @@ export function peopleSection() {
           { onClose: reload },
         );
       }).catch(failed));
-      return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, people, open), h('div', {}, invite), h('p', { cls: 'caption' }, 'You see who is here, never their data.'));
+      // Every address at once, to paste into the To line of a letter to everyone.
+      const addresses = users.map((u) => u.email).filter(Boolean);
+      const copyAll = addresses.length > 0 && copyButton(addresses.join(', '), { label: addresses.length === 1 ? 'Copy the e-mail address' : `Copy ${addresses.length} e-mail addresses`, cls: 'btn' });
+      if (copyAll) copyAll.id = 'copy-emails';
+      return h('div', { cls: 'stack' }, h('ul', { cls: 'list' }, people, open), h('div', { cls: 'people-actions' }, invite, copyAll), h('p', { cls: 'caption' }, 'You see who is here and how to reach them, never their data.'));
     },
   );
 }

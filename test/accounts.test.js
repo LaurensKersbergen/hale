@@ -22,10 +22,12 @@ import { createFailureGate, createRateLimiter } from '../src/ratelimit.js';
 const OWNER_KEY = 'test-owner-key-0123456789';
 const iso = (d) => new Date(d).toISOString().slice(0, 19) + '+00:00';
 const bearer = (t) => ({ authorization: `Bearer ${t}` });
-// What /api/me says about who is signed in. Next to it there is the record of consent and
-// nothing else; that record has tests of its own in launch.test.js.
+// What /api/me says about who is signed in. Next to it there is the record of consent, where
+// to reach them and how many passkeys they have; those have tests of their own in
+// launch.test.js and passkeys.test.js.
 const nameAndRole = ({ name, role, ...rest }) => {
-  assert.deepEqual(Object.keys(rest), ['consent']);
+  // An install of one person has no accounts: nowhere to be reached, and no passkeys.
+  assert.deepEqual(Object.keys(rest), name === 'Owner' ? ['consent'] : ['consent', 'email', 'passkeys']);
   return { name, role };
 };
 
@@ -246,9 +248,9 @@ test('nobody reads another person\'s data: not a member, not the admin, through 
     for (const path of [`/api/admin/users/${anna.id}`, `/api/admin/users/${anna.id}/export`, `/api/users/${anna.id}/briefing`, `/api/admin/export?user=${anna.id}`, `/api/admin/users/${anna.id}/tokens`, '/api/admin/tokens']) {
       assert.equal((await s.admin(path)).status, 404, path);
     }
-    // What the admin does see of a person: that they exist and how much room they take.
+    // What the admin does see of a person: that they exist, where to reach them and how much room they take.
     const people = (await s.admin('/api/admin/users')).json.users;
-    assert.deepEqual(Object.keys(people[0]).sort(), ['bytes', 'created', 'id', 'last_delivery', 'name', 'role']);
+    assert.deepEqual(Object.keys(people[0]).sort(), ['bytes', 'created', 'email', 'id', 'last_delivery', 'name', 'role']);
     assert.ok(people.find((u) => u.name === 'Anna').last_delivery > 0);
     assert.doesNotMatch(JSON.stringify(people), leak);
 

@@ -1243,6 +1243,131 @@ test('swapping without setting up again: a device in one action, a second agent 
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
 });
 
+test('a passkey: joining with an e-mail address, and signing in with no key to save', { skip: skip || false }, async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'hale-web-'));
+  const accounts = openAccounts({ dataDir, ownerKey: KEY });
+  const server = createServer(createApp({ accounts, dataDir, secrets: createSecrets({ current: newKey() }), trustProxy: false }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  // A passkey belongs to a name, so this test visits the server as localhost.
+  const base = `http://localhost:${server.address().port}`;
+  const adminContext = await browser.newContext({ viewport: { width: 1100, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  t.after(async () => {
+    await adminContext.close();
+    await context.close();
+    await new Promise((r) => server.close(r));
+    accounts.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const problems = [];
+  const admin = await adminContext.newPage();
+  await admin.goto(`${base}/#key=${KEY}`);
+  await admin.getByRole('button', { name: 'Skip setup' }).click();
+  const { link } = await (await admin.request.post(`${base}/api/admin/invitations`, { data: {}, headers: { origin: base } })).json();
+
+  const page = await context.newPage();
+  // A page that is opened signed out asks and is refused, and a wrong address is refused too:
+  // the browser notes both, and neither is a problem.
+  const refused = /^Failed to load resource: the server responded with a status of 40[01] /;
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && !refused.test(m.text()) && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+  // The device: Chrome's own stand-in for a phone with a screen lock, which says yes by itself.
+  const device = await context.newCDPSession(page);
+  await device.send('WebAuthn.enable');
+  const { authenticatorId } = await device.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+
+  await t.test('joining asks for a name and an e-mail address, and offers a passkey in place of a key', async () => {
+    await page.goto(link);
+    await page.waitForSelector('#join-name');
+    assert.match(await page.locator('label[for=join-email]').innerText(), /^E-mail \(optional\)$/);
+    assert.equal(await page.locator('#join-email-why').innerText(), 'Only to reach you about your account.');
+    await page.fill('#join-name', 'Mila');
+    // An address that is not one is said at once, on this step, in the page's own words.
+    await page.fill('#join-email', 'mila@example');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByText('That is not an e-mail address yet. It looks like name@example.com.').waitFor();
+    assert.equal(await page.locator('#join-consent').count(), 0);
+    await page.fill('#join-email', 'mila@example.com');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.check('#join-consent');
+    await page.getByRole('button', { name: 'Join' }).click();
+    await page.getByRole('heading', { name: 'Welcome, Mila' }).waitFor();
+    assert.equal(await page.getByText('Save this key now.').count(), 0, 'no key to save where a passkey will do');
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    assert.match(await page.locator('.flow-lead').innerText(), /^A passkey lets you sign in with .+\. No password to remember, nothing to save\.$/);
+    await page.locator('#passkey-create').click();
+    await page.getByText('Passkey saved').waitFor();
+    await page.waitForSelector('.onboarding');
+    assert.equal((await device.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length, 1);
+  });
+
+  await t.test('Settings shows the address and the passkey, and the admin sees how to reach them', async () => {
+    await page.getByRole('button', { name: 'Skip setup' }).click();
+    await page.goto(`${base}/#/settings/account`);
+    assert.equal(await page.locator('#email-now').innerText(), 'mila@example.com');
+    await page.locator('#passkeys .row').nth(1).waitFor();
+    assert.equal(await page.locator('#passkeys .row').count(), 2, 'the lead row and one passkey');
+    assert.match(await page.locator('#passkeys').innerText(), /Added \w+ \d+, \d{4}/);
+    // The address can be changed, and a wrong one is refused in plain words.
+    await page.locator('#change-email').click();
+    await page.fill('#account-email', 'not an address');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.locator('dialog .error').getByText(/name@example\.com/).waitFor();
+    await page.fill('#account-email', 'mila@olna.example');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.locator('dialog').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#email-now').innerText(), 'mila@olna.example');
+
+    await admin.goto(`${base}/#/settings/people`);
+    await admin.getByRole('link', { name: 'mila@olna.example' }).waitFor();
+    assert.equal(await admin.getByRole('link', { name: 'mila@olna.example' }).getAttribute('href'), 'mailto:mila@olna.example');
+    assert.match(await admin.locator('#copy-emails').innerText(), /Copy the e-mail address/);
+  });
+
+  await t.test('signed out, one press on the sign-in page signs in again', async () => {
+    await context.clearCookies();
+    await page.goto(base + '/');
+    await page.locator('#passkey-signin').waitFor();
+    // This browser made a passkey, so the page is that one button; the key is a press away.
+    assert.equal(await page.locator('#owner-key').count(), 0);
+    assert.equal(await page.locator('#use-key').innerText(), 'Use a key instead');
+    await page.locator('#passkey-signin').click();
+    await page.waitForSelector('.shell');
+    assert.equal((await (await page.request.get(`${base}/api/me`)).json()).name, 'Mila');
+    await page.goto(`${base}/#/settings/account`);
+    await page.locator('#passkeys').getByText(/Last used/).waitFor();
+  });
+
+  await t.test('a device that knows no passkey is told so, and the key still works', async () => {
+    await context.clearCookies();
+    await device.send('WebAuthn.clearCredentials', { authenticatorId });
+    await page.goto(base + '/');
+    await page.locator('#passkey-signin').click();
+    await page.locator('.error').getByText(/Sign in with your key instead\./).waitFor();
+    await page.locator('#use-key').click();
+    await page.locator('#owner-key').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'owner-key');
+    assert.equal(await page.locator('#passkey-signin').count(), 0);
+  });
+
+  await t.test('a browser that never used a passkey opens with the key, and a quiet line offers the passkey', async () => {
+    const fresh = await browser.newContext({ viewport: { width: 375, height: 800 } });
+    try {
+      const other = await fresh.newPage();
+      await other.goto(base + '/');
+      await other.locator('#passkey-signin').waitFor();
+      assert.equal(await other.evaluate(() => document.activeElement.id), 'owner-key');
+      assert.equal(await other.locator('#passkey-signin').evaluate((el) => el.className), 'link');
+    } finally {
+      await fresh.close();
+    }
+  });
+
+  await t.test('the console stayed clean', () => assert.deepEqual(problems, []));
+});
+
 test.after(() => browser?.close());
 
 test('an agent asks for more: the screen shows only what is new, and an approval link is one click', { skip: skip || false }, async (t) => {

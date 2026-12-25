@@ -161,7 +161,7 @@ These are the remaining categories to check:
 
 | Data type | Why not |
 | --- | --- |
-| Contact Info (name, e-mail, phone, address) | The app has no form for them. If the account on the hosted server needs an e-mail address, that is given on the web, not in the app. [DECISION: confirm with Apple's definitions whether the account e-mail has to be declared for the app as well] <!-- verify at release --> |
+| Contact Info (name, e-mail, phone, address) | The app has no form for them. The account on the hosted server has an e-mail address, used only to reach the person about their account. It is given on the web when joining, not in the app. [DECISION: confirm with Apple's definitions whether the account e-mail has to be declared for the app as well] <!-- verify at release --> |
 | Location | Not read. Workout routes are not requested. |
 | Identifiers (User ID, Device ID) | The app sends no advertising or device identifier. It holds a random key the server gave it at pairing. If you prefer to read that key as a User ID, declare User ID, linked, App Functionality. |
 | Usage Data, Purchases, Financial Info, Contacts, User Content, Browsing and Search History | Not read and not sent. |

@@ -143,7 +143,9 @@ step per screen, a narrow column, a mark of progress when there is more than one
 Aim for a title, one thing to do and one way out. Everything else is behind that way out:
 "No key?" on the sign-in page, "Need help?" where a phone is paired. The mark and the title keep
 their place from step to step; the progress sits beside the mark.
-Focus lands on the first field. Enter submits. The button that moves on wakes up when the
+On a phone a step that asks for no typing keeps its buttons at the bottom of the screen,
+where the thumb rests; a step with a field keeps its button under the field, clear of the
+keyboard. Focus lands on the first field. Enter submits. The button that moves on wakes up when the
 step is complete (`gate`). One exception: the consent screens keep their button awake and
 say what is missing, because a sleeping button cannot explain itself.
 

@@ -4,7 +4,7 @@
 
 Last changed: [DECISION: date this statement takes effect]
 
-Version: draft-4
+Version: draft-5
 
 This statement covers version 3.0 of the hosted Olna service at [DECISION: address of the hosted service] and the Olna iPhone app when it is paired with that service. It covers your personal health and fitness archive. Olna does not connect to hospital records, give relatives access to your account or coordinate care.
 
@@ -67,7 +67,7 @@ You’ll find the payload controls under *Data › Advanced* in Settings. To rem
 
 | What | Detail |
 | --- | --- |
-| Your account | [DECISION: what a person gives to get an account, for example an e-mail address, and what the invitation keeps] In version 3.0 the server itself keeps: the name you choose, a hash of your key, when you joined, and when you agreed to the storing of your health data and to which version of this statement. It asks for no e-mail address. An invitation keeps a hash of its code, when it was made, when it ends, and who used it and when. |
+| Your account | The name you choose and your e-mail address. The address is used only to reach you about your account and this service: a problem with your data, a change to this statement, a breach. It is not used for advertising and is not shared. You can change it under Settings › Account. The server also keeps a hash of your key, when you joined, and when you agreed to the storing of your health data and to which version of this statement. If you sign in with a passkey, it keeps the public half of that passkey, a name for the device it was made on, and when it was made and last used. The private half never leaves your device, and no fingerprint or face is sent to us. Removing your account removes the address and the passkeys. An invitation keeps a hash of its code, when it was made, when it ends, and who used it and when. |
 | Profile | Your birth year and maximum heart rate, only if you enter them. Olna uses them to work out active minutes, strain and cardio load from heart rate. What you write under *Settings › Profile*, only if you write it: about you, your goals, conditions, injuries and medication, and how you want advice. The assistants you connect can read all of the profile, the birth year and maximum heart rate included. |
 | Memories | What assistants you allowed to remember saved about you, and what you saved yourself: a fact or a note in one line, the day it is about, when it was saved, which assistant or key saved it (its name then), which fact it replaces, and when and by whom it was forgotten. When an assistant rewrites a section of your profile, the text it replaced is kept so you can undo it. *Settings › Profile* lists every memory. A forgotten memory, and replaced profile text, is removed for good 30 days later; you can remove a memory at once. Writing a section yourself removes the earlier texts of that section. |
 | Targets and choices | Your targets per pillar, which source counts first, how long readings are kept, and whether payloads are kept. |
