@@ -15,10 +15,10 @@
   --brand-neutral-hue: 275;
   --brand-neutral-chroma: 0.004;
 
-  /* Accent for links, focus rings and the switch: the blue of the mark, a step darker so white
-     text on it stays above 4.5:1. Dark mode uses the lighter one. */
-  --brand-accent: oklch(0.52 0.16 275);
-  --brand-accent-dark: oklch(0.76 0.11 275);
+  /* Accent for links, focus rings and the switch: jet black, and near white in dark mode. Colour
+     is left to the clover and to what is measured. */
+  --brand-accent: oklch(0.145 0.004 275);
+  --brand-accent-dark: oklch(0.97 0.0024 275);
   --brand-on-accent: oklch(0.99 0 0);
 
   /* The sidebar's background and its hovered or current row, in light mode. */

@@ -724,8 +724,8 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       const { code, name } = await readJson(req, MAX_BODY_SIGNED_OUT);
       const result = people.redeemPairing(code, name, Date.now(), clientAddress(req), { allow: (user) => !consentNeeded(user) });
       if (result.error === 'consent') throw new HttpError(403, CONSENT_FIRST);
-      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Create a new pairing code and try again later.', { 'Retry-After': '600' });
-      if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired. Choose Pair iPhone on your Olna server for a new one.');
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Wait 10 minutes, then choose Pair iPhone again for a new code.', { 'Retry-After': '600' });
+      if (result.error) throw new HttpError(401, 'This pairing code is wrong or has expired. Choose Pair iPhone again for a new one.');
       // The phone starts sending years of history right after this: gzipped from the first request.
       return send(res, 200, { ok: true, token: result.token, server: baseUrl(req) }, TAKES_GZIP);
     }

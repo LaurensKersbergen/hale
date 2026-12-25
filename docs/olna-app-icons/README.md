@@ -5,7 +5,7 @@ The app icon is a clover with one colour in each lobe: amber, ember, rose and vi
 | File | Used for |
 | --- | --- |
 | `olna-quarters.svg`, `olna-quarters-1024.png` | The iPhone app icon (`ios/Hale/Assets.xcassets/AppIcon.appiconset/icon-1024.png`) |
-| `olna-quarters-small.svg`, `olna-quarters-small-1024.png` | Small sizes: deeper colour that runs closer to the rim and a firmer edge. The favicon and the mark in the web app (`public/icon.svg`, `landing/favicon.svg`) are this drawing with rounded corners and without the grain. The mark inside the iPhone app (`Mark.imageset`) is this drawing at 384 px |
+| `olna-quarters-small.svg`, `olna-quarters-small-1024.png` | Small sizes: deeper colour that runs closer to the rim and a firmer edge. The favicon and the mark in the web app (`public/icon.svg`, `landing/favicon.svg`) are this drawing with rounded corners and without the grain. The clover inside the iPhone app (`ios/Hale/Clover.swift`) is drawn in code after this one, without the plate, so that its colours can move |
 
 ## Construction
 
