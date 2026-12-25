@@ -142,6 +142,10 @@ export const withUnit = (text, unit) => (!unit ? text : unit === '%' ? `${text}%
 // before there are this many nights.
 export const NIGHTS = { span: 60, least: 14 };
 
+// The kinds two devices measure differently enough that a new one is not held against the old
+// one's numbers: after a switch of device (src/switches.js) what was usual starts again.
+export const RESTARTS = ['resting_hr', 'hrv', 'hrv_rmssd', 'respiratory_rate', 'spo2', 'wrist_temperature', 'heart_rate', 'vo2max'];
+
 // Strain is held against this many days before today, once there are enough of them; the target for
 // today reaches this far to either side.
 export const STRAIN = { span: 14, least: 7, reach: 10 };

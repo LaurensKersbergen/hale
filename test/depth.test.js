@@ -393,7 +393,7 @@ const FLOW = { category: 'menstrual_cycle', type: 'menstrual_flow', start: at(0)
 test('get_events shows meals and the cycle with their details', () => {
   const db = openDb(':memory:');
   send(db, { events: [MEAL, FLOW] }, 'iPhone');
-  assert.equal(TOOLS.length, 16);
+  assert.equal(TOOLS.length, 18);
   assert.deepEqual(Object.keys(TOOLS.find((t) => t.name === 'get_events').inputSchema.properties), ['category', 'days', 'from', 'to', 'end']);
 
   const meals = callTool(db, 'get_events', { category: 'meal', days: 7, end: '2026-12-04' });

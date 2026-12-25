@@ -2,6 +2,20 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- **Switch device in one action.** *Sources › Switch device*: choose the watch, band or ring you wear now and the first day you used it. It counts first for everything it measures, your charts show the day, and your usual ranges for heart rate, HRV, breathing, blood oxygen and temperature start again from that day, so a new device is not read as a change in you. Nothing is deleted, and *Undo* or *Remove* takes it back. Your assistants are told why a range is missing.
+- **A second agent starts like the first.** When you approve another agent, the screen says "The same as ChatGPT" in one line, with *Change* for the boxes. Meals, the cycle, pregnancy and changing your settings are never carried over.
+- **Your agents, one line each.** *Connections › Agents* is a short list. Press an agent to see what it can read, what it read lately, whether it is always on, and to revoke it, all in one sheet with a way back.
+- **Your agent sets itself up.** Press the agent, then *Always on*, and copy one message for it: "Set up Olna for me". The agent then walks you through it in the chat, one question at a time: it saves the instructions that make it read Olna first, asks about you and your goals, suggests targets, and can offer a daily check that only speaks up when something is worth your attention. Olna sees when it is done and shows the agent as always on. The same message works in any app, Bots that keep their rules in memory included. *Do it yourself* still gives you the text to paste.
+- **Each agent wears its own logo.** ChatGPT, Claude, Grok, Grok Bot, Gemini, Perplexity, Le Chat, Copilot, Cursor and the other apps of the connect guide are drawn with their own mark in *Connections › Agents*, on the approval screen and on the always-on pages. An app Olna does not know gets the first letter of its name.
+- **Olna tells you when an agent holds older instructions.** The instructions have a version. An agent sends it along when it reads Olna, and the agents list says "older instructions" with one message to send it.
+- **Always on for an app on your computer** is still a key of its own: turn it on and paste the key it shows you once. Turning it off or revoking the agent ends the key. No terminal.
+- **Connecting an agent is one thing at a time.** *Connect agent* starts with a list of apps, each with its logo and how much work it is ("One click", "One command"). Choosing one shows the steps for that app alone. The page waits while you do them, and when the app signs in it says "Cursor is connected" by itself, with the one message to send it next. An app that cannot reach your server yet says so, with the way to fix it, instead of a warning for everyone. The first setup uses the same pages.
+- **The approval screen is shorter.** It names the app that asks, says what it may read, and has the one warning that matters above *Refuse* and *Approve*.
+- `/api/status` has `switches`, and `always_on` and `setup` for each agent. New: `GET`, `POST` and `PUT /api/switches`, and `PUT /api/oauth/grants/<number>/always-on`.
+- For assistants: the tools `get_setup_guide` and `complete_setup`, an optional `instructions_version` on every tool, and the guide for anyone at `/prompts/setup` (changes at `/prompts/setup/changelog`). The `set_up_olna` prompt is the same guide.
+
 ## 3.7.3
 
 - **100% strain is now an exceptional day.** It takes about three hours of hard effort; it used to take one, so anyone who trains a lot passed it every week. A hard hour is about 70%, and you can still go past 100%. Your past days and your target move to the new scale too, so they are lower than you remember. Cardio load stays the same.

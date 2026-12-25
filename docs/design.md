@@ -120,6 +120,10 @@ Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text
   - A screen reader gets every value in a table, and hears usual, above or below for each one,
     never good or bad.
   - With two sources, "Compare sources" gives each its own line, colour and dash.
+  - A switch of device is a dashed vertical line with the name of the device (`events`). The band
+    of what was usual stops there and starts again once there are enough nights; until then the
+    line beside the number says "Usual range in 3 nights". Kinds every device counts the same
+    way (steps, sleep, weight) show the line and keep their band.
 - **Pillar tiles** on Today: a name, a number with its target and one line. No verdict: Focus says
   in words what to do. Three headings say what the numbers cover: "Last night" for sleep and
   recovery, "Today" for strain and the sleep needed tonight, "Last 7 days" for cardio and strength.
@@ -142,6 +146,57 @@ their place from step to step; the progress sits beside the mark.
 Focus lands on the first field. Enter submits. The button that moves on wakes up when the
 step is complete (`gate`). One exception: the consent screens keep their button awake and
 say what is missing, because a sleeping button cannot explain itself.
+
+Approving a second agent: the boxes start as they are for the last agent approved, folded into
+one tile, "The same as NAME", with a line for each thing it may do, one for what it never can,
+and *Change* to open them. The lines follow the boxes. What is sensitive (meals, the cycle, pregnancy, changing settings) is
+never ticked from another agent; one line says the other agent has it and how to allow it here.
+The mark is linked to the app that asks by a dashed line; approving draws the line and the tick
+lands before the browser goes back. The title names the app that asks. The warning above the buttons says where the browser goes next
+and that Olna cannot check the name. *Refuse* and *Approve* are the same size.
+
+Something with consequences in several places is one action that says what it does. *Switch device*
+is two steps in a sheet: which device (one press on a row), then since when, three lines of what
+happens, and the button. The toast has Undo; the list of switches has Remove.
+
+The agents are one sheet with pages, never a sheet on top of a sheet (`show` in `openDialog`). The
+list has one line per agent. A press opens its page: *Always on*, *What it can read* and *Recent
+activity*, each with how it stands and a page of its own, and *Revoke*. The arrow goes back one
+page, to the row the person came from.
+
+*Always on* is a picture, a title, a line and one button per page, like the screens of the iPhone
+app. The first picture is an example chat that plays once: a question, a look in Olna, an answer
+that knows about the night. For a chat app the pages are "Copy the message", then "Send it to
+NAME", which waits and turns into the tick by itself when the agent says it is set up. "Do it
+yourself" is the quiet way: the text, where to paste it as a route of stops, and "I pasted it"
+(Olna cannot see what is pasted there). Turning it off says what Olna cannot do: a message that
+tells the agent to stop, or where to take the text out. For an
+app on the computer: "Turn on", the commands, the address and the key, the tick. All pages with a
+picture are equally tall, so the sheet stays still. When the browser refuses to copy, the
+text is shown, selected.
+
+What an agent can do for the person, the agent does. Setup is one message the person sends, and
+a guide the agent follows with them in its own chat (`src/setup-guide.js`). The guide holds the
+same rules as this one, for the agent: one step at a time, everyday words, what they get before
+how, two choices at most, and a yes of its own for anything that runs on a schedule. Olna shows
+what the agent did; it does not ask the person to find a menu in another app.
+
+Connecting an agent (`connectFlow` in `public/connect.js`) is three pages, the same in the sheet
+and in the first setup. First the apps, as rows with their marks: the ones that work with this
+server's address first, six of them, and "More apps" for the rest. Each row says how much work it
+is. Then the steps for that one app: numbered, with what there is to copy, one main button when
+the app has a button that does it (the by-hand way is then folded), and "Waiting for NAME". When
+the app signs in, the page turns into "NAME is connected" by itself, with the tick on the line and
+the one message to send. Nothing technical stands on the first page: the address appears only
+where a step asks for it, and a server that an app cannot reach is said on that app's page, not as
+a warning for everyone.
+
+An agent is drawn as the app it is: the app's own one-colour mark, in the colour of the text, in
+its tile in the list, on its page, and at the end of the line from Olna (the approval screen and
+the always-on pages). The marks are path data in `public/agent-marks.js`, matched by the name the
+app signs in with; a new app is one entry and one pattern there. An app without a mark gets the
+first letter of its name, never a generic sign, so two unknown apps still differ. A mark is never
+recoloured, outlined or animated.
 
 Pairing a phone: on a phone "Open in the Olna app" leads and the code, for another device, is
 under "Need help?". On a wide screen the code leads. "What is sent" says in full what the app

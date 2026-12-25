@@ -374,7 +374,7 @@ test('an app that looks for OAuth before connecting is told where signing in sta
     });
     assert.equal(listed.status, 200);
     // The tools that read, recall among them; a key writes nothing unless it was allowed to.
-    assert.equal(listed.json.result.tools.length, 11);
+    assert.equal(listed.json.result.tools.length, 12);
   } finally {
     s.close();
   }
@@ -398,7 +398,7 @@ test('an MCP client can initialize, list tools and call them', async () => {
     assert.equal((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
 
     const tools = (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json.result.tools;
-    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events', 'recall', 'list_connections', 'get_activity']);
+    assert.deepEqual(tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'get_events', 'recall', 'list_connections', 'get_activity', 'get_setup_guide']);
     assert.ok(tools.every((t) => t.inputSchema.type === 'object' && t.annotations.readOnlyHint === true));
 
     // The token may also travel in the path, for clients that only accept a URL.

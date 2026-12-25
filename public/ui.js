@@ -40,6 +40,8 @@ const ICONS = {
   agent: [['path', { d: 'M10 3l1.7 4.3L16 9l-4.3 1.7L10 15l-1.7-4.3L4 9l4.3-1.7z' }], ['path', { d: 'M15.5 14v3M14 15.5h3' }]],
   pulse: [['path', { d: 'M2.5 10.5H6l2-5.5 3.5 10 2-4.5h4' }]],
   activity: [['path', { d: 'M7.5 5.5h9M7.5 10h9M7.5 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01' }]],
+  chat: [['path', { d: 'M5.5 4h9A2.5 2.5 0 0 1 17 6.5v5a2.5 2.5 0 0 1-2.5 2.5H9.5L6 17v-3h-.5A2.5 2.5 0 0 1 3 11.5v-5A2.5 2.5 0 0 1 5.5 4z' }]],
+  terminal: [['rect', { x: 2.5, y: 4, width: 15, height: 12, rx: 2.5 }], ['path', { d: 'M6 8l2.25 2L6 12M10.5 12.25H14' }]],
   key: [['circle', { cx: 6.5, cy: 13.5, r: 3 }], ['path', { d: 'M8.7 11.3L16 4M13 7l2 2' }]],
   keyboard: [['rect', { x: 2.5, y: 5.5, width: 15, height: 9, rx: 2 }], ['path', { d: 'M5.6 8.5h.01M8.5 8.5h.01M11.5 8.5h.01M14.4 8.5h.01M6.5 11.5h7' }]],
   download: [['path', { d: 'M10 3.5v9M6.5 9l3.5 3.5L13.5 9M4 16.5h12' }]],
@@ -54,6 +56,13 @@ const ICONS = {
 
 export function icon(name, size = 16) {
   return h('svg', { cls: 'icon', viewBox: '0 0 20 20', width: size, height: size, 'aria-hidden': 'true' }, (ICONS[name] || []).map(([tag, attrs]) => h(tag, attrs)));
+}
+
+// Still going: eight spokes that light up one after the other, turning in steps. It stands
+// before the words that say what is waited for, so those need no dots.
+export function spinner(size = 14) {
+  return h('svg', { cls: 'spinner', viewBox: '0 0 20 20', width: size, height: size, 'aria-hidden': 'true' },
+    Array.from({ length: 8 }, (_, i) => h('line', { x1: 10, y1: 2.5, x2: 10, y2: 6, transform: `rotate(${i * 45} 10 10)`, opacity: (0.2 + (0.8 * i) / 7).toFixed(2) })));
 }
 
 // Keys as people see them on their own keyboard.
@@ -172,8 +181,9 @@ export function openDialog(title, body, { onClose, actions, kind = 'sheet', focu
     else setTimeout(finish, LEAVE_MS);
   };
   const heading = h('h2', { cls: hideTitle ? 'visually-hidden' : '', tabindex: '-1' }, title);
+  const shut = kind !== 'alert' && h('button', { cls: 'icon-btn dialog-close', type: 'button', 'aria-label': 'Close', onclick: close }, icon('close'));
   dialog.append(
-    kind === 'command' ? heading : h('div', { cls: 'dialog-head' }, heading, kind !== 'alert' && h('button', { cls: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: close }, icon('close'))),
+    kind === 'command' ? heading : h('div', { cls: 'dialog-head' }, heading, shut),
     h('div', { cls: 'dialog-body' }, body),
     ...(actions ? [h('div', { cls: 'dialog-foot' }, actions)] : []),
   );
@@ -186,7 +196,25 @@ export function openDialog(title, body, { onClose, actions, kind = 'sheet', focu
   if (focus) focus.setAttribute('autofocus', '');
   document.body.append(dialog);
   dialog.showModal();
-  return { close, el: dialog };
+  // Another page in the same sheet, instead of a sheet on top of a sheet. back: what the arrow
+  // before the title does; without it this is the first page. from: the side it comes from.
+  // focus: a selector for what takes the focus, such as the row the person came from.
+  // picture: what the page is about, drawn. The title then stands under it, in the middle.
+  const show = (name, content, { actions: foot = [], back, from = 'next', focus: at, picture } = {}) => {
+    const before = dialog.offsetHeight;
+    dialog.setAttribute('aria-label', name);
+    heading.textContent = name;
+    const arrow = back && h('button', { cls: 'icon-btn dialog-back', type: 'button', 'aria-label': 'Back', onclick: back }, icon('back'));
+    dialog.querySelector('.dialog-head').replaceChildren(...[arrow, !picture && heading, shut].filter(Boolean));
+    dialog.querySelector('.dialog-body').replaceWith(h('div', { cls: `dialog-body is-from-${from}${picture ? ' is-pictured' : ''}` }, picture && [h('div', { cls: 'sheet-picture' }, picture), heading], content));
+    dialog.querySelector('.dialog-foot')?.remove();
+    if (foot.length) dialog.append(h('div', { cls: 'dialog-foot' }, foot));
+    ((at && dialog.querySelector(at)) || heading).focus();
+    // The sheet grows or shrinks to the new page instead of jumping to it.
+    const after = dialog.offsetHeight;
+    if (before !== after && !reducedMotion()) dialog.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration: 260, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' });
+  };
+  return { close, el: dialog, show };
 }
 
 // A question before something that cannot be taken back, or that changes a lot.

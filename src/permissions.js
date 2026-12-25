@@ -82,6 +82,9 @@ export const TOOL_AREAS = {
   // key, token or account address is in either.
   list_connections: ['sources'],
   get_activity: ['sources'],
+  // Setting Olna up with the agent (setup-guide.js): for whoever gets the health context.
+  get_setup_guide: ['briefing', 'profile'],
+  complete_setup: ['briefing', 'profile'],
 };
 
 // The tools that write, and what each one writes. A tool that writes is offered only to a
@@ -228,6 +231,28 @@ export function grantedWrites(scope) {
 // The boxes ticked when a person is asked: what the client asked for, or everything, but
 // never meals, the cycle and pregnancy on their own.
 export const proposedAreas = (requested) => (requested ?? AREAS).filter((area) => DEFAULT_AREAS.includes(area));
+
+// The boxes as they start when the person approved another agent before: the same as for the
+// newest of those, so every agent ends up reading the same. Only boxes that are ticked by
+// themselves follow it. Meals, the cycle and pregnancy, and changing settings, stay unticked
+// whatever the other agent may do: the person ticks those for each agent.
+//   grants    the person's agents as grants.list() gives them, oldest first
+//   clientId  the app that asks now; its own earlier approval is a step-up, not an example
+// Answers { name, areas, writes, more } or null. more: what the other agent may do that is
+// not carried over, in words.
+export function sameAsLast(grants, clientId, { requested = null, requestedWrites = null } = {}) {
+  const last = (grants ?? []).filter((g) => g.client_id !== clientId).at(-1);
+  if (!last) return null;
+  const held = last.areas ?? AREAS;
+  const areas = proposedAreas(requested).filter((area) => held.includes(area));
+  if (areas.length === 0) return null;
+  const writes = proposedWrites(requestedWrites).filter((area) => (last.writes ?? []).includes(area));
+  const more = [
+    ...(requested ?? AREAS).filter((area) => !DEFAULT_AREAS.includes(area) && held.includes(area)).map((area) => AREA_TEXT[area].name.replace(/^./, (c) => c.toLowerCase())),
+    ...(requestedWrites ?? WRITE_AREAS).filter((area) => !DEFAULT_WRITES.includes(area) && (last.writes ?? []).includes(area)).map((area) => WRITE_TEXT[area].short),
+  ];
+  return { name: last.name, areas, writes, more };
+}
 
 // The areas with their names, for a page that shows the boxes.
 export const areaList = () => AREAS.map((area) => ({ area, ...AREA_TEXT[area] }));

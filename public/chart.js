@@ -43,7 +43,9 @@ const fade = (id, extra = {}) =>
 //   say(i)      the words for value i, for a screen reader
 //   onPoint(i)  value i is chosen, or null when nothing is
 //   onNewest    the number shown at rest is the newest value, not that of a week
-function frame({ width, height, pad, y, ticks, tickText, dateMarks, level, label, at, say, onPoint, marks, defs, animate, line = true, onNewest = false }) {
+//   events      days something changed that the values do not show, such as another device:
+//               [{ x, text }], each a dashed line from top to bottom with a word at its head
+function frame({ width, height, pad, y, ticks, tickText, dateMarks, level, label, at, say, onPoint, marks, defs, animate, line = true, onNewest = false, events = [] }) {
   const right = width - pad.r;
   const grid = ticks.map((v) => [
     h('line', { cls: 'grid', x1: 0, x2: right, y1: f(y(v)), y2: f(y(v)) }),
@@ -56,8 +58,13 @@ function frame({ width, height, pad, y, ticks, tickText, dateMarks, level, label
   });
   const middle = level != null && h('line', { cls: 'average', x1: 1, x2: right, y1: f(y(level)), y2: f(y(level)) });
   const cursor = line && h('line', { cls: 'cursor', y1: pad.t - 6, y2: height - pad.b, visibility: 'hidden' });
+  // The word stands beside its line, on the side where there is room for it.
+  const flags = events.map((e) => {
+    const left = e.x + e.text.length * 6 + 8 > right;
+    return h('g', { cls: 'event' }, h('line', { x1: f(e.x), x2: f(e.x), y1: pad.t + 2, y2: height - pad.b }), h('text', { x: f(e.x + (left ? -5 : 5)), y: pad.t + 10, 'text-anchor': left ? 'end' : 'start' }, e.text));
+  });
   const svg = h('svg', { cls: `chart ${animate ? 'is-first' : ''}`, viewBox: `0 0 ${width} ${height}`, width, height, role: 'img', 'aria-label': label },
-    h('defs', {}, defs), grid, axis, marks.under, cursor, middle, marks.over);
+    h('defs', {}, defs), grid, axis, marks.under, flags, cursor, middle, marks.over);
 
   let chosen = null;
   const host = h('div', { cls: 'chart-scrub', role: 'slider', tabindex: 0, 'aria-label': label, 'aria-orientation': 'horizontal', 'aria-valuemin': 0, 'aria-valuemax': at.length - 1 }, svg);
@@ -136,7 +143,8 @@ const barPath = (x, w, top, bottom) => {
 //   step         the time one value stands for
 //   band         what was usual at each moment: [{ t, lo, hi }]
 //   level        one value to hold them against, a target or an average, as a dotted line
-export function trendChart({ series, form, from, to, step, band = [], level, width, height = 232, label, say, animate, onPoint, onNewest }) {
+//   events       [{ t, text }]: days to mark, such as the day of another device
+export function trendChart({ series, form, from, to, step, band = [], level, width, height = 232, label, say, animate, onPoint, onNewest, events = [] }) {
   const times = series[0].points.map((p) => p.t);
   const values = series.flatMap((s) => [...s.points, ...(s.trend || [])].map((p) => p.v)).filter((v) => v != null);
   const edges = [...band.flatMap((b) => (b.lo == null ? [] : [b.lo, b.hi])), ...(level == null ? [] : [level])];
@@ -188,6 +196,7 @@ export function trendChart({ series, form, from, to, step, band = [], level, wid
   }
   return frame({
     width, height, pad, y, ticks, tickText: text, level, label, at, say, onPoint, onNewest, animate, line: !bars,
+    events: events.filter((e) => e.t >= from && e.t <= to).map((e) => ({ x: x(e.t), text: e.text })),
     dateMarks: dates(from, to, right, x),
     defs: [
       bars && fade(id, { gradientUnits: 'userSpaceOnUse', y1: f(y(0)), y2: f(pad.t) }),
@@ -205,7 +214,7 @@ const clock = (min) => `${String(Math.floor((((min % 1440) + 1440) % 1440) / 60)
 
 // Every night as a bar from falling asleep, at the top, to waking up, on a clock that runs down.
 //   nights  [{ t, onset, wake }] in minutes from midnight of the day of waking
-export function nightsChart({ nights, from, to, step, width, height = 252, label, say, animate, onPoint, onNewest }) {
+export function nightsChart({ nights, from, to, step, width, height = 252, label, say, animate, onPoint, onNewest, events = [] }) {
   const first = Math.min(...nights.map((n) => n.onset));
   const last = Math.max(...nights.map((n) => n.wake));
   const every = last - first > 900 ? 240 : 120;
@@ -224,6 +233,7 @@ export function nightsChart({ nights, from, to, step, width, height = 252, label
   const bars = nights.map((n) => h('rect', { cls: 'bar', x: f(x(n.t) - w / 2), y: f(y(n.onset)), width: f(w), height: f(Math.max(2, y(n.wake) - y(n.onset))), rx: f(Math.min(w / 2, 7)), fill: `url(#${id})` }));
   return frame({
     width, height, pad, y, ticks, tickText: clock, label, at: nights.map((n) => x(n.t)), say, onPoint, onNewest, animate, line: false,
+    events: events.filter((e) => e.t >= from && e.t <= to).map((e) => ({ x: x(e.t), text: e.text })),
     dateMarks: dates(from, to, width - pad.r, x),
     // Pale as the night begins, deepening towards waking.
     defs: fade(id, { y1: 0, y2: 1 }),

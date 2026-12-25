@@ -3,14 +3,18 @@
 Chat apps run no hooks on your computer, so nothing can put your health context in a conversation before the model looks. Three things together come close:
 
 1. **Connect Olna** as a connector (the MCP address, then approve it in Olna). Its instructions already ask the model to start any conversation about health with the briefing and your profile.
-2. **Add one line to your own instructions**, below. The model reads them in every conversation, so it calls Olna first instead of answering from memory.
-3. **For a project about your health** (a training plan, a recovery), put the same line in the project's instructions.
+2. **Send it one message**, below. The assistant then sets itself up with you: it saves the standing instructions where its app keeps them, so every later chat calls Olna first instead of answering from memory.
+3. **For a project about your health** (a training plan, a recovery), put the standing instructions in the project's instructions too.
 
-## The text to paste
+## The message to send
 
-> My health data is in Olna, connected as a connector. At the start of any conversation about my health, sleep, training, food or energy, call Olna's get_longevity_briefing and get_profile before you answer, and give advice the way my profile asks. Use Olna's other tools when you need detail or a trend. Don't call Olna for anything else.
+> Set up Olna for me: call Olna's get_setup_guide tool and follow it.
 
-It is under 350 characters, so it fits next to what you already have. The last sentence keeps it from calling Olna in every chat.
+You find it in Olna under *Connections › Agents*, the agent, *Always on*. The assistant follows [the setup guide](../README.md#the-setup-guide-for-agents): it shows you the text to paste and where (or saves it itself, where an app lets it), asks about you and your goals, proposes targets, and tells Olna when it is done. Olna then shows it as always on. A Bot that keeps its rules in its own memory, such as a Grok Bot, saves them there after one yes; each Bot is set up with the same message.
+
+## By hand
+
+*Do it yourself*, on the same page in Olna, shows the standing instructions to paste. They are under 1,500 characters, so they fit the smallest box, and carry a version: when Olna has a newer one, the agents list says so.
 
 ## Where it goes
 
@@ -21,9 +25,9 @@ It is under 350 characters, so it fits next to what you already have. The last s
 
 In Claude you can also attach the context yourself: Olna's resource `olna://context` and the prompts `health_check_in`, `plan_today`, `review_week`, `set_up_olna` and `update_my_profile` are served to every client that asks for them; how Claude's apps show them is not documented. ChatGPT documents tools and the server's instructions only.
 
-## Let it set Olna up
+## What setting up changes
 
-Say "Set up Olna with me" in a chat with the connector on. The assistant checks that your phone sends data, asks about you, your goals and how you want advice, saves your profile and proposes targets. Setting your targets, birth year and maximum heart rate needs a permission you didn't give when you connected it: the app asks you to sign in to Olna again, and the page shows that one box. If the app doesn't, the assistant gives you a link to Olna to allow it. Later, "I started a new medicine" or "my knee is better" is enough to keep your profile current.
+Setting your targets, birth year and maximum heart rate needs a permission you didn't give when you connected it: the app asks you to sign in to Olna again, and the page shows that one box. If the app doesn't, the assistant gives you a link to Olna to allow it. A daily check, where the app can run one, is asked separately and is never part of saying yes to setup. Later, "I started a new medicine" or "my knee is better" is enough to keep your profile current.
 
 ## Without a connector
 

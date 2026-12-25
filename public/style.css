@@ -492,6 +492,7 @@ main:focus {
 input[type="text"],
 input[type="password"],
 input[type="number"],
+input[type="date"],
 select,
 textarea {
   width: 100%;
@@ -600,6 +601,27 @@ select {
 .area-choices legend {
   margin-bottom: var(--space-2);
   padding: 0;
+}
+
+/* One tile, a line per box, the way a list looks everywhere. The whole line is the box. */
+.area-list {
+  border-radius: var(--tile-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
+}
+
+.area-list > .check {
+  position: relative;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.area-list > .check + .check::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-4) auto calc(var(--space-4) + 1rem + var(--space-3));
+  height: 1px;
+  background: var(--ui-line);
 }
 
 .area-choice {
@@ -933,6 +955,7 @@ input.switch:checked::before {
 .empty-small,
 .pair-stage,
 .consent-check,
+.same-as,
 .skeleton {
   border-radius: var(--tile-radius);
   background: var(--tile);
@@ -1008,6 +1031,44 @@ input.switch:checked::before {
   background: var(--raised);
   box-shadow: var(--glass-control);
   color: var(--ui-ink-2);
+}
+
+/* The app an agent is: its own mark, filled with the text colour, or the first letter of its
+   name when the app has none. */
+.agent-mark {
+  flex: none;
+  fill: currentColor;
+}
+
+.agent-letter {
+  font-size: var(--text-control);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.agent-tile .agent-letter {
+  font-size: 1.5rem;
+}
+
+.link-end .agent-letter {
+  font-size: 1.125rem;
+}
+
+/* An agent that is always on: a dot on the corner of its icon. */
+.row-icon.is-on {
+  position: relative;
+}
+
+.row-icon.is-on::after {
+  content: "";
+  position: absolute;
+  top: -0.125rem;
+  right: -0.125rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  outline: 2px solid var(--ui-popover);
+  background: var(--ui-success);
 }
 
 .row-end,
@@ -1629,6 +1690,50 @@ select.select-title {
 .chart .cursor {
   stroke: var(--ui-ink-2);
   stroke-width: 1;
+}
+
+.field-box.is-text {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--tile-radius);
+}
+
+.field-box.is-text p {
+  margin: 0;
+  line-height: 1.5;
+  /* The text as it is pasted: its own paragraphs. */
+  white-space: pre-line;
+}
+
+.switch-does {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.switch-does li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.switch-does .icon {
+  flex: none;
+  margin-top: 0.1875rem;
+  color: var(--ui-success);
+}
+
+.chart .event line {
+  stroke: var(--ui-ink-2);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart .event text {
+  fill: var(--ui-ink);
+  font-weight: 500;
 }
 
 .chart .average {
@@ -2436,9 +2541,77 @@ svg.spark .ring {
   line-height: 1.5;
 }
 
+.same-as {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.same-as-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+/* The link is tall enough for a finger without pushing the tile's lines apart. */
+.same-as-head .link {
+  margin-block: calc(-1 * var(--space-3));
+}
+
+.same-as p {
+  margin: 0;
+}
+
 .consent-facts {
   padding-left: var(--space-4);
   border-left: 2px solid var(--ui-line);
+}
+
+/* What an agent may do and what it never can, a line each. */
+.may-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  line-height: 1.5;
+}
+
+.may-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.may-list .icon {
+  flex: none;
+  margin-top: 0.125rem;
+  color: var(--ui-success);
+}
+
+.may-list .is-not,
+.may-list .is-not .icon {
+  color: var(--ui-ink-2);
+}
+
+/* Refusing is as easy to press as approving. */
+.consent .flow-actions .btn {
+  flex: 1;
+  height: 3.25rem;
+  border-radius: var(--field-radius);
+  font-size: 1rem;
+}
+
+.consent h1 {
+  overflow-wrap: anywhere;
+}
+
+.consent-who {
+  text-align: center;
+}
+
+.consent-who .link {
+  text-decoration-color: currentColor;
 }
 
 .consent-check {
@@ -2571,6 +2744,16 @@ svg.spark .ring {
   display: none;
 }
 
+/* On a page with a picture everything stands in the middle, and how it stands is the quiet
+   line under the lead: the spinner says it is still going, so the words need no dots. */
+.is-pictured > .live {
+  justify-content: center;
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+  font-weight: 400;
+}
+
 .pulse {
   flex: none;
   width: 0.5rem;
@@ -2588,10 +2771,14 @@ svg.spark .ring {
   background: var(--ui-danger);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .pulse.waiting {
-    animation: breathe 1.2s var(--ease-travel) infinite alternate;
-  }
+/* Still going: eight spokes, the brightest one moving round in steps. */
+.spinner {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  animation: turn 0.8s steps(8) infinite;
 }
 
 .pair-code {
@@ -2654,18 +2841,18 @@ svg.spark .ring {
 }
 
 .link-wire::before,
-.is-ok > .flow-top .link-wire::after {
+:is(.is-ok > .flow-top, .link-line.is-ok) .link-wire::after {
   content: "";
   position: absolute;
   inset: calc(50% - 0.75px) var(--space-2) auto;
   border-top: 1.5px solid var(--ui-line-2);
 }
 
-.is-ok > .flow-top .link-wire::after {
+:is(.is-ok > .flow-top, .link-line.is-ok) .link-wire::after {
   border-color: var(--ui-ink);
 }
 
-.is-todo > .flow-top .link-wire::before,
+:is(.is-todo > .flow-top, .link-line.is-todo) .link-wire::before,
 .is-bad > .flow-top .link-wire::before {
   border-top-style: dashed;
   border-color: var(--field-edge);
@@ -2684,7 +2871,7 @@ svg.spark .ring {
   background: var(--ui-bg);
 }
 
-.is-ok > .flow-top .link-mark {
+:is(.is-ok > .flow-top, .link-line.is-ok) .link-mark {
   background: var(--ui-strong) var(--glass-light);
   box-shadow: var(--glass-filled);
   color: var(--ui-on-strong);
@@ -2700,6 +2887,11 @@ svg.spark .ring {
   color: var(--ui-danger);
 }
 
+/* In a sheet the line stops short of the mark on the sheet's own colour. */
+.dialog .link-mark {
+  outline-color: var(--ui-popover);
+}
+
 .link-facts {
   padding: var(--space-4);
   border-radius: var(--field-radius);
@@ -2713,12 +2905,12 @@ svg.spark .ring {
 
 /* The line is drawn once, and the tick lands on it as it arrives. */
 @media (prefers-reduced-motion: no-preference) {
-  .is-ok > .flow-top .link-wire::after {
+  :is(.is-ok > .flow-top, .link-line.is-ok) .link-wire::after {
     transform-origin: 0 50%;
     animation: draw var(--move-page) backwards;
   }
 
-  .is-ok > .flow-top .link-mark {
+  :is(.is-ok > .flow-top, .link-line.is-ok) .link-mark {
     animation: land var(--ui-duration-spring-y) var(--ui-ease-spring-y) 160ms backwards;
   }
 }
@@ -2807,9 +2999,319 @@ svg.spark .ring {
 }
 
 .dialog-head h2 {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 1rem;
   line-height: 1.5rem;
   outline: none;
+}
+
+/* A page with a picture has no title beside the arrow: it stands under the picture. */
+.dialog-close {
+  margin-left: auto;
+}
+
+.dialog-body.is-pictured {
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+  text-align: center;
+}
+
+.is-pictured > * {
+  flex: none;
+}
+
+/* Every page with a picture is as tall as the next, so the sheet stays still from step to step. */
+.dialog:has(> .is-pictured) {
+  min-height: min(30.5rem, calc(100dvh - 2.5rem));
+}
+
+.dialog-body.is-pictured > h2 {
+  margin-bottom: var(--space-1);
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  outline: none;
+}
+
+/* The picture takes the room the words leave. */
+.sheet-picture {
+  display: grid;
+  flex: 1 0 auto;
+  place-items: center;
+  min-height: 10rem;
+  padding-block: var(--space-2) var(--space-5);
+}
+
+.sheet-picture:has(.agent-tile) {
+  flex: none;
+  min-height: 0;
+}
+
+.sheet-lead {
+  max-width: 22rem;
+  margin: 0 auto var(--space-4);
+  color: var(--ui-ink-2);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.dialog-body:not(.is-pictured) > .sheet-lead {
+  max-width: none;
+  margin-inline: 0;
+  text-align: left;
+  text-wrap: pretty;
+}
+
+.dialog-body > .sheet-lead:last-child,
+.dialog-body > .sheet-lead:has(+ .error:empty) {
+  margin-bottom: 0;
+}
+
+.dialog-body > .stack + .caption {
+  margin-top: var(--space-3);
+}
+
+.is-pictured .list {
+  text-align: left;
+}
+
+.agent-tile {
+  width: 3.5rem;
+  height: 3.5rem;
+  margin: 0;
+  border-radius: 23%;
+  color: var(--ui-ink);
+}
+
+.agent-tile.is-on::after {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+/* Connecting an agent. The steps for one app: a number, then what to do, one under the other. */
+.do-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  text-align: left;
+}
+
+.do-steps > li {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr;
+  gap: var(--space-3);
+  align-items: start;
+  counter-increment: step;
+  text-wrap: pretty;
+}
+
+.do-steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: var(--glass-control);
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A page with steps is for reading and copying: the picture is short, and what follows the
+   steps stands left, a little apart. */
+.is-pictured:has(> .do-steps) > .sheet-picture {
+  min-height: 0;
+  padding-block: var(--space-2) var(--space-4);
+}
+
+.is-pictured:has(> .do-steps) > h2 {
+  margin-bottom: var(--space-4);
+}
+
+.is-pictured > .do-steps ~ *,
+.is-pictured > .sheet-lead + .field {
+  margin-top: var(--space-4);
+  text-align: left;
+}
+
+.is-pictured > .field ~ .live,
+.is-pictured > .do-steps ~ .live {
+  margin-top: var(--space-4);
+}
+
+.is-pictured > .live + .caption {
+  margin-top: var(--space-3);
+  text-align: center;
+}
+
+/* What to send the agent, as the person would say it. */
+.say {
+  max-width: 22rem;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--tile-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
+  color: var(--ui-ink);
+  text-align: left;
+  text-wrap: pretty;
+}
+
+.flow > .say {
+  max-width: none;
+  margin: 0;
+}
+
+/* In the first setup the same pages stand left, and the waiting line is as quiet as in a sheet. */
+.flow > .live {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+  font-weight: 400;
+}
+
+.flow-stack:empty {
+  display: none;
+}
+
+#connect-more {
+  margin-top: var(--space-2);
+}
+
+/* An example chat: a question, a look in Olna, an answer that knows about your night. */
+.chat-picture {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: min(100%, 19rem);
+}
+
+.bubble {
+  max-width: 85%;
+  padding: var(--space-2) var(--space-4);
+  border-radius: 1.25rem;
+  border-bottom-left-radius: var(--ui-radius-tiny);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
+  text-align: left;
+}
+
+.bubble.is-you {
+  align-self: flex-end;
+  border-radius: 1.25rem;
+  border-bottom-right-radius: var(--ui-radius-tiny);
+  background: var(--ui-strong) var(--glass-light);
+  box-shadow: var(--glass-filled);
+  color: var(--ui-on-strong);
+}
+
+.chat-read {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-left: var(--space-1);
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+}
+
+.chat-read img {
+  border-radius: 23%;
+}
+
+/* Where to go in another app: one stop per press, and the last one is where you paste. */
+.path-picture {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.path-picture li {
+  position: relative;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-6);
+  color: var(--ui-ink-2);
+}
+
+.path-picture li::before {
+  content: "";
+  position: absolute;
+  top: calc(50% - 0.25rem);
+  left: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--field-edge);
+}
+
+.path-picture li + li::after {
+  content: "";
+  position: absolute;
+  bottom: calc(50% + 0.5rem);
+  left: calc(0.25rem - 0.75px);
+  height: calc(100% - 1rem);
+  border-left: 1.5px solid var(--ui-line-2);
+}
+
+.path-picture li:last-child {
+  color: var(--ui-ink);
+  font-weight: 500;
+}
+
+.path-picture li:last-child::before {
+  background: var(--ui-strong);
+  outline: 3px solid var(--ui-line);
+}
+
+/* The chat plays once: the question, the look in Olna, the answer. */
+@media (prefers-reduced-motion: no-preference) {
+  .chat-picture > * {
+    transform-origin: 0 100%;
+    animation: say 360ms var(--ease-out) backwards;
+  }
+
+  .chat-picture > .is-you {
+    transform-origin: 100% 100%;
+    animation-delay: 160ms;
+  }
+
+  .chat-picture > .chat-read {
+    animation-delay: 620ms;
+  }
+
+  .chat-picture > :last-child {
+    animation-delay: 1100ms;
+  }
+
+  .path-picture li {
+    animation: rise 300ms var(--ease-out) backwards;
+  }
+
+  .path-picture li:nth-child(2) {
+    animation-delay: 60ms;
+  }
+
+  .path-picture li:nth-child(n + 3) {
+    animation-delay: 130ms;
+  }
+}
+
+.dialog-head:has(.dialog-back) {
+  gap: var(--space-1);
+  padding-left: var(--space-3);
 }
 
 .is-alert .dialog-head {
@@ -2823,6 +3325,21 @@ svg.spark .ring {
   overflow-y: auto;
   overscroll-behavior: contain;
   line-height: 1.5;
+}
+
+/* Another page of the same sheet comes in from the side it lies on. */
+.dialog:has(> .is-from-next, > .is-from-back) {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dialog-body.is-from-next {
+    animation: page-next 220ms var(--ease-out);
+  }
+
+  .dialog-body.is-from-back {
+    animation: page-back 220ms var(--ease-out);
+  }
 }
 
 .is-alert .dialog-body {
@@ -2840,6 +3357,19 @@ svg.spark .ring {
 
 .is-alert .dialog-foot {
   padding: 0 var(--space-5) var(--space-5);
+}
+
+/* A small remark goes last, under the buttons. */
+.dialog-foot .caption {
+  flex: 1 0 100%;
+  text-align: center;
+}
+
+/* The next step of a sheet: as wide as the sheet, with the way out under it. */
+.dialog-foot .btn-block {
+  flex: 1 0 100%;
+  height: 3rem;
+  border-radius: var(--field-radius);
 }
 
 .sheet-status {
@@ -3122,6 +3652,7 @@ input.command-input:focus-visible {
   input[type="text"],
   input[type="password"],
   input[type="number"],
+  input[type="date"],
   select,
   .row input,
   .row select,
@@ -3136,6 +3667,7 @@ input.command-input:focus-visible {
   input[type="text"],
   input[type="password"],
   input[type="number"],
+  input[type="date"],
   select,
   textarea,
   .row input,
@@ -3382,7 +3914,7 @@ input.command-input:focus-visible {
   /* The button that moves on sits where a thumb reaches. */
   .flow-actions .btn,
   .dialog-actions .btn,
-  .dialog-foot .btn {
+  .dialog-foot .btn:not(.btn-block) {
     flex: 1;
   }
 
@@ -3437,6 +3969,30 @@ input.command-input:focus-visible {
   from {
     opacity: 0;
     translate: 0 0.5rem;
+  }
+}
+
+/* A line in a chat arrives from the side of whoever says it. */
+@keyframes say {
+  from {
+    opacity: 0;
+    scale: 0.92;
+    translate: 0 0.375rem;
+  }
+}
+
+/* The next page of a sheet, and the way back. */
+@keyframes page-next {
+  from {
+    opacity: 0;
+    translate: 1rem 0;
+  }
+}
+
+@keyframes page-back {
+  from {
+    opacity: 0;
+    translate: -1rem 0;
   }
 }
 
