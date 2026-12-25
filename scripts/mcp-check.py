@@ -30,10 +30,12 @@ from mcp.shared.auth import OAuthClientMetadata
 
 failures = 0
 SENT_STEPS = "4321"
-READ_TOOLS = ["get_activity", "get_events", "get_longevity_briefing", "get_metrics", "get_profile", "get_sleep", "get_sources", "get_workouts", "list_connections", "list_metrics", "recall"]
+READ_TOOLS = ["get_activity", "get_events", "get_longevity_briefing", "get_metrics", "get_profile", "get_setup_guide", "get_sleep", "get_sources", "get_workouts", "list_connections", "list_metrics", "recall"]
 WRITE_TOOLS = ["forget", "remember", "update_profile"]
 # Changing the settings (write:settings): never ticked by itself; the OAuth check ticks it.
 SETTINGS_TOOLS = ["set_body", "set_targets"]
+# Only for an agent that signed in: it says its own setup is done.
+SIGNED_IN_TOOLS = ["complete_setup"]
 # Words nobody else saves, to find and remove what this check saved.
 MARK = "mcp-check zebra quokka"
 
@@ -104,7 +106,7 @@ async def use(url, headers=None, sent=False, auth=None, writes=False, remember=F
             expect(init.server_info.name == "hale", f"handshake, protocol {init.protocol_version}")
             await session.send_ping()
             tools = sorted(t.name for t in (await session.list_tools()).tools)
-            want = sorted(READ_TOOLS + (WRITE_TOOLS + SETTINGS_TOOLS if writes else []))
+            want = sorted(READ_TOOLS + (WRITE_TOOLS + SETTINGS_TOOLS if writes else []) + (SIGNED_IN_TOOLS if auth else []))
             expect(tools == want, f"{len(want)} tools are offered", tools)
             if remember:
                 await memory(session)
