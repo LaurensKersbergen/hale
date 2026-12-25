@@ -35,7 +35,7 @@ It prints a sign-in link. Open it. To run it in the background instead, use `nod
 
 **2. Connect your iPhone**
 
-The page shows a code. Open the Olna app on your iPhone, scan it, and allow access to Health. Your history arrives within a minute or two, and from then on the phone syncs by itself.
+The page shows a code. Open the Olna app on your iPhone, scan it, and allow access to Health. The last two weeks arrive within a minute, older history follows while the app is open, and from then on the phone syncs by itself.
 
 ![Pairing: scan the code with the iPhone app](docs/pair.png)
 
@@ -382,7 +382,7 @@ The [data model](docs/data-model.md) describes the tables in each person’s dat
 
 ## The iPhone app
 
-The app lives in [`ios/`](ios). It does three things: pair with your server, read what Apple Health holds, and send what is new. The first sync sends your history newest first, so recent days are usable within a minute. It sends every kind of data you allow on the Health permission screen, about 120 kinds of measurements plus sleep, mindful minutes, workouts, meals and the cycle log (which includes pregnancy and pregnancy tests), and nothing you do not allow there. A record you delete in Health is removed from the server at the next sync when it was sent as a single record; [How the numbers are made](#how-the-numbers-are-made) has the exception. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
+The app lives in [`ios/`](ios). It does three things: pair with your server, read what Apple Health holds, and send what is new. The first sync sends your history newest first, so recent days are usable within a minute. Once the last two weeks of every kind are on the server the app says it is up to date, and adds older history underneath, several windows of time at once, while it is open and when iOS gives it time in the background. It sends every kind of data you allow on the Health permission screen, about 120 kinds of measurements plus sleep, mindful minutes, workouts, meals and the cycle log (which includes pregnancy and pregnancy tests), and nothing you do not allow there. A record you delete in Health is removed from the server at the next sync when it was sent as a single record; [How the numbers are made](#how-the-numbers-are-made) has the exception. iOS wakes it when Health receives new data, about once an hour, so there is nothing to remember.
 
 Build it once on a Mac with Xcode 16 or newer:
 

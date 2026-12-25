@@ -183,6 +183,8 @@ struct Check {
         // Weighed in Los Angeles at a moment that is already dayA here but still dayB over there.
         let abroad = at(dayA, 6, 30)
         quantity(.bodyMass, 78.4, abroad, zone: "America/Los_Angeles", source: withings)
+        // A weigh-in three years back, with nothing in between: the history reaches it all the same.
+        quantity(.bodyMass, 84.0, calendar.date(byAdding: .year, value: -3, to: at(dayA, 7))!, source: withings)
         quantity(.bodyFatPercentage, 0.175, at(dayA, 7))
         quantity(.waistCircumference, 84.5, at(dayA, 7), source: HKSourceRevision(source: "Zepp", productType: "Watch6,2"))
         // Kinds beyond the nine of the briefing: raw readings, an additive kind, one the server
@@ -228,7 +230,7 @@ struct Check {
         health.add(period)
         // Everything that is sent sample by sample. Steps, exercise minutes and active energy are not: they go as hourly totals.
         // The last two are the meal and the cycle entry.
-        let individual = 12_000 + 1 + 1 + 2 + 1 + 1 + 4 + 2 + 3 + 1 + 2 + 1 + 1 + 1
+        let individual = 12_000 + 1 + 1 + 3 + 1 + 1 + 4 + 2 + 3 + 1 + 2 + 1 + 1 + 1
 
         // What the server's delivery log says arrived, per kind, and how each delivery was described.
         func deliveries(after id: Int = 0) async -> [[String: Any]] {
@@ -271,6 +273,7 @@ struct Check {
         expect(ConnectionStore.load() == (model.connection), "the stored connection reads back identically")
         expect(model.hasSentData && model.lastSync != nil, "the app reports that data was sent")
         expect(model.history == 1 && model.sent > 0, "and that the whole history is there", "\(model.history), \(model.sent) sent")
+        expect(model.historyReach == nil && model.hasRecentHistory && !model.isSendingHistory && !model.isCheckingNew, "with nothing left to send, nothing is said to be on its way", "\(String(describing: model.historyReach))")
         // A new feed first walks to the end of what Health has, to find the anchor of this moment
         // (served), and then sends the history from the newest sample back (historyServed). The
         // sample on the edge of two requests is sent in both.
@@ -321,6 +324,7 @@ struct Check {
         expect(["heart_rate", "respiratory_rate", "dietary_protein", "mindful_min"].map { got[$0] ?? 0 } == [3, 1, 1, 1], "kinds outside the briefing arrive: heart rate, breathing, food, mindful minutes", "\(got)")
         expect(got["active_energy"] == 1 && got["exercise_min"] == 1, "active energy arrives as one hourly total, merged by Apple Health, and each total is sent once", "\(got)")
         expect(got["dietary_calcium"] == 1, "a kind the server has no name for is kept as well", "\(got)")
+        expect(got["weight"] == 3, "a weigh-in from three years back, with nothing in between, arrives too", "\(got)")
         expect((got["hrv"] ?? 0) >= 12_000 && runs.allSatisfy { size($0) <= 5000 }, "with the app open a request carries at most 5000 records", "\(runs.map(size))")
         let sorts = Set(runs.map { text($0, "kind") })
         expect(runs.allSatisfy(isDescribed) && sorts == ["live", "historical"], "every delivery says whether it is history or new, what caused it, and which sync it belongs to", "\(runs.prefix(3))")
@@ -356,6 +360,14 @@ struct Check {
         expect(health.served == passed && health.historyServed == historyRead, "no sample was read a second time", "served \(health.served), history \(health.historyServed)")
         rows = await values()
         expect(number(rows, dayA, "steps") == 2000 && number(rows, dayA, "sleep_min") == 450, "the totals on the server did not change")
+
+        print("5b. Asking twice at once makes one sync")
+        let before5b = newest(await deliveries())
+        async let first5b: Void = model.sync()
+        async let second5b: Void = model.sync()
+        _ = await (first5b, second5b)
+        let sessions5b = Set(await deliveries(after: before5b).map { text($0, "session") })
+        expect(sessions5b.count == 1, "opening the app while it syncs asks for nothing the running sync does not do", "\(sessions5b.count) syncs")
 
         print("6. New data while the app is in the background")
         var seen = newest(await deliveries())
@@ -421,6 +433,7 @@ struct Check {
         while model.isSyncing { try? await Task.sleep(nanoseconds: 50_000_000) }
         rows = await values()
         expect(model.problem == nil && number(rows, dayA, "steps") == 2400 && health.historyServed == historyBefore9, "in the background only what is new is sent, also when Apple Health wakes the app: it gets its answer without waiting for the history", "history \(health.historyServed - historyBefore9)")
+        expect(!model.hasRecentHistory && model.historyReach != nil, "until the last weeks of every kind are on the server, the app does not call itself up to date", "\(String(describing: model.historyReach))")
         // By the thirtieth delivery only the HRV readings are left, several of them on their way at
         // once. One is refused for good while newer and older ones are stored: the sync stops, and
         // the next one has to go back for the part that is missing.
@@ -429,8 +442,14 @@ struct Check {
         expect(Refusals.given == 1 && model.problem == "Refused by the check.", "a delivery the server refuses ends the sync and says why", "\(Refusals.given) \(String(describing: model.problem))")
         // The server is then too busy for a while: six rounds of three deliveries, where the app
         // gives up after five tries when nobody says when to come back.
+        // iOS starts the processing task while Health has woken the app for new data. The task
+        // waits for that sync, which sends the history for it.
         Refusals.busy(for: 18)
+        let woken = Task { await model.sync(.observer) }
+        while !model.isSyncing { await Task.yield() }
         await model.sync(.backgroundProcessing)
+        expect(!model.isSyncing && model.history == 1, "a processing task that starts during another sync waits for it, and the history is sent", "syncing \(model.isSyncing), history \(model.history)")
+        await woken.value
         expect(Refusals.given >= 18 && model.problem == nil, "a busy server that says when to come back is asked again until it has time", "\(Refusals.given) \(String(describing: model.problem))")
         UIApplication.shared.applicationState = .active
         rows = await values()
