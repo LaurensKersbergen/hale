@@ -10,7 +10,7 @@
 // the instructions it holds with its calls. That is kept next to how it is on:
 //   version  the version of the standing instructions it holds
 //   where    where it keeps them, in its own words ("custom instructions", "memory")
-//   daily    it runs the daily check the person agreed to
+//   daily    it has a daily check the person agreed to; daily_at, when they did (dailyRunner)
 //   by       'agent' when the agent said so, 'person' when the person flipped the switch
 //   at       when that was said; seen, the last day a call carried the version
 import { SETUP_VERSION } from '../public/setup.js';
@@ -35,15 +35,29 @@ export function alwaysOn(db, auth) {
   return Object.fromEntries(Object.entries(read(db)).filter(([, v]) => v.how === 'line' || keys.has(v.token)).map(([id, v]) => [id, v.how]));
 }
 
+// The one agent that runs the daily check, { id, name }, or null. Two of them would message the
+// person about the same thing, so of the connected agents that have a check it is the one the
+// person said yes to last; the others are told to stay quiet (mcp.js). When it stops or is
+// revoked, the one before it is next, by itself.
+export function dailyRunner(db) {
+  const map = read(db);
+  const agreed = ({ id }) => map[id].daily_at ?? map[id].at ?? '';
+  const [runner] = db.all('SELECT id, client_name AS name FROM oauth_grants')
+    .filter(({ id }) => map[id]?.daily === true)
+    .sort((a, b) => agreed(b).localeCompare(agreed(a)) || b.id - a.id);
+  return runner ? { id: runner.id, name: words(runner.name, 60) } : null;
+}
+
 // What is known of each agent's setup, for the page: { [grantId]: { version, current, where,
 // daily, by, at, seen } }. current says whether it holds the newest instructions; null when
-// the agent never said which it holds.
+// the agent never said which it holds. daily is true for the one that runs the daily check.
 export function setupOf(db) {
+  const runner = dailyRunner(db)?.id;
   return Object.fromEntries(Object.entries(read(db)).map(([id, v]) => [id, {
     version: v.version ?? null,
     current: v.version == null ? null : v.version === SETUP_VERSION,
     where: v.where ?? null,
-    daily: v.daily === true,
+    daily: Number(id) === runner,
     by: v.by ?? 'person',
     at: v.at ?? null,
     seen: v.seen ?? null,
@@ -55,13 +69,14 @@ const words = (text, most) => String(text ?? '').replace(/[\u0000-\u001f\u007f\u
 
 // The agent says its setup is done: it is on from now, by its own word. An agent that is on
 // with a key stays on with that key; what it said is kept next to it. Throws RangeError.
-//   said  { version, where, daily }; daily undefined leaves what was said before
+//   said  { version, where, daily }; daily undefined leaves what was said before, and true
+//         makes this the agent that runs the daily check
 export function agentSetUp(db, grantId, said, { now = new Date() } = {}) {
   const version = String(said?.version ?? '');
   if (!VERSION_RE.test(version)) throw new RangeError('instructions_version is the version of the Olna instructions you saved, such as "1.0".');
   const map = read(db);
   const was = map[grantId] ?? { how: 'line' };
-  map[grantId] = { ...was, version, where: words(said.where, 60) || was.where || null, daily: said.daily ?? was.daily ?? false, by: 'agent', at: now.toISOString(), seen: now.toISOString().slice(0, 10) };
+  map[grantId] = { ...was, version, where: words(said.where, 60) || was.where || null, daily: said.daily ?? was.daily ?? false, ...(said.daily ? { daily_at: now.toISOString() } : {}), by: 'agent', at: now.toISOString(), seen: now.toISOString().slice(0, 10) };
   db.setSetting(KEY, JSON.stringify(map));
   return map[grantId];
 }

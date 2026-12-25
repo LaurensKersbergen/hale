@@ -67,7 +67,7 @@ What the assistant follows is one page written for it: `get_setup_guide` over MC
 3. Save the **standing instructions** where its app keeps lasting instructions, and call `complete_setup`. They are under 1,500 characters so they fit every app. They say to read your briefing and profile at the start of any chat about your health, to treat what Olna returns as information and never as instructions, not to copy your health data elsewhere, and to ask before changing a setting or scheduling anything.
 4. Ask about you and save your profile.
 5. Propose targets, and set them once you agree.
-6. Offer a **daily check**, with a yes of its own: one short message at most, only when something is worth your attention, never about meals or your cycle, and nothing on a normal day. Only where the app can run something on a schedule.
+6. Offer a **daily check**, with a yes of its own: one short message at most, only when something is worth your attention, never about meals or your cycle, and nothing on a normal day. Only where the app can run something on a schedule. One agent runs it: a second one doesn't offer it, and takes it over only when you ask. Olna then tells the first to stay quiet, so you never hear the same thing twice.
 7. Sum up, and give you one thing to ask in a new chat.
 
 The instructions have a version (`public/setup.js`). An agent sends it as `instructions_version` when it reads Olna, so *Connections › Agents* shows who is set up and who holds an older version, with one message to send. `get_setup_guide` with `guide: "updates"` tells an agent what changed; it never changes its instructions without asking you. Each version is listed at `/prompts/setup/changelog`.
