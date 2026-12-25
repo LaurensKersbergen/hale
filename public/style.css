@@ -3266,12 +3266,18 @@ svg.spark .ring {
   margin: 0;
 }
 
-/* In the first setup the same pages stand left, and the waiting line is as quiet as in a sheet. */
-.flow > .live {
+/* In the first setup the same pages stand left, and the waiting line is as quiet as in a sheet.
+   With a main button it stands under that button, in the middle like the words on it. */
+.flow > .live,
+.flow-stack > .live {
   margin: 0;
   color: var(--ui-ink-2);
   font-size: var(--text-control-sm);
   font-weight: 400;
+}
+
+.flow-stack > .live {
+  justify-content: center;
 }
 
 .flow-stack:empty {

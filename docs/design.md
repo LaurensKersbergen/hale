@@ -187,7 +187,8 @@ Connecting an agent (`connectFlow` in `public/connect.js`) is three pages, the s
 and in the first setup. First the apps, as rows with their marks: the ones that work with this
 server's address first, six of them, and "More apps" for the rest. Each row says how much work it
 is. Then the steps for that one app: numbered, with what there is to copy, one main button when
-the app has a button that does it (the by-hand way is then folded), and "Waiting for NAME". When
+the app has a button that does it (the by-hand way is then folded), and "Waiting for NAME", in the
+first setup under that button: it is what happens after the press. When
 the app signs in, the page turns into "NAME is connected" by itself, with the tick on the line and
 the one message to send. Nothing technical stands on the first page: the address appears only
 where a step asks for it, and a server that an app cannot reach is said on that app's page, not as

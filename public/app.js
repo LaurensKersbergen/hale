@@ -670,10 +670,12 @@ function renderOnboarding() {
   const show = (title, lead, body, { picture, actions = [], back, focus } = {}) => {
     const parts = [body].flat(Infinity).filter(Boolean);
     const folded = (part) => part.matches?.('details');
+    // Waiting starts once the main button is pressed, so it is said under that button.
+    const waiting = (part) => actions.length > 0 && part.matches?.('.live');
     const next = flowScreen({ title, step: 2, of: 2, cls: 'onboarding', top: picture },
       lead && h('p', { cls: 'hint' }, lead),
-      parts.filter((part) => !folded(part)),
-      h('div', { cls: 'stack flow-stack' }, actions, back && h('button', { cls: 'btn btn-quiet btn-block', type: 'button', onclick: back }, 'Back')),
+      parts.filter((part) => !folded(part) && !waiting(part)),
+      h('div', { cls: 'stack flow-stack' }, actions, parts.filter(waiting), back && h('button', { cls: 'btn btn-quiet btn-block', type: 'button', onclick: back }, 'Back')),
       // What is folded away is for the few who need it: it stands under the buttons.
       parts.filter(folded),
     );
