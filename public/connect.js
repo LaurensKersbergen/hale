@@ -118,6 +118,10 @@ const copyBlock = (label, value) => (value.includes('\n')
 const EFFORT = { 'one-click': 'One click', command: 'One command', settings: 'In its settings', code: 'In your own code' };
 // How many apps stand in the list before "More apps".
 const APPS_FIRST = 6;
+// How long the page waits for an app before it offers help, and before it stops asking the
+// server and says so. Signing in and approving takes well under a minute when nothing is wrong.
+const HELP_AFTER_MS = 30_000;
+const STOP_AFTER_MS = 5 * 60_000;
 
 // Connecting an agent, one thing on each page: which app, the steps for that app, and the one
 // message to send it once it is in. The page with the steps waits: when the app signs in and is
@@ -131,10 +135,10 @@ const APPS_FIRST = 6;
 export function connectFlow({ show, onKey, done, first = [] }) {
   const { base_url: b, reach } = state.status;
   let watch = null;
-  let check = null;
+  let wait = null;
   const stop = () => {
     clearInterval(watch);
-    window.removeEventListener('focus', check);
+    window.removeEventListener('focus', wait);
     watch = null;
   };
   // Every page ends the waiting of the one before it, before it starts its own.
@@ -143,11 +147,21 @@ export function connectFlow({ show, onKey, done, first = [] }) {
   // Apps that work with this server's address come first.
   const apps = [...APPS].sort((x, y) => reachable(y, b, reach) - reachable(x, b, reach));
 
-  // Asks every few seconds whether an agent signed in that was not there before, and at once
-  // when the person comes back to this tab from approving it.
-  const waitFor = (name) => {
+  // Asks every few seconds whether an agent signed in that was not there before. After a while
+  // the line offers what to check, in place; later it stops and says nothing came. Coming back
+  // to this tab from approving, or "Check again", asks at once and waits anew.
+  //   trouble  what to check, one sentence each
+  const waitFor = (name, trouble) => {
     const before = new Set((state.status.agents || []).map((a) => a.id));
-    check = async () => {
+    const said = h('span', { cls: 'live-text', role: 'status' });
+    const checks = h('ul', { cls: 'plain hint', id: 'connect-trouble', hidden: true }, trouble.map((text) => h('li', {}, text)));
+    const again = h('button', { cls: 'link', type: 'button', id: 'connect-again', hidden: true, onclick: () => wait() }, 'Check again');
+    const help = h('button', { cls: 'link', type: 'button', id: 'connect-help', hidden: true, 'aria-expanded': 'false', 'aria-controls': checks.id }, 'Having trouble?');
+    help.addEventListener('click', () => {
+      checks.hidden = !checks.hidden;
+      help.setAttribute('aria-expanded', String(!checks.hidden));
+    });
+    const check = async () => {
       try {
         state.status = await api('/api/status');
       } catch {
@@ -156,9 +170,36 @@ export function connectFlow({ show, onKey, done, first = [] }) {
       const fresh = (state.status.agents || []).find((a) => !before.has(a.id));
       if (fresh && watch) connected(fresh.name);
     };
-    watch = setInterval(check, 3000);
-    window.addEventListener('focus', check);
-    return h('p', { cls: 'live', id: 'connect-waiting', role: 'status' }, spinner(), `Waiting for ${name}`);
+    wait = () => {
+      clearInterval(watch);
+      const since = Date.now();
+      again.hidden = true;
+      said.replaceChildren(spinner(), `Waiting for ${name}`);
+      watch = setInterval(() => {
+        const waited = Date.now() - since;
+        if (waited >= HELP_AFTER_MS) help.hidden = false;
+        if (waited < STOP_AFTER_MS) return void check();
+        clearInterval(watch);
+        again.hidden = false;
+        said.replaceChildren(`Nothing from ${name} yet`);
+      }, 3000);
+      check();
+    };
+    wait();
+    window.addEventListener('focus', wait);
+    return h('div', { cls: 'live', id: 'connect-waiting' }, said, again, help, checks);
+  };
+
+  // What to check when an app does not come: what adds it, the sign-in, and whether it is in already.
+  const troubleWith = ({ name, how, link }) => {
+    const known = markOf(name) && (state.status.agents || []).find((a) => markOf(a.name) === markOf(name));
+    return [
+      how === 'one-click' ? `Nothing opened? Check that ${name} is installed, then choose ${link.label} again. Or do it by hand, below.`
+        : how === 'command' ? `The command failed? Check that ${name} is installed, then run it again.`
+          : 'Not added? Check that you pasted all of it, then try again.',
+      `Added, but Olna did not open? Find Olna in the settings of ${name} and sign in there.`,
+      known && `${known.name} is connected already. If it can read Olna, you are done.`,
+    ].filter(Boolean);
   };
 
   function choose({ all = false, from, focus } = {}) {
@@ -193,7 +234,7 @@ export function connectFlow({ show, onKey, done, first = [] }) {
       h('ol', { cls: 'do-steps' }, g.steps.map((step) => h('li', {}, step))),
       // With a button that does it, what there is to copy is the other way, and stays folded.
       ...(g.link && g.how === 'one-click' ? [] : copies),
-      !byKey && waitFor(g.name),
+      !byKey && waitFor(g.name, troubleWith(g)),
       more(g.link && g.how === 'one-click' && copies.length ? 'Do it by hand, and good to know' : 'Good to know', ...(g.link && g.how === 'one-click' ? copies : []), ...help),
     ], { picture: linkLine(g.name, 'is-todo'), back, actions: [act].filter(Boolean) });
   }
@@ -202,7 +243,7 @@ export function connectFlow({ show, onKey, done, first = [] }) {
     stop();
     page('Add Olna to your app', 'Paste this address where your app asks for an MCP server or a connector. Olna then opens and asks you to approve it.', [
       copyField('Address', `${b}/mcp`),
-      waitFor('your app'),
+      waitFor('your app', troubleWith({ name: 'your app', how: 'settings' })),
       onKey && h('p', { cls: 'caption' }, 'Does your app not sign in? ', h('button', { cls: 'link', type: 'button', onclick: onKey }, 'Use a key instead')),
     ], { picture: linkLine('', 'is-todo'), back: () => choose({ all: true, from: 'back', focus: '#app-other' }) });
   }

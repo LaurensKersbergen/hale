@@ -2837,6 +2837,26 @@ svg.spark .ring {
   display: none;
 }
 
+/* Waiting for an app to sign in: the words, then what a person can press when it takes long, on
+   one line. What to check opens under it, over the full width. */
+#connect-waiting {
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.live-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.live > .plain {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* On a page with a picture everything stands in the middle, and how it stands is the quiet
    line under the lead: the spinner says it is still going, so the words need no dots. */
 .is-pictured > .live {
@@ -3812,6 +3832,12 @@ input.command-input:focus-visible {
 
   .link {
     min-height: 2.75rem;
+  }
+
+  /* As tall as the links that join it later, so nothing moves when they do. */
+  #connect-waiting {
+    min-height: 2.75rem;
+    row-gap: 0;
   }
 
   .arrow-under {

@@ -189,7 +189,9 @@ server's address first, six of them, and "More apps" for the rest. Each row says
 is. Then the steps for that one app: numbered, with what there is to copy, one main button when
 the app has a button that does it (the by-hand way is then folded), and "Waiting for NAME". When
 the app signs in, the page turns into "NAME is connected" by itself, with the tick on the line and
-the one message to send. Nothing technical stands on the first page: the address appears only
+the one message to send. Waiting never goes on without a word: after half a minute the line offers
+"Having trouble?", which opens what to check for that app under it, and after five minutes the
+spinner stops and the line says nothing came, with "Check again". Nothing technical stands on the first page: the address appears only
 where a step asks for it, and a server that an app cannot reach is said on that app's page, not as
 a warning for everyone.
 

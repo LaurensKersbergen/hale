@@ -1240,6 +1240,47 @@ test('swapping without setting up again: a device in one action, a second agent 
     await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
+  await t.test('waiting for an app: help after half a minute, an end after five, and it can be asked again', async () => {
+    const tab = await page.context().newPage();
+    await tab.clock.install();
+    await tab.goto(`${app.base}/#/connections`);
+    await tab.getByRole('button', { name: 'Manage agents' }).click();
+    await tab.getByRole('button', { name: 'Connect another agent' }).click();
+    const dialog = tab.locator('dialog.is-sheet');
+    const help = dialog.locator('#connect-help');
+    await dialog.locator('#app-vscode').click();
+    await dialog.getByText('Waiting for VS Code', { exact: false }).waitFor();
+    assert.equal(await help.isVisible(), false, 'nothing is wrong yet');
+    await tab.clock.runFor(33_000);
+    await help.click();
+    assert.equal(await help.getAttribute('aria-expanded'), 'true');
+    assert.match(await dialog.locator('#connect-trouble').innerText(), /^Nothing opened\? Check that VS Code \(GitHub Copilot\) is installed, then choose Add to VS Code again\./);
+    // An app that is in already may never sign in again: that is said too.
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await dialog.locator('#app-cursor').click();
+    await tab.clock.runFor(33_000);
+    await help.click();
+    await dialog.getByText('Cursor is connected already. If it can read Olna, you are done.').waitFor();
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    // After five minutes it stops asking the server, and says so.
+    await dialog.locator('#app-vscode').click();
+    await tab.clock.runFor(303_000);
+    await dialog.getByText('Nothing from VS Code (GitHub Copilot) yet', { exact: true }).waitFor();
+    assert.equal(await dialog.locator('.spinner').count(), 0);
+    let asked = 0;
+    tab.on('request', (r) => r.url().endsWith('/api/status') && asked++);
+    await tab.clock.runFor(30_000);
+    assert.equal(asked, 0);
+    // The app signs in after all: asking again finds it.
+    const late = await agent('Visual Studio Code');
+    await page.goto(late.url);
+    await page.click('#consent-approve');
+    await late.finish();
+    await dialog.locator('#connect-again').click();
+    await dialog.getByRole('heading', { name: 'Visual Studio Code is connected' }).waitFor();
+    await tab.close();
+  });
+
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
 });
 
