@@ -2,6 +2,15 @@
 
 What you can do with each version of Olna, newest first. The history of the repository has no version 2.1, so there is no section for it.
 
+## Unreleased
+
+- **Switch device in one action.** *Sources › Switch device*: choose the watch, band or ring you wear now and the first day you used it. It counts first for everything it measures, your charts show the day, and your usual ranges for heart rate, HRV, breathing, blood oxygen and temperature start again from that day, so a new device is not read as a change in you. Nothing is deleted, and *Undo* or *Remove* takes it back. Your assistants are told why a range is missing.
+- **A second agent starts like the first.** When you approve another agent, the screen says "The same as ChatGPT" in one line, with *Change* for the boxes. Meals, the cycle, pregnancy and changing your settings are never carried over.
+- **Your agents, one line each.** *Connections › Agents* is a short list. Press an agent to see what it can read, what it read lately, whether it is always on, and to revoke it, all in one sheet with a way back.
+- **Always on is a few presses per agent.** Press the agent, then *Always on*. For a chat app: copy the text, paste it there, say you did. For an app on your computer: turn it on and paste the key it shows you once. Turning it off or revoking the agent ends the key. No terminal.
+- **The approval screen is shorter.** It names the app that asks, says what it may read, and has the one warning that matters above *Refuse* and *Approve*.
+- `/api/status` has `switches`, and `always_on` for each agent. New: `GET`, `POST` and `PUT /api/switches`, and `PUT /api/oauth/grants/<number>/always-on`.
+
 ## 3.7.3
 
 - **100% strain is now an exceptional day.** It takes about three hours of hard effort; it used to take one, so anyone who trains a lot passed it every week. A hard hour is about 70%, and you can still go past 100%. Your past days and your target move to the new scale too, so they are lower than you remember. Cardio load stays the same.

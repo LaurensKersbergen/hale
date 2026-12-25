@@ -2,6 +2,7 @@ import { LOAD, NIGHTS, hoursText, metric, metricInText, num, withUnit, writerFor
 import { getProfile } from './intensity.js';
 import { cardioLoad, loadDays, loadOfMinutes, sleepNeed, strainToday } from './load.js';
 import { newestNight } from './nights.js';
+import { restartOf } from './switches.js';
 import { requestedDay, series, today as todayOf } from './query.js';
 import { addDays, dayDiff, hhmm, hm, localDay, weekdayIndex, weekdayName } from './time.js';
 
@@ -387,7 +388,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const parts = [];
     if (hrv) parts.push(hrv.text((v, base) => `${signed(((v - base) / base) * 100)}%`));
     // The baseline of the other kind says nothing about these numbers.
-    const restarted = hrv && hrv.base == null && nums(other, -66, -7).length >= NIGHTS.least;
+    const restarted = hrv && hrv.base == null && !hrv.night?.restart && nums(other, -66, -7).length >= NIGHTS.least;
     if (restarted) parts.push(`HRV now arrives as ${rmssd ? 'RMSSD' : 'SDNN'}, which cannot be compared with the earlier ${rmssd ? 'SDNN' : 'RMSSD'}, so its baseline starts again (${hrv.days} of ${NIGHTS.least} days)`);
     if (rhr) parts.push(rhr.text((v, base) => signed(v - base)));
 
@@ -404,7 +405,10 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
     const top = Math.max(0, ...levels);
     const status = levels.length ? ['on_track', 'attention', 'off_track'][top] : 'info';
     if (!levels.length && !judged.length) {
-      if ([hrv, rhr].every((m) => !m || m.base == null)) parts.push(`baseline needs ${NIGHTS.least}+ ${[hrv, rhr].some((m) => m?.night) ? 'nights' : 'days'} of history`);
+      // Another device since: said once, so nobody takes the missing verdict for missing data.
+      const switched = [hrv, rhr].map((m) => m?.night?.restart ?? m?.restart).find(Boolean);
+      if (switched) parts.push(`the usual ranges start again from the switch to ${switched.name} on ${switched.day}, because two devices measure these differently`);
+      else if ([hrv, rhr].every((m) => !m || m.base == null)) parts.push(`baseline needs ${NIGHTS.least}+ ${[hrv, rhr].some((m) => m?.night) ? 'nights' : 'days'} of history`);
       else parts.push('last night was not measured, so there is no verdict for today');
     }
 
@@ -455,11 +459,12 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
           text: () => `${name} ${nightLabel(night.day)} ${withUnit(writerFor(metric(code))(night.v), metric(code).unit)}${range} (7-day average ${writerFor(metric(code))(night.average)})`,
         };
       }
-      const before = nums(code, -66, -7);
+      const restart = restartOf(db, code, day);
+      const before = vals(code, -66, -7).filter((r) => !restart || r.day >= restart.day).map((r) => r.value);
       const base = before.length >= NIGHTS.least ? mean(before) : null;
       const level = base == null ? 0 : code === 'resting_hr' ? step(average - base, 3, 6) : step(((base - average) / base) * 100, 10, 20);
       return {
-        code, night: null, average, v: average, base, days: before.length, level,
+        code, night: null, average, v: average, base, days: before.length, level, restart: base == null ? restart : null,
         text: (change) => `${name} 7-day average ${withUnit(writerFor(metric(code))(average), metric(code).unit)}${base == null ? '' : ` (${change(average, base)} vs 60-day baseline ${Math.round(base)})`}`,
       };
     }

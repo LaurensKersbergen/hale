@@ -1,6 +1,6 @@
 import { nightsChart, timeOf, trendChart } from './chart.js';
 import { DAY, byWeek, mean, placeIn, rolling, usual, weekOf } from './trend.js';
-import { NIGHTS, goalOf, loadRange, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
+import { NIGHTS, RESTARTS, goalOf, loadRange, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
 import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, hm, shiftDay, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
 import { h, icon, busy, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
 
@@ -40,6 +40,18 @@ function momentText(t, step) {
   if (step === 7 * DAY) return `Week of ${day}`;
   if (step < DAY) return `${label.slice(0, 10) === today() ? 'Today' : day}, ${label.slice(11, 16)}`;
   return label.slice(0, 10) === today() ? 'Today' : `${new Date(t).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' })}, ${day}`;
+}
+
+// The days the person switched device, for the chart of one kind: a watch on everything a watch
+// can measure, a scale on what a scale measures. On a chart of weeks it is the week of that day.
+function switchesFor(type, week) {
+  const list = (state.status.switches || []).filter((s) => s.restarts !== (type.category === 'body'));
+  return {
+    // The name of the device stands at the day, cut where it would crowd the chart.
+    events: list.map((s) => ({ t: week ? weekOf(timeOf(s.day)) : timeOf(s.day), text: s.name.length > 18 ? `${s.name.slice(0, 17).trimEnd()}…` : s.name })),
+    restarts: RESTARTS.includes(type.code) ? list.filter((s) => s.restarts).map((s) => timeOf(s.day)) : [],
+    said: list.map((s) => ` You switched to ${s.name} on ${momentText(timeOf(s.day), DAY).replace(/^Today$/, 'today')}.`).join(''),
+  };
 }
 
 const PLACE_SAID = { in: 'In your usual range', above: 'Above your usual range', below: 'Below your usual range' };
@@ -162,10 +174,12 @@ async function readingChart(type, range, animate) {
   const lead = !every && headlineOf(type, kind.scale);
   // What was measured asleep is told as nights, and held against as many nights as the briefing does.
   const nightly = lead?.period === 'night';
+  const switched = switchesFor(type, range.week);
   // A trend with its readings around it is the comparison already.
   const trend = kind.trend && single && !range.week;
   // With too few nights for a usual range the server gives none, and the chart draws none.
-  const band = ranges ? edges(ranges) : single && !hourly && !bars && !trend && !(nightly && !lead.usual) ? usual(all[0], { span: NIGHTS.span * DAY, least: range.week ? 4 : nightly ? NIGHTS.least : 7 }).filter(inRange) : [];
+  const restarted = switched.restarts.some((r) => r > end - NIGHTS.span * DAY);
+  const band = ranges ? edges(ranges) : single && !hourly && !bars && !trend && (restarted || !(nightly && !lead.usual)) ? usual(all[0], { span: NIGHTS.span * DAY, least: range.week ? 4 : nightly ? NIGHTS.least : 7, restarts: switched.restarts }).filter(inRange) : [];
   // One thing to hold the readings against: the target, what was usual, or else the average. In
   // seven days that average is the headline number itself, so it is not named a second time.
   const goal = !every && goalOf(type.code, state.briefing.targets);
@@ -178,13 +192,23 @@ async function readingChart(type, range, animate) {
   const last = points.findLastIndex((_, i) => series.some((s) => s.points[i]?.v != null));
   const still = (t) => (adds && !range.week && t === end ? 'Today so far' : weekly && range.week && t === weekOf(end) ? 'This week so far' : nightly && !range.week ? nightText(t) : momentText(t, step));
 
+  // After a switch of device the usual range is not there yet: how long until it is.
+  const least = range.week ? 4 : nightly ? NIGHTS.least : 7;
+  const restartAt = Math.max(...switched.restarts.filter((r) => r <= end), -Infinity);
+  const waiting = (t) => {
+    if (!band.length || !restarted || t < restartAt) return null;
+    const have = all[0].filter((p) => p.v != null && p.t >= restartAt && p.t < t).length;
+    return have < least ? `in ${plural(least - have, range.week ? 'week' : nightly ? 'night' : 'day')}` : null;
+  };
   const stat = h('div', { cls: 'chart-stat', 'aria-live': 'off' });
   const say = (chosen) => {
     const i = chosen ?? last;
     const rest = chosen == null && lead;
     const bandNow = rest ? lead.usual || (nightly ? null : band[i]) : band[i];
+    const wait = bandNow?.lo == null && waiting(points[i].t);
     const against = goal ? (level != null || rest) && [level != null && !range.week ? 'average' : null, 'Target', goal.week && !range.week ? `${goal.text} in 7 days` : goal.text]
       : bandNow?.lo != null ? ['band', 'Usual', `${write(bandNow.lo)}–${write(bandNow.hi)}`]
+      : wait ? [null, 'Usual range', wait]
       : rest && lead.aim ? [null, 'Target', withUnit(`${lead.aim.low}–${lead.aim.high}`, kind.unit)]
       : average != null && !(rest && isLead) && ['average', averageName, write(average)];
     if (single && rest) return headline(stat, { value: write(lead.v), unit: perDayText(adds && lead.period === 'average_7d'), when: periodText(lead, adds), against });
@@ -200,12 +224,12 @@ async function readingChart(type, range, animate) {
   };
   const by = hourly ? 'hour' : range.week ? 'week' : 'day';
   const [low, high] = [Math.min(...values), Math.max(...values)];
-  const label = `${name}, last ${range.label.toLowerCase().replace(/^a /, '')}, one value per ${by}. Lowest ${write(low)}, highest ${withUnit(write(high), shown)}. Go through the values with the arrow keys; the same values are in the table that follows.`;
+  const label = `${name}, last ${range.label.toLowerCase().replace(/^a /, '')}, one value per ${by}. Lowest ${write(low)}, highest ${withUnit(write(high), shown)}. Go through the values with the arrow keys; the same values are in the table that follows.${switched.said}`;
   say(null);
   const began = type.first_day ? timeOf(type.first_day) : points[0].t;
   const first = Math.max(since, Math.min(range.week ? weekOf(began) : began, points[0].t));
   const chart = fitted('chart-host', (width, fresh) => trendChart({
-    series, form: bars ? 'bars' : 'line', from: first, to: hourly ? points.at(-1).t : range.week ? weekOf(end) : end, step, band, level: level ?? average, width, label, say: words, animate: fresh && animate, onPoint: say, onNewest: restsOnNewest(lead, range),
+    series, form: bars ? 'bars' : 'line', from: first, to: hourly ? points.at(-1).t : range.week ? weekOf(end) : end, step, band, level: level ?? average, width, label, say: words, animate: fresh && animate, onPoint: say, onNewest: restsOnNewest(lead, range), events: switched.events,
   }));
   return {
     stat,
@@ -244,9 +268,9 @@ async function sleepChart(type, range, animate) {
   say(null);
   const hours = shown.map((n) => n.sleep_min);
   const words = (i) => `${night(shown[i].t)}: ${hm(shown[i].sleep_min)} asleep, from ${clock(shown[i].onset)} to ${clock(shown[i].wake)}`;
-  const label = `Sleep, last ${range.label.toLowerCase().replace(/^a /, '')}, one bar per ${range.week ? 'week' : 'night'}, from falling asleep to waking up. Lowest ${hm(Math.min(...hours))}, highest ${hm(Math.max(...hours))}. Go through the nights with the arrow keys; the same values are in the table that follows.`;
+  const label = `Sleep, last ${range.label.toLowerCase().replace(/^a /, '')}, one bar per ${range.week ? 'week' : 'night'}, from falling asleep to waking up. Lowest ${hm(Math.min(...hours))}, highest ${hm(Math.max(...hours))}. Go through the nights with the arrow keys; the same values are in the table that follows.${switchesFor(type, range.week).said}`;
   const from = Math.max(since, range.week ? weekOf(all[0].t) : all[0].t);
-  const chart = fitted('chart-host', (width, fresh) => nightsChart({ nights: shown, from, to: range.week ? weekOf(end) : end, step, width, label, say: words, animate: fresh && animate, onPoint: say, onNewest: restsOnNewest(lead, range) }));
+  const chart = fitted('chart-host', (width, fresh) => nightsChart({ nights: shown, from, to: range.week ? weekOf(end) : end, step, width, label, say: words, animate: fresh && animate, onPoint: say, onNewest: restsOnNewest(lead, range), events: switchesFor(type, range.week).events }));
   return {
     stat,
     chart,
@@ -401,6 +425,110 @@ function providersPart() {
   return h('ul', { cls: 'list' }, rows);
 }
 
+// ---------------------------------------------------------- switching device
+
+const WORN_FIRST = ['watch', 'band', 'ring', 'chest_strap', 'sleep_monitor', 'bike_computer', 'scale', 'bp_monitor', 'glucose_meter', 'thermometer', 'headphones', 'phone'];
+const deviceName = (d) => d.name || d.device_model || 'Unnamed';
+const localDay = (epoch) => new Date(epoch * 1000).toLocaleDateString('en-CA');
+const sinceText = (day) => (day === today() ? 'today' : dayText(day));
+
+// Every device that sent data, the ones a person wears first, the newest of each sort on top.
+function devicesToChoose() {
+  const seen = new Map();
+  for (const d of state.status.sources) {
+    const key = [d.provider, d.device_type, deviceName(d)].join('\u0000');
+    const known = seen.get(key);
+    seen.set(key, known ? { ...known, first_seen: Math.min(known.first_seen, d.first_seen), last_seen: Math.max(known.last_seen, d.last_seen) } : d);
+  }
+  const order = (d) => (WORN_FIRST.indexOf(d.device_type) + 1 || WORN_FIRST.length + 1);
+  return [...seen.values()].sort((a, b) => order(a) - order(b) || b.last_seen - a.last_seen);
+}
+
+// Step 1: which device. One press on a row goes on.
+export function openSwitchDevice() {
+  const devices = devicesToChoose();
+  const press = (d) => h('li', { cls: 'row-link' }, h('button', { cls: 'row-press', type: 'button', onclick: () => (sheet.close(), confirmSwitch(d)) },
+    h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, deviceName(d)), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type !== 'other' && groupName(d.device_type), `through ${providerName(d.provider)}`, `last sent ${ago(d.last_seen)}`].filter(Boolean).join(' · '))),
+    h('span', { cls: 'row-chevron' }, icon('chevron'))));
+  const missing = more('It is not in the list',
+    h('p', { cls: 'hint lead' }, 'A device shows up here once it has sent data. Wear it for a while, then open Olna on your iPhone, or connect its service under Connections.'),
+    h('p', {}, h('a', { cls: 'btn btn-small', href: '#/connections' }, 'Connections')));
+  const sheet = openDialog('Which device do you use now?', h('div', { cls: 'stack' },
+    devices.length ? h('ul', { cls: 'list', id: 'switch-devices' }, devices.map(press)) : h('div', { cls: 'empty empty-small' }, 'No device has sent data yet.'),
+    missing,
+  ));
+}
+
+// Step 2: since when, and what it does, in three lines. The button does all of it at once.
+function confirmSwitch(d) {
+  const name = deviceName(d);
+  const worn = !['scale', 'bp_monitor', 'glucose_meter', 'thermometer'].includes(d.device_type);
+  // A device that is new here started on the day it first sent data. One that was here all along
+  // (going back to an old watch) starts today.
+  const first = localDay(d.first_seen);
+  const day = h('input', { type: 'date', id: 'switch-day', name: 'day', required: true, max: today(), value: first > shiftDay(today(), -60) && first <= today() ? first : today() });
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const submit = h('button', { cls: 'btn btn-primary', type: 'submit', id: 'switch-go' }, 'Switch');
+  const back = h('button', { cls: 'btn', type: 'button', onclick: () => (sheet.close(), openSwitchDevice()) }, 'Back');
+  const form = h('form', { cls: 'stack' },
+    h('div', { cls: 'field' }, h('label', { cls: 'field-label', for: day.id }, 'Since'), day, h('p', { cls: 'hint' }, 'The first day you used it.'), error),
+    h('ul', { cls: 'plain switch-does' },
+      h('li', {}, icon('check', 16), h('span', {}, `${name} counts first for everything it measures.`)),
+      worn && h('li', {}, icon('check', 16), h('span', {}, `Your usual ranges for heart rate, HRV and breathing start again from that day, so a new device is not mistaken for a change in you. They are back after ${NIGHTS.least} nights.`)),
+      h('li', {}, icon('check', 16), h('span', {}, 'Your charts show the day you switched. Nothing is deleted.')),
+    ),
+    h('div', { cls: 'flow-actions' }, back, submit),
+  );
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    if (!day.value) return void (error.textContent = 'Choose the first day you used it.');
+    busy(submit, async () => {
+      try {
+        const done = await api('/api/switches', { method: 'POST', body: { provider: d.provider, device_type: d.device_type, name, day: day.value } });
+        sheet.close();
+        const undo = async () => {
+          try {
+            await api('/api/priorities', { method: 'PUT', body: { priorities: done.before.priorities } });
+            await api('/api/switches', { method: 'PUT', body: { switches: done.before.switches } });
+            await refresh(true);
+          } catch (err) {
+            toast(err.message, { error: true });
+          }
+        };
+        toast(`Switched to ${name}, since ${sinceText(done.switched.day)}.`, { undo });
+        await refresh(true);
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+  });
+  const sheet = openDialog(`Switch to ${name}?`, form, { focus: submit });
+}
+
+// The switches made so far, newest first, each with the way to take it back.
+function switchesPart() {
+  const list = [...(state.status.switches || [])].reverse();
+  if (!list.length) return null;
+  const item = (s) => {
+    const remove = h('button', { cls: 'btn btn-small btn-quiet', type: 'button', 'aria-label': `Remove the switch to ${s.name}` }, 'Remove');
+    remove.addEventListener('click', async () => {
+      if (!(await confirmAction({ title: `Remove the switch to ${s.name}?`, body: `The day comes off your charts and your usual ranges look back past it again. ${s.name} keeps counting first: change that under Which counts.`, action: 'Remove' }))) return;
+      busy(remove, async () => {
+        try {
+          await api('/api/switches', { method: 'PUT', body: { switches: state.status.switches.filter((x) => x.day !== s.day) } });
+          toast(`Switch to ${s.name} removed`);
+          await refresh(true);
+        } catch (err) {
+          toast(err.message, { error: true });
+        }
+      });
+    });
+    return row([rowName(s.name), rowSub(`In use since ${sinceText(s.day)}`)], remove);
+  };
+  return h('section', { cls: 'stack' }, h('h2', { cls: 'eyebrow' }, 'Switched device'), h('ul', { cls: 'list', id: 'switches' }, list.map(item)));
+}
+
 function deliveriesPart() {
   let limit = 20;
   const box = h('div', {}, h('div', { cls: 'skeleton', role: 'status', 'aria-label': 'Loading' }, Array.from({ length: 4 }, () => h('div', { cls: 'skeleton-row' }, h('span', {}), h('span', {})))));
@@ -496,9 +624,11 @@ function priorityPart() {
 
 export function renderSources(part) {
   const current = ['deliveries', 'priority'].includes(part) ? part : '';
-  return page('sources', pageHead('Sources'),
+  const switchBtn = state.status.sources.length > 0 && h('button', { cls: 'btn btn-small', type: 'button', id: 'switch-device', onclick: openSwitchDevice }, 'Switch device');
+  return page('sources', pageHead('Sources', switchBtn),
     parts('Sources', '#/sources', current, [['', 'Sources'], ['deliveries', 'Deliveries'], ['priority', 'Which counts']]),
     h('section', {}, h('h2', { cls: 'visually-hidden' }, current === 'deliveries' ? 'Deliveries' : current === 'priority' ? 'Which source counts' : 'Sources'), current === 'deliveries' ? deliveriesPart() : current === 'priority' ? priorityPart() : providersPart()),
+    current === '' && switchesPart(),
   );
 }
 

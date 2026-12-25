@@ -120,6 +120,10 @@ Icons are drawn for this page in `ui.js`: 20 by 20 grid, 1.5 stroke, in the text
   - A screen reader gets every value in a table, and hears usual, above or below for each one,
     never good or bad.
   - With two sources, "Compare sources" gives each its own line, colour and dash.
+  - A switch of device is a dashed vertical line with the name of the device (`events`). The band
+    of what was usual stops there and starts again once there are enough nights; until then the
+    line beside the number says "Usual range in 3 nights". Kinds every device counts the same
+    way (steps, sleep, weight) show the line and keep their band.
 - **Pillar tiles** on Today: a name, a number with its target and one line. No verdict: Focus says
   in words what to do. Three headings say what the numbers cover: "Last night" for sleep and
   recovery, "Today" for strain and the sleep needed tonight, "Last 7 days" for cardio and strength.
@@ -142,6 +146,31 @@ their place from step to step; the progress sits beside the mark.
 Focus lands on the first field. Enter submits. The button that moves on wakes up when the
 step is complete (`gate`). One exception: the consent screens keep their button awake and
 say what is missing, because a sleeping button cannot explain itself.
+
+Approving a second agent: the boxes start as they are for the last agent approved, folded into
+one tile, "The same as NAME", with a line for each thing it may do, one for what it never can,
+and *Change* to open them. The lines follow the boxes. What is sensitive (meals, the cycle, pregnancy, changing settings) is
+never ticked from another agent; one line says the other agent has it and how to allow it here.
+The mark is linked to the app that asks by a dashed line; approving draws the line and the tick
+lands before the browser goes back. The title names the app that asks. The warning above the buttons says where the browser goes next
+and that Olna cannot check the name. *Refuse* and *Approve* are the same size.
+
+Something with consequences in several places is one action that says what it does. *Switch device*
+is two steps in a sheet: which device (one press on a row), then since when, three lines of what
+happens, and the button. The toast has Undo; the list of switches has Remove.
+
+The agents are one sheet with pages, never a sheet on top of a sheet (`show` in `openDialog`). The
+list has one line per agent. A press opens its page: *Always on*, *What it can read* and *Recent
+activity*, each with how it stands and a page of its own, and *Revoke*. The arrow goes back one
+page, to the row the person came from.
+
+*Always on* is a picture, a title, a line and one button per page, like the screens of the iPhone
+app. The first picture is an example chat that plays once: a question, a look in Olna, an answer
+that knows about the night. For a chat app the pages are "Copy the text", then where to paste it
+as a route of stops and "I pasted it" (Olna cannot see what is pasted there), then the tick. For an
+app on the computer: "Turn on", the commands, the address and the key, the tick. All pages with a
+picture are equally tall, so the sheet stays still. When the browser refuses to copy, the
+text is shown, selected.
 
 Pairing a phone: on a phone "Open in the Olna app" leads and the code, for another device, is
 under "Need help?". On a wide screen the code leads. "What is sent" says in full what the app

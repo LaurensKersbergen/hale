@@ -57,10 +57,13 @@ export function rolling(points, { total = false, end } = {}) {
 // What was usual at each point: the average of the readings in the `span` before it, and one
 // standard deviation either side. The point itself is left out, so a bad day cannot widen the
 // range it is held against. Null until there are `least` readings to go by.
-export function usual(points, { span = 60 * DAY, least = 7 } = {}) {
+//   restarts  moments from which it starts again (another device): a point is held only against
+//             readings since the newest of them before it
+export function usual(points, { span = 60 * DAY, least = 7, restarts = [] } = {}) {
   const list = known(points);
   return points.map(({ t }) => {
-    const before = list.filter((p) => p.t < t && p.t >= t - span).map((p) => p.v);
+    const from = Math.max(t - span, ...restarts.filter((r) => r <= t));
+    const before = list.filter((p) => p.t < t && p.t >= from).map((p) => p.v);
     if (before.length < least) return { t, lo: null, hi: null };
     const middle = mean(before);
     const wide = spread(before, middle);

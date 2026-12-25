@@ -30,8 +30,6 @@ const callTool = (name, args = {}, id = 2) => ({ jsonrpc: '2.0', id, method: 'to
 // A number nobody would write by accident, to look for in places it must not be.
 const STEPS = 734561;
 const PROTEIN = 87.25;
-// What the screen ticks by itself: every area but the events, and remembering.
-const DEFAULT_SCOPE = 'read:briefing read:profile read:sleep read:workouts read:readings read:sources write:memory';
 // The tools that read: what an agent that may read everything and write nothing gets.
 const READING = TOOLS.filter((t) => !Object.hasOwn(TOOL_WRITES, t.name)).length;
 // The tools an agent that signed in is shown as needing the person's approval, when nobody
@@ -215,9 +213,10 @@ test('the person ticks what an agent may read; its tokens carry that, and refres
     assert.equal(again.json.scope, 'read:sleep read:workouts');
     assert.deepEqual(names(await s.mcp(again.json.access_token)), ['get_metrics', 'get_sleep', 'get_workouts', ...ASKABLE]);
 
-    // Without a list, what the screen ticks: everything but the events.
+    // Without a list, what the screen ticks. With an agent approved before, that is the same
+    // as for that one (swap.test.js); never the events.
     const plain = await s.connect(s.owner, await s.register('Plain'));
-    assert.equal(plain.scope, DEFAULT_SCOPE);
+    assert.equal(plain.scope, 'read:sleep read:workouts');
     assert.equal(names(await s.mcp(plain.access_token)).includes('get_events'), false);
     // Ticked by the person, the events are there.
     const all = await s.connect(s.owner, await s.register('All'), { areas: AREAS });

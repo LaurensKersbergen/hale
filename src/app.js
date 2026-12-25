@@ -24,6 +24,8 @@ import { IngestError } from './ingest.js';
 import { listJobs, startJob } from './jobs.js';
 import { StepUp, answerMcp, callTool, serverCard, toolsFor } from './mcp.js';
 import { buildContext } from './context.js';
+import { listSwitches } from './switches.js';
+import { alwaysOn } from './always-on.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -967,7 +969,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           workouts: w,
           tokens: auth.listTokens(),
           // Agents that signed in through OAuth, and whether a key may still be part of a link.
-          agents: grants.list(),
+          agents: ((on) => grants.list().map((a) => ({ ...a, always_on: on[a.id] ?? null })))(alwaysOn(db, auth)),
           // The areas an agent or a key can be allowed to read, with their names, and what
           // it can be allowed to write (named write:<area>).
           areas: areaList(),
@@ -981,6 +983,8 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           raw_storage: db.getSetting('raw_storage', 'on'),
           sources: db.all('SELECT id, provider, name, device_type, device_model, manufacturer, software, app_id, first_seen, last_seen FROM sources ORDER BY provider, name'),
           sync: syncStatus(db),
+          // The days the person switched to another device, for the charts.
+          switches: listSwitches(db),
           archive: {
             ...readingTotals(db),
             events: db.get('SELECT COUNT(*) AS n FROM events').n,

@@ -7,6 +7,8 @@ node hale context                     # what your agents get, as the owner sees 
 node hale context-key "Claude Code"   # a key for one app, with OLNA_URL and OLNA_KEY to set
 ```
 
+Without a terminal: *Connections › Agents* on the web page, then the agent and *Always on*, makes the key for one agent (briefing and profile only) and shows the step for its app. For a chat app it shows the line to paste.
+
 A key from `context-key` reads everything but meals, the cycle and pregnancy, like an assistant you approve with the boxes as they are. `--areas=briefing,profile` makes a key for the context only, without the rest of the archive. Make one key per app, so you can see each in *Connections › Activity* and revoke one without the others. Keys go in environment variables or in the app's own secret store, never in a file you commit.
 
 | App | Always on | MCP tools | Tried with Olna |

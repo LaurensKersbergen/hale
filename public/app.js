@@ -1,10 +1,10 @@
 import { api, state, hooks, refresh, num, hm, listText, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
 import { h, icon, kbd, MOD, busy, toast, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
-import { pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
+import { linkLine, pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
 import { DAY, rolling } from './trend.js';
 import { goalOf, metric, metricInText, minutesFromHeart, pillarLead, writerFor } from './metrics.js';
-import { renderData, renderSources } from './views.js';
+import { renderData, renderSources, openSwitchDevice } from './views.js';
 import { renderSettings, settingsPages } from './settings.js';
 
 // ------------------------------------------------------------------ state
@@ -97,9 +97,10 @@ function consentBlock(id, { admin = false } = {}) {
 // screen, in a narrow column in the middle, with the one button that moves on.
 //   step, of   where this screen is in its flow, when it has more than one step
 //   wide       room for text that has to be read (consent, a key)
-function flowScreen({ title, step, of, wide = false, cls = '' }, ...body) {
+// top stands in for the mark: the mark, linked to what is being connected.
+function flowScreen({ title, step, of, wide = false, cls = '', top }, ...body) {
   const progress = of > 1 && h('p', { cls: 'steps-at' }, h('span', { cls: 'progress', 'aria-hidden': 'true' }, Array.from({ length: of }, (_, i) => h('span', { cls: i + 1 === step ? 'is-active' : i + 1 < step ? 'is-done' : '' }))), h('span', { cls: 'visually-hidden' }, `Step ${step} of ${of}`));
-  return h('main', { cls: `flow${wide ? ' flow-wide' : ''} ${cls}` }, h('div', { cls: 'flow-top' }, h('img', { cls: 'flow-mark', src: '/icon.svg', alt: '', width: 40, height: 40 }), progress), h('h1', {}, title), ...body);
+  return h('main', { cls: `flow${wide ? ' flow-wide' : ''} ${cls}` }, h('div', { cls: 'flow-top' }, top || h('img', { cls: 'flow-mark', src: '/icon.svg', alt: '', width: 40, height: 40 }), progress), h('h1', {}, title), ...body);
 }
 const flow = (options, ...body) => root.replaceChildren(flowScreen(options, ...body));
 
@@ -373,6 +374,11 @@ async function renderConsent() {
       error.textContent = '';
       try {
         const { redirect } = await api('/api/oauth/decision', { method: 'POST', body: { query: consentQuery, ticket: info.ticket, approve: yes, ...(yes ? { areas: choices.value() } : {}) } });
+        // The line is drawn and the tick lands, and then the browser goes back to the app.
+        if (yes) {
+          top.replaceWith(linkLine(info.client.name, 'is-ok'));
+          if (!matchMedia('(prefers-reduced-motion: reduce)').matches) await new Promise((r) => setTimeout(r, 600));
+        }
         location.assign(redirect);
         // The buttons stay as they are until the browser has left.
         await new Promise((r) => setTimeout(r, 4000));
@@ -388,41 +394,81 @@ async function renderConsent() {
     await api('/api/logout', { method: 'POST', body: {} });
     renderLogin('');
   });
+  const top = linkLine(info.client.name, info.existing ? '' : 'is-todo');
+  const client = h('span', { id: 'consent-client' }, info.client.name);
+  const host = h('code', { id: 'consent-host' }, info.redirect_host);
+  const end = [error, h('div', { cls: 'flow-actions' }, refuse, approve), h('p', { cls: 'caption consent-who' }, info.person && `Signed in as ${info.person}. `, other), legalLinks()];
   // An agent that is connected already and asks for more (a step-up): only what is new.
   if (info.existing) {
-    return flow({ title: 'Allow more?', wide: true, cls: 'consent' },
-      h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), ' is already connected and asks for more access:'),
+    return flow({ title: 'Allow more?', wide: true, cls: 'consent', top },
+      h('p', { cls: 'flow-lead' }, client, ' is already connected and asks for more access.'),
       choices.el,
-      h('ul', { cls: 'plain consent-facts' },
-        h('li', { id: 'consent-existing' }, h('strong', {}, 'It may already: '), mayAlready(info.existing), '. That stays as it is.'),
-        h('li', {}, h('strong', {}, 'After you decide, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
-        info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
-      ),
-      h('p', { cls: 'notice is-warn' }, 'Approve only if you asked this agent for something that needs it a moment ago.'),
-      error,
-      h('div', { cls: 'flow-actions' }, refuse, approve),
-      !info.person && h('p', { cls: 'hint' }, other),
-      legalLinks(),
+      h('p', { cls: 'hint', id: 'consent-existing' }, 'It may already ', mayAlready(info.existing), '. That stays as it is.'),
+      h('p', { cls: 'notice is-warn' }, 'Approve only if you just asked for this. You go to ', host, ' next.'),
+      ...end,
     );
   }
-  flow({ title: 'Connect an agent?', wide: true, cls: 'consent' },
-    h('p', { cls: 'flow-lead' }, h('strong', { id: 'consent-client' }, info.client.name), (info.areas || []).some((a) => a.write) ? ' asks to read your health data on this server, and to remember things for you.' : ' asks to read your health data on this server.'),
-    h('ul', { cls: 'plain consent-facts' },
-      // With a box for remembering, what it cannot do is said around that box.
-      h('li', {}, h('strong', {}, 'It cannot: '), (info.areas || []).some((a) => a.write)
-        ? 'change or delete your health data, or connect anything. If you let it remember, it saves notes you can see and forget under Settings › Profile. You can undo its changes under Connections › Activity, and change all of this later under Connections.'
-        : 'change, add or delete anything. You can change what it may read later, under Connections.'),
-      h('li', {}, h('strong', {}, 'After you approve, your browser goes to: '), h('code', { id: 'consent-host' }, info.redirect_host)),
-      info.person && h('li', {}, h('strong', {}, 'You are signed in as: '), info.person, ' ', other),
-    ),
+  // Approved another agent before: the boxes start as they are for that one, and one line says
+  // so. The boxes themselves are one press away.
+  const same = info.same_as && sameAs(info, choices);
+  const writes = (info.areas || []).some((a) => a.write);
+  flow({ title: ['Connect ', client, '?'], wide: true, cls: 'consent', top },
+    h('p', { cls: 'flow-lead' }, same ? 'It asks for access to your health data.' : writes ? 'It asks to read your health data and to remember things for you.' : 'It asks to read your health data.'),
+    same,
     choices.el,
-    h('p', { cls: 'notice is-warn' }, info.loopback
-      ? 'This app runs on the computer your browser is on, and Olna cannot check its name. Approve only if you started this yourself a moment ago.'
-      : 'Olna cannot check the name. Approve only if you started this yourself and the address belongs to that app.'),
-    error,
-    h('div', { cls: 'flow-actions' }, refuse, approve),
-    !info.person && h('p', { cls: 'hint' }, other),
-    legalLinks(),
+    !same && h('p', { cls: 'hint' }, CANNOT(writes)),
+    h('p', { cls: 'hint' }, writes ? 'You can change this later, and undo what it saved, under Connections.' : 'You can change this later under Connections.'),
+    h('p', { cls: 'notice is-warn' }, 'Approve only if you just started this yourself. ', ...(info.loopback
+      ? ['You go back to an app on this computer (', host, '). Olna cannot check its name.']
+      : ['You go to ', host, ' next. Check that it belongs to this app, because Olna cannot.'])),
+    ...end,
+  );
+}
+
+const CANNOT = (writes) => (writes ? 'It cannot change or delete your health data, or connect anything.' : 'It cannot change, add or delete anything.');
+
+// What the ticked boxes come to, a line for each: "Read everything except meals, the menstrual
+// cycle and pregnancy" and "Remember things for you".
+function choiceLines(areas, ticked) {
+  const on = (a) => ticked.includes(a.area);
+  const reads = areas.filter((a) => !a.write);
+  const sensitive = reads.filter((a) => a.area === 'events');
+  const rest = reads.filter((a) => a.area !== 'events');
+  const lower = (a) => a.name.charAt(0).toLowerCase() + a.name.slice(1);
+  const read = !reads.some(on) ? null
+    : reads.every(on) ? 'everything'
+    : rest.length > 1 && rest.every(on) ? `everything except ${listText(sensitive.map(lower))}`
+    : listText(reads.filter(on).map((a) => (a.area === 'briefing' || a.area === 'profile' ? `your ${lower(a)}` : lower(a))));
+  const also = areas.filter((a) => a.write && on(a)).map((a) => WRITE_WORDS[a.area.replace(/^write:/, '')] ?? lower(a));
+  if (!read) return [];
+  return [`Read ${read}`, ...also.map((text) => text.charAt(0).toUpperCase() + text.slice(1))];
+}
+
+// The line that stands in for the boxes when they start the same as for another agent, with
+// the way to the boxes.
+function sameAs(info, choices) {
+  const said = h('ul', { cls: 'may-list', id: 'consent-summary', 'aria-live': 'polite' });
+  const line = (mark, text) => h('li', { cls: mark === 'check' ? '' : 'is-not' }, icon(mark, 18), h('span', {}, text));
+  const say = () => {
+    const lines = choiceLines(info.areas, choices.value());
+    said.replaceChildren(...(lines.length ? lines.map((text) => line('check', text)) : [line('close', 'Nothing is ticked')]), line('close', CANNOT(info.areas.some((a) => a.write)).replace(/^It cannot/, 'Cannot').replace(/\.$/, '')));
+  };
+  say();
+  choices.el.addEventListener('change', say);
+  choices.el.hidden = true;
+  choices.el.id = 'consent-choices';
+  const change = h('button', { cls: 'link', type: 'button', id: 'consent-change', 'aria-expanded': 'false', 'aria-controls': choices.el.id }, 'Change');
+  change.addEventListener('click', () => {
+    choices.el.hidden = !choices.el.hidden;
+    change.setAttribute('aria-expanded', String(!choices.el.hidden));
+    change.textContent = choices.el.hidden ? 'Change' : 'Done';
+    if (!choices.el.hidden) choices.el.querySelector('input')?.focus();
+  });
+  const { name, more } = info.same_as;
+  return h('div', { cls: 'same-as', role: 'group', 'aria-labelledby': 'consent-same' },
+    h('div', { cls: 'same-as-head' }, h('strong', { id: 'consent-same' }, `The same as ${name}`), change),
+    said,
+    more.length > 0 && h('p', { cls: 'hint', id: 'consent-more' }, `${name} may also ${listText(more.map((m) => (/^change/.test(m) ? m : `read ${m}`)))}. To allow that here too, choose Change.`),
   );
 }
 
@@ -719,6 +765,7 @@ function openMenu() {
     ...settingsPages().map((p) => ({ group: 'Go to', label: `Settings: ${p.label.toLowerCase()}`, icon: 'settings', run: to(`#/settings/${p.id}`), words: p.words })),
     { group: 'Actions', label: 'Pair iPhone', icon: 'phone', run: () => openPair(), words: 'phone qr' },
     { group: 'Actions', label: 'Connect an agent', icon: 'agent', run: () => openConnectAgent(), words: 'mcp claude chatgpt' },
+    { group: 'Actions', label: 'Switch device', icon: 'sources', run: () => openSwitchDevice(), words: 'new watch band ring scale wearable change replace' },
     { group: 'Actions', label: 'Export everything', icon: 'download', run: () => h('a', { href: '/api/export', download: 'hale-export.ndjson.gz' }).click(), words: 'download backup' },
     { group: 'Actions', label: 'What your agent sees', icon: 'agent', run: openAgentView, words: 'briefing text' },
     { group: 'Actions', label: 'Keyboard shortcuts', icon: 'keyboard', keys: ['?'], run: openShortcuts, words: 'help keys' },
