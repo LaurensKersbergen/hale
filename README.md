@@ -666,6 +666,7 @@ All optional.
 
 ```bash
 npm test        # units, plus the server end to end over HTTP
+npm install --no-save playwright@1.66.1 && npx playwright install chromium   # once: npm test then also drives the web app in a browser
 npm run dev     # restarts on changes
 ```
 
@@ -678,7 +679,7 @@ ios/Checks/run.sh http://localhost:4319 <owner-key>             # the app's pair
 
 On a server without data the first one also sends a step count with a send key, checks that the assistant reads it, and removes it again; a server that has data is only read. The second one builds the app's own `Connection`, `HealthReader` and `AppModel` on Linux, with Apple Health and the Keychain replaced by the in-memory stand-ins in `ios/Checks/Fakes`, and takes it through pairing, a first sync of 12,000 samples, background delivery, a locked phone, running out of background time, and being revoked.
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app with Xcode 16.4, 26.6 and 27.2.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all of this on GitHub, and also builds the app when it changed: with Xcode 16.4 and 26.3 on a pull request, and with 27.2 as well once the change is on `main`. When GitHub has no Mac free, [`retry.yml`](.github/workflows/retry.yml) tries again, up to three times.
 
 ```
 server.js            entry point
@@ -735,7 +736,7 @@ Verified:
 - **Agents**: the official MCP client library (Python SDK 2.3.0) connects by signing in through OAuth, with the key in the link and with a Bearer header, calls the eight tools, reads the health context as a resource and gets a prompt, reads a step count that was sent with a send key a moment earlier, and is refused without a key, with a removed key, and with a send key. For the sign-in the library does its own part (finding the server's descriptions, registering, PKCE, the token request, refreshing, and being sent back to approve after a revoke); the person is played by the script, which approves with the owner's session where a browser would show the screen. `scripts/mcp-check.py` passed this way against a local server of this version. CI runs it on every pull request and on `main`.
 - **Agents signing in**: by the automated tests over HTTP, for one person and for several: discovery, registration, a client metadata document (with the fetch replaced by a stand-in), the request, the approval, the code, the tokens, an MCP call, refreshing, a refresh token used twice, revoking from both sides, another audience, a wrong PKCE verifier, a wrong redirect address, an expired code and token, another person's token, and the tokens of a removed person. The approval screen was run in a real browser at phone width: sign in first, the app's name shown as text, refuse, approve, revoke. Claude Code signed in this way against the owner's server on a public HTTPS address, by hand. Not tested: any other assistant (Claude, ChatGPT, Grok and the rest of [the list](#connect-your-assistant)) signing in, and the fetch of a client metadata document from a real site on the internet.
 - **Always-on context**: the context, its limit and what each list of areas gets, `/api/context`, the resources and prompts in both protocol versions, and `olna-context` against a server that answers, is down, refuses the key or hangs, by the automated tests. The Claude Code plugin's hook ran in Claude Code 2.1.327 against a local server and the model read the context from it; `claude plugin validate` passes. The other integrations follow their makers' documentation and were not run (see `integrations/`).
-- **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.6 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
+- **iPhone app, build**: Xcode builds the app from a clean checkout, for the iOS Simulator and without signing, in CI on GitHub with Xcode 16.4, 26.3 and 27.2. All three builds succeed, and the compiler reports no warnings in the app's code.
 - **iPhone app, logic**: its pairing and sync code runs against a live server in CI: see `ios/Checks`. That run uses stand-ins for Apple Health and the Keychain, so it proves what the app sends and when, not how HealthKit behaves on a phone.
 - **iPhone app, in the simulator**: on iOS 27.3 the app was paired through its link, given all recorded data on the Health permission screen, and sent the simulator's own Apple Health database, filled with 100,000 made-up readings of three kinds, to a server. All of them arrived. This was done by hand and is not part of CI. Hourly totals, sleep, workouts and background wake-ups were not part of it.
 - **iPhone app, Apple's interfaces**: every HealthKit, VisionKit and SwiftUI call the app makes was looked up in the interface files of the iOS 18.5 SDK: names, parameters, availability on iOS 17, and which calls must run on the main thread.

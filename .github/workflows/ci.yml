@@ -8,9 +8,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request makes the older run pointless. Runs on main all finish.
+# A newer push to the same pull request makes the older run pointless. Runs on main all finish:
+# each has a group of its own, so a retry of one (retry.yml) never pushes another aside.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -37,6 +38,22 @@ jobs:
       - run: pip install mcp==2.3.0
       - run: python scripts/mcp-check.py "$SERVER" "$OWNER_KEY"
 
+  web:
+    name: Web app, in a real browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # Olna itself has no dependencies, so this is not in package.json. The browser is the Chrome
+      # that is on the runner.
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1.66.1
+      - run: node --disable-warning=ExperimentalWarning --test test/web.test.js
+        env:
+          BROWSER_REQUIRED: "1"
+
   docker:
     name: Docker image, started the way a host starts it
     runs-on: ubuntu-24.04
@@ -59,8 +76,8 @@ jobs:
       - run: ios/Checks/run.sh "$SERVER" "$OWNER_KEY"
 
   # GitHub often has no Mac free: a job that waits too long for one is cancelled ("not acquired
-  # by Runner"). So the app is only built when something it is built from changed, and three
-  # Macs are not asked for on every change to the server.
+  # by Runner"). So the app is only built when something it is built from changed, a pull request
+  # asks for one Mac, and retry.yml tries again when there was none.
   app-changed:
     name: Did the iPhone app change?
     runs-on: ubuntu-24.04
@@ -84,25 +101,42 @@ jobs:
           fi
           cat "$GITHUB_OUTPUT"
 
+  # The oldest Xcode the app supports and one of the generation after it, on the same Mac: the
+  # macos-15 image has both.
   app-build:
-    name: iPhone app, built with Xcode ${{ matrix.xcode }}
+    name: iPhone app, built with Xcode 16.4 and 26.3
     needs: app-changed
     if: needs.app-changed.outputs.changed == 'true'
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     # Time on a Mac, not the wait for one: a build takes a minute or two.
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        # The oldest Xcode the app supports, the last of the previous generation,
-        # and the one a new Mac installs today. Each runner image carries its own set.
-        include:
-          - { runner: macos-15, xcode: "16.4" }
-          - { runner: macos-26, xcode: "26.6" }
-          - { runner: xcode-27, xcode: "27.2" }
     steps:
       - uses: actions/checkout@v7
-      - run: sudo xcode-select --switch "/Applications/Xcode_${{ matrix.xcode }}.app"
+      - run: brew install xcodegen
+      - name: Build with Xcode 16.4
+        id: oldest
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app
+        run: xcodebuild -version && ios/build.sh
+      # Also when the first build failed: then one run tells about both.
+      - name: Build with Xcode 26.3, from a clean start
+        if: ${{ !cancelled() && steps.oldest.outcome != 'skipped' }}
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app
+        run: git clean -ffdxq ios && xcodebuild -version && ios/build.sh
+
+  # The Xcode a new Mac installs today needs a Mac of its own. It runs once a change is on main,
+  # or by hand on a branch: gh workflow run ci.yml --ref <branch>
+  app-build-newest:
+    name: iPhone app, built with Xcode 27.2
+    needs: app-changed
+    if: needs.app-changed.outputs.changed == 'true' && github.event_name != 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v7
       - run: xcodebuild -version
       - run: brew install xcodegen
       - run: ios/build.sh
