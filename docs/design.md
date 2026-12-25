@@ -189,9 +189,12 @@ server's address first, six of them, and "More apps" for the rest. Each row says
 is. Then the steps for that one app: numbered, with what there is to copy, one main button when
 the app has a button that does it (the by-hand way is then folded), and "Waiting for NAME". When
 the app signs in, the page turns into "NAME is connected" by itself, with the tick on the line and
-the one message to send. Waiting never goes on without a word: after half a minute the line offers
-"Having trouble?", which opens what to check for that app under it, and after five minutes the
-spinner stops and the line says nothing came, with "Check again". Nothing technical stands on the first page: the address appears only
+the one message to send. Waiting never goes on without a word. It is one tile that is as tall in
+every state, so nothing around it moves: what is waited for, and under it "Continues once you
+approve". After half a minute "Having trouble?" takes the place of those words; the whole line is
+the button, and what to check opens inside the tile, a row for each thing, with a button where one
+helps. After five minutes the spinner turns into a ring, "Nothing yet", with "Check again". The
+dashes of the line to the app run while Olna listens. Nothing technical stands on the first page: the address appears only
 where a step asks for it, and a server that an app cannot reach is said on that app's page, not as
 a warning for everyone.
 
@@ -262,6 +265,7 @@ somewhere else travels (`--ease-travel`). The rarer the moment, the more time it
 | Dialog, sheet, toast | arrive in 180 to 480ms, leave in 180ms |
 | A step of a flow, the first look at Today | out of a soft blur, 700ms, 60ms apart. Lines are drawn once |
 | The tick when a phone is paired or a service is connected | a spring, once. The line to the service is drawn first, 400ms |
+| Waiting for an app | the dashes of its line run slowly towards Olna, and stand still when it stops. Words change in place in 180ms; what to check opens in 260ms and closes in 180ms |
 
 Nothing moves on a redraw because data changed, or on typing. All of it is off under
 `prefers-reduced-motion`. Nothing blocks input while it plays.
