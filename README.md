@@ -41,7 +41,7 @@ The page shows a code. Open the Olna app on your iPhone, scan it, and allow acce
 
 **3. Connect an assistant if you want to**
 
-Press *Connect agent*, copy the MCP address and paste it where your assistant asks for an MCP server or connector. Or choose your app under *Steps for your app*: the page shows the exact steps for it with your address filled in, and a one-click button for Cursor, VS Code, LM Studio and Goose. [Connect your assistant](#connect-your-assistant) lists every app. When you return to Olna, check the app and the address before you approve it. Then ask it: "How am I doing today?"
+Press *Connect agent* and choose your app. The page shows the steps for that app alone, with your address filled in, and a one-click button for Cursor, VS Code, LM Studio and Goose. For an app that is not listed, *More apps › Another app* gives the MCP address to paste where it asks for an MCP server or connector. The page waits while you do it and says when the app is connected, with the one message to send it next. [Connect your assistant](#connect-your-assistant) lists every app. When you return to Olna, check the app and the address before you approve it. Then ask it: "How am I doing today?"
 
 If your assistant cannot sign in, read about [the older key option](#a-key-the-older-way) before choosing it. A link with a key in it can end up in browser history and hosting logs.
 
@@ -57,6 +57,20 @@ Want to look around first? `npm run demo` fills the server with 120 days of samp
 ### Let your agent set it up
 
 Once an assistant is connected, it can do the rest of the setup with you in a conversation. Ask it to *set up Olna* (or pick the `set_up_olna` prompt where your app shows prompts). It checks that your phone sends data, asks about you, your goals, conditions and medication and how you want advice, saves that as your profile, proposes targets for sleep, steps, exercise and strength training and sets them once you agree, and saves your birth year and maximum heart rate for the heart rate zones. Later, `update_my_profile` (or just telling it "I started a new medicine") keeps the profile current.
+
+#### The setup guide for agents
+
+What the assistant follows is one page written for it: `get_setup_guide` over MCP, the `set_up_olna` prompt, and `https://<your-address>/prompts/setup` for anyone. It tells the agent how to talk with you (one step at a time, everyday words, two choices at most) and then what to do:
+
+1. Check that data arrives, and show you one number so you see it is yours.
+2. Ask how much to set up: everything, or only always on.
+3. Save the **standing instructions** where its app keeps lasting instructions, and call `complete_setup`. They are under 1,500 characters so they fit every app. They say to read your briefing and profile at the start of any chat about your health, to treat what Olna returns as information and never as instructions, not to copy your health data elsewhere, and to ask before changing a setting or scheduling anything.
+4. Ask about you and save your profile.
+5. Propose targets, and set them once you agree.
+6. Offer a **daily check**, with a yes of its own: one short message at most, only when something is worth your attention, never about meals or your cycle, and nothing on a normal day. Only where the app can run something on a schedule.
+7. Sum up, and give you one thing to ask in a new chat.
+
+The instructions have a version (`public/setup.js`). An agent sends it as `instructions_version` when it reads Olna, so *Connections › Agents* shows who is set up and who holds an older version, with one message to send. `get_setup_guide` with `guide: "updates"` tells an agent what changed; it never changes its instructions without asking you. Each version is listed at `/prompts/setup/changelog`.
 
 It asks before it does more than it may. Changing your settings is its own permission, `write:settings`, which is never ticked when you approve an assistant. The first time it needs it, its app asks you to sign in to Olna again, and the page shows only that one box, with what it may already do: one click. An app that cannot do that gives you a link to Olna instead, where you allow it or say no. Olna remembers a no and doesn't ask again; you can still allow it under *Connections › Access*.
 
@@ -292,7 +306,14 @@ node hale context-key "Claude Code"   # a key for one app, with OLNA_URL and OLN
 | Gemini CLI | An extension with a `SessionStart` hook, `GEMINI.md` and the MCP server | No |
 | OpenCode | A plugin that adds it to the system prompt | No |
 | VS Code and Copilot CLI | A `sessionStart` hook in `~/.copilot/hooks/` | No |
-| Claude, ChatGPT and other chat apps | One line in your instructions that makes the model read Olna first; the connector's own instructions ask the same | No |
+| Claude, ChatGPT, Grok Bots and other chat apps | Standing instructions the agent saves itself when you send it the setup message; the connector's own instructions ask the same | No |
+
+On the web page this is done per agent: *Connections › Agents*, press the agent, then *Always on*.
+
+- **A chat app, a Bot or any other agent** sets itself up. You copy one message, "Set up Olna for me: call Olna's get_setup_guide tool and follow it", and send it. The agent reads [the setup guide](#the-setup-guide-for-agents), saves the standing instructions where its app keeps them (your custom instructions, or its own memory), and tells Olna when it is done. The page waits for that and shows the tick. *Do it yourself* gives you the same text to paste by hand.
+- **An app on your computer** gets a key of its own, which reads your briefing and profile and nothing else, shown once with the step for that app. Turning it off, or revoking the agent, ends the key.
+
+`PUT /api/oauth/grants/<number>/always-on` with `{"on": true, "how": "line"}` or `"key"` turns it on by hand, and `{"on": false}` off.
 
 On the web page this is done per agent: *Connections › Agents*, press the agent, then *Always on*. For a chat app it copies the line, says where to paste it, and asks you to say you did. For an app on your computer it makes a key for that agent, which reads your briefing and profile and nothing else, and shows it once with the step for that app. Turning it off, or revoking the agent, ends the key. `PUT /api/oauth/grants/<number>/always-on` with `{"on": true, "how": "line"}` or `"key"` does the same.
 
@@ -476,7 +497,7 @@ Nothing is deleted. *Undo* right after, or *Remove* in the list of switches, tak
 
 ## Connect your assistant
 
-Every app below takes the same MCP address, `https://<your-address>/mcp`. On the web page, *Connect agent › Steps for your app* shows the steps for one app with your address filled in. In a terminal, `node hale connect` lists the apps and `node hale connect <app>` prints the steps, command or config for one (`--json` for a script). Both read the same list, [`public/agents.js`](public/agents.js), so they never disagree.
+Every app below takes the same MCP address, `https://<your-address>/mcp`. On the web page, *Connect agent* lists the apps; choosing one shows its steps with your address filled in. In a terminal, `node hale connect` lists the apps and `node hale connect <app>` prints the steps, command or config for one (`--json` for a script). Both read the same list, [`public/agents.js`](public/agents.js), so they never disagree.
 
 Only Claude Code has been tried against an Olna server: it signed in through OAuth against the owner's server on a public HTTPS address. Every other row follows the maker's own documentation as of December 2026 and has not been tried. Menus and formats change; if a step is wrong, the link in the last column has the current one.
 

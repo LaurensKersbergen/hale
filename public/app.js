@@ -1,6 +1,6 @@
 import { api, state, hooks, refresh, num, hm, listText, plural, shiftDay, ago, problemText, hasData, paper, legalLinks, pageHead, page, END_AGENTS_WHY, endedText } from './core.js';
 import { h, icon, kbd, MOD, busy, toast, copyButton, slideMarks, textField, openDialog, openCommandMenu, installShortcuts, singleKeysOn, setSingleKeys } from './ui.js';
-import { linkLine, pairPanel, agentPanel, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
+import { linkLine, pairPanel, connectFlow, renderConnections, openPair, openConnectAgent, areaChoices } from './connect.js';
 import { spark } from './chart.js';
 import { DAY, rolling } from './trend.js';
 import { goalOf, metric, metricInText, minutesFromHeart, pillarLead, writerFor } from './metrics.js';
@@ -551,11 +551,26 @@ function renderOnboarding() {
     );
   }
 
-  const done = h('button', { cls: 'btn btn-primary', type: 'button', onclick: finish }, 'Done');
-  return flowScreen({ title: 'Connect an agent', step: 2, of: 2, cls: 'onboarding' },
-    agentPanel().el,
-    h('div', { cls: 'flow-actions' }, done),
-  );
+  // The second step is the pages of connectFlow, each drawn as a screen of this flow.
+  let screen = h('main');
+  const show = (title, lead, body, { picture, actions = [], back, focus } = {}) => {
+    const parts = [body].flat(Infinity).filter(Boolean);
+    const folded = (part) => part.matches?.('details');
+    const next = flowScreen({ title, step: 2, of: 2, cls: 'onboarding', top: picture },
+      lead && h('p', { cls: 'hint' }, lead),
+      parts.filter((part) => !folded(part)),
+      h('div', { cls: 'stack flow-stack' }, actions, back && h('button', { cls: 'btn btn-quiet btn-block', type: 'button', onclick: back }, 'Back')),
+      // What is folded away is for the few who need it: it stands under the buttons.
+      parts.filter(folded),
+    );
+    const moved = screen.isConnected;
+    screen.replaceWith(next);
+    screen = next;
+    next.querySelector('h1').setAttribute('tabindex', '-1');
+    if (moved) ((focus && next.querySelector(focus)) || next.querySelector('h1')).focus();
+  };
+  cleanup = connectFlow({ show, done: finish, first: [h('button', { cls: 'btn btn-quiet btn-block', type: 'button', id: 'connect-later', onclick: finish }, 'Not now')] }).stop;
+  return screen;
 }
 
 // ------------------------------------------------------------------ today

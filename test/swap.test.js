@@ -14,7 +14,7 @@ import { sameAsLast } from '../src/permissions.js';
 import { cleanSwitches, prioritiesAfter, restartOf, setSwitches } from '../src/switches.js';
 import { RESTARTS } from '../public/metrics.js';
 import { DAY as DAY_MS, usual } from '../public/trend.js';
-import { ALWAYS_ON, LINE, alwaysOnFor } from '../public/always-on.js';
+import { ALWAYS_ON, alwaysOnFor } from '../public/always-on.js';
 
 const OWNER_KEY = 'test-owner-key-0123456789';
 const REDIRECT = 'https://agent.example/callback';
@@ -173,7 +173,6 @@ test('always on: every app has its one step, and an unknown app is a chat app', 
   assert.equal(alwaysOnFor('Claude Code').kind, 'key');
   assert.equal(alwaysOnFor('Something Nobody Heard Of').kind, 'line');
   for (const app of Object.values(ALWAYS_ON)) assert.ok(app.kind === 'key' || app.where, `${app.name} says where the line goes`);
-  assert.match(LINE, /get_longevity_briefing and get_profile/);
 });
 
 test('the usual range starts again at a switch, and only there', () => {

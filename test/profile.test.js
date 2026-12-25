@@ -236,7 +236,7 @@ test('get_profile answers in both ways of speaking MCP, and a key for a website 
     const website = s.auth.createToken('Website', 'read', { limitedTo: ['sleep'] }).token;
     setProfile(s.db, { health: 'Old knee injury: no jumping.' });
     const tool = TOOLS.find((t) => t.name === 'get_profile');
-    assert.deepEqual([tool.title, tool.annotations, tool.inputSchema], ['Health profile', { readOnlyHint: true, openWorldHint: false }, { type: 'object', properties: {}, additionalProperties: false }]);
+    assert.deepEqual([tool.title, tool.annotations, tool.inputSchema], ['Health profile', { readOnlyHint: true, openWorldHint: false }, { type: 'object', properties: { instructions_version: tool.inputSchema.properties.instructions_version }, additionalProperties: false }]);
 
     for (const [way, ask] of BOTH) {
       const mcp = (method, params, key = read) => {

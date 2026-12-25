@@ -1,6 +1,7 @@
 // "Always on": what gives an assistant your health context at the start of every chat, before
 // you ask. Per app it is one of two things (src/always-on.js keeps which, per agent):
-//   line  a chat app reads one line in your own instructions, which asks it to read Olna first
+//   line  a chat app keeps the standing instructions (setup.js), which make it read Olna first.
+//         It saves them itself when you send it the setup message, or you paste them
 //   key   an app on your computer runs a plugin or a hook (integrations/ in the repository)
 //         that fetches the context with a key of its own
 // Keyed by the app ids of the connect guide (agents.js).

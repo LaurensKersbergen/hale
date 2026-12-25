@@ -488,7 +488,9 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await go('connections');
     await page.getByRole('button', { name: 'Connect agent' }).click();
-    const copy = page.locator('dialog .copy');
+    await page.locator('#connect-more').click();
+    await page.locator('#app-other').click();
+    const copy = page.locator('dialog .copy').first();
     await copy.click();
     await page.locator('dialog .copy.is-done').waitFor();
     // The two words share one place: "Copied" is the one that shows, and the one that is read out.
@@ -502,25 +504,36 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
-  await t.test('connecting an agent: the address first, then the steps for the app you choose', async () => {
+  await t.test('connecting an agent: choose the app, then the steps for that app alone', async () => {
     await go('connections');
     await page.getByRole('button', { name: 'Connect agent' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Connect an agent' });
-    assert.equal(await dialog.locator('.field code').first().innerText(), `${app.base}/mcp`);
-    // This server is on 127.0.0.1, so apps in the cloud cannot reach it; apps on the computer can.
-    await dialog.getByText('This server has no public HTTPS address yet').waitFor();
-    const choose = dialog.getByLabel('Steps for your app');
-    await choose.selectOption('cursor');
+    const dialog = page.locator('dialog.is-sheet');
+    // One thing on the first page: which app. Each has its own mark and says how much work it is.
+    await dialog.locator('#connect-apps').waitFor();
+    assert.equal(await dialog.locator('select').count(), 0);
+    assert.equal(await dialog.locator('#connect-apps .row-press').count(), 6);
+    assert.equal(await dialog.locator('#connect-apps .agent-mark').count(), 6);
+    // This server is on 127.0.0.1: apps on the computer come first, and apps in the cloud say why not.
+    assert.match(await dialog.locator('#app-cursor').innerText(), /Cursor\s+One click/);
+    await dialog.locator('#connect-more').click();
+    assert.match(await dialog.locator('#app-claude').innerText(), /Claude\s+Needs a public address/);
+    await dialog.locator('#app-claude').click();
+    await dialog.getByText("Claude connects from Anthropic's servers").waitFor();
+    assert.equal(await dialog.getByRole('link', { name: 'Make it reachable' }).count(), 1);
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await dialog.locator('#app-claude-code').click();
+    await dialog.getByText(`claude mcp add --transport http olna --scope user ${app.base}/mcp`).waitFor();
+    await dialog.getByText('Good to know').click();
+    await dialog.getByText('Tried with Olna.').waitFor();
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await dialog.locator('#app-cursor').click();
+    await dialog.getByText('Waiting for Cursor', { exact: true }).waitFor();
     const href = await dialog.getByRole('link', { name: 'Add to Cursor' }).getAttribute('href');
     assert.ok(href.startsWith('cursor://anysphere.cursor-deeplink/mcp/install?name=olna&config='));
     assert.deepEqual(JSON.parse(Buffer.from(new URLSearchParams(href.split('?')[1]).get('config'), 'base64').toString()), { url: `${app.base}/mcp` });
+    // The other way is there, folded.
+    await dialog.getByText('Do it by hand, and good to know').click();
     await dialog.getByText('"mcpServers"').waitFor();
-    await choose.selectOption('claude-code');
-    await dialog.getByText(`claude mcp add --transport http olna --scope user ${app.base}/mcp`).waitFor();
-    await dialog.getByText('Tried with Olna.').waitFor();
-    await choose.selectOption('claude');
-    await dialog.getByText("Claude reaches Olna from Anthropic's servers").waitFor();
-    assert.equal(await dialog.getByRole('link', { name: 'Add to Cursor' }).count(), 0);
     assert.ok((await page.evaluate(() => document.querySelector('dialog .dialog-body').scrollWidth <= document.querySelector('dialog .dialog-body').clientWidth)), 'no sideways scrolling');
     await page.keyboard.press('Escape');
     await page.locator('dialog').waitFor({ state: 'detached' });
@@ -904,6 +917,8 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
   await t.test('the plain address is the way to connect; a link with a key is under Advanced, and can be turned off', async () => {
     await page.getByRole('button', { name: 'Connect agent' }).click();
     const dialog = page.locator('dialog.is-sheet');
+    await dialog.locator('#connect-more').click();
+    await dialog.locator('#app-other').click();
     assert.equal(await dialog.locator('.field-box code').first().innerText(), `${app.base}/mcp`);
     assert.equal(await dialog.getByRole('button', { name: 'Create agent link' }).count(), 0, 'no key is made here');
     await dialog.getByRole('button', { name: 'Close' }).click();
@@ -1032,10 +1047,13 @@ test('swapping without setting up again: a device in one action, a second agent 
       await page.waitForURL((u) => u.pathname === '/healthz' && u.searchParams.get('state') === client_name);
       const res = await fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: new URL(page.url()).searchParams.get('code'), code_verifier: verifier, client_id, redirect_uri: redirect }) });
       assert.equal(res.status, 200);
+      return (await res.json()).access_token;
     };
-    return { url, finish };
+    return { url, finish, verifier };
   };
 
+  // What each app holds after signing in: with it the app calls Olna's tools, as itself.
+  const tokens = {};
   await t.test('the second agent: one line says it gets the same as the first, and the boxes are one press away', async () => {
     const first = await agent('ChatGPT');
     await page.goto(first.url);
@@ -1044,7 +1062,7 @@ test('swapping without setting up again: a device in one action, a second agent 
     await page.locator('#consent-area-sources').uncheck();
     await page.locator('#consent-area-events').check();
     await page.click('#consent-approve');
-    await first.finish();
+    tokens.ChatGPT = await first.finish();
 
     const second = await agent('Claude Code');
     await page.goto(second.url);
@@ -1074,7 +1092,7 @@ test('swapping without setting up again: a device in one action, a second agent 
     assert.deepEqual(held.areas, ['briefing', 'profile', 'sleep', 'workouts', 'readings']);
   });
 
-  await t.test('always on: a chat app gets a text to paste, an app with a hook a key of its own, one step at a time', async () => {
+  await t.test('always on: a chat app sets itself up from one message, an app with a hook gets a key of its own, one step at a time', async () => {
     await page.goto(`${app.base}/#/connections`);
     await page.getByRole('button', { name: 'Manage agents' }).click();
     const sheet = page.locator('dialog.is-sheet');
@@ -1090,25 +1108,58 @@ test('swapping without setting up again: a device in one action, a second agent 
     await open('ChatGPT');
     assert.match(await always.innerText(), /Off/);
     await always.click();
-    // One button, and the text itself one press away.
+    // One button: it copies one message for the agent, which then sets itself up.
+    await sheet.getByText('Send it one message and it sets itself up with you.').waitFor();
     assert.equal(await sheet.locator('#always-on-line').count(), 0);
-    await sheet.locator('#always-on-text').click();
-    assert.match(await sheet.locator('#always-on-line').innerText(), /get_longevity_briefing and get_profile/);
-    await fits();
-    await sheet.getByRole('button', { name: 'Back' }).click();
-    // The browser refuses to copy: the text is shown and selected, and the way on stays open.
+    // The browser refuses to copy: the message is shown and selected, and the way on stays open.
     await clipboard(false);
     await sheet.locator('#always-on-go').click();
     await sheet.getByText('Your browser blocked copying.').waitFor();
-    assert.match(await page.evaluate(() => String(getSelection())), /get_longevity_briefing and get_profile/);
+    assert.equal(await page.evaluate(() => String(getSelection())), "Set up Olna for me: call Olna's get_setup_guide tool and follow it.");
     await sheet.locator('#always-on-copied').click();
-    await sheet.getByRole('heading', { name: 'Paste it in ChatGPT' }).waitFor();
-    // It copies: the next page says where to paste it, and nothing is on until the person did.
+    await sheet.getByRole('heading', { name: 'Send it to ChatGPT' }).waitFor();
+    // It copies: the next page waits for the agent, and nothing is on until the agent said so.
     await sheet.getByRole('button', { name: 'Back' }).click();
     await clipboard(true);
     await sheet.locator('#always-on-go').click();
-    await sheet.locator('#always-on-pasted').waitFor();
-    assert.match(await page.evaluate(() => window.copied), /get_longevity_briefing and get_profile/);
+    await sheet.getByText('Waiting for ChatGPT', { exact: true }).waitFor();
+    assert.match(await page.evaluate(() => window.copied), /^Set up Olna for me: call Olna's get_setup_guide tool/);
+    await fits();
+    assert.ok(!(await onServer('ChatGPT')));
+    // The agent follows the guide and says it is done, as itself. The page sees it.
+    const asChatGPT = (name, args) => fetch(`${app.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ChatGPT}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }).then((r) => r.json());
+    assert.match((await asChatGPT('get_setup_guide', {})).result.content[0].text, /^# Set up Olna for your agent/);
+    assert.ok(!(await onServer('ChatGPT')), 'reading the guide turns nothing on');
+    assert.equal((await asChatGPT('complete_setup', { instructions_version: '1.0', where: 'custom instructions' })).result.isError, false);
+    await sheet.getByRole('heading', { name: 'ChatGPT is always on' }).waitFor();
+    assert.match(await sheet.innerText(), /It set itself up\. Start a new chat and ask: What does Olna say about last night\?/);
+    assert.equal(await onServer('ChatGPT'), 'line');
+    await sheet.locator('#always-on-done').click();
+    assert.match(await always.innerText(), /On$/m);
+    // Turning it off says what Olna cannot do itself: the agent has to forget, and is told with one message.
+    await always.click();
+    await sheet.getByText(/It set itself up on \w+ \d+, \d{4}\./).waitFor();
+    await sheet.locator('#always-on-off').click();
+    await sheet.getByRole('heading', { name: 'Now tell it to stop' }).waitFor();
+    assert.match(await sheet.locator('#always-on-stop').innerText(), /^Stop reading Olna at the start of our chats/);
+    assert.ok(!(await onServer('ChatGPT')));
+    await sheet.locator('#always-on-done').click();
+    assert.match(await always.innerText(), /Off/);
+
+    // By hand, for an app that cannot set itself up: the text, where it goes, and the person's word.
+    await always.click();
+    await sheet.locator('#always-on-text').click();
+    const text = await sheet.locator('#always-on-line').innerText();
+    assert.match(text, /Olna instructions v1\.0, \d{4}-\d\d-\d\d\./);
+    assert.match(text, /get_longevity_briefing and get_profile/);
+    assert.ok(text.length <= 1500);
+    await fits();
+    await clipboard(false);
+    await sheet.locator('#always-on-copy-text').click();
+    await sheet.getByText('Your browser blocked copying. The text is selected').waitFor();
+    assert.match(await page.evaluate(() => String(getSelection())), /get_longevity_briefing and get_profile/);
+    await sheet.locator('#always-on-text-copied').click();
+    await sheet.getByRole('heading', { name: 'Paste it in ChatGPT' }).waitFor();
     assert.deepEqual(await sheet.locator('.path-picture li').allInnerTexts(), ['Settings', 'Personalization', 'Custom instructions']);
     await fits();
     assert.ok(!(await onServer('ChatGPT')));
@@ -1117,7 +1168,7 @@ test('swapping without setting up again: a device in one action, a second agent 
     assert.equal(await onServer('ChatGPT'), 'line');
     await sheet.locator('#always-on-done').click();
     assert.match(await always.innerText(), /On$/m);
-    // Turning it off says what Olna cannot do itself, and where.
+    // Pasted by hand, it is taken out by hand, and the page says where.
     await always.click();
     await sheet.locator('#always-on-off').click();
     await sheet.getByText('ChatGPT keeps reading Olna first until you take the text out here.').waitFor();
@@ -1161,6 +1212,32 @@ test('swapping without setting up again: a device in one action, a second agent 
     await always.click();
     assert.equal(await sheet.locator('#always-on-go').innerText(), 'Turn on');
     assert.equal(await page.locator('dialog').count(), 1, 'no sheet on top of a sheet');
+  });
+
+  await t.test('connecting an agent: the page with the steps moves on by itself when the app signs in', async () => {
+    // A page of its own, so nothing of the test before is still open.
+    await page.goto(`${app.base}/healthz`);
+    await page.goto(`${app.base}/#/connections`);
+    await page.getByRole('button', { name: 'Manage agents' }).click();
+    await page.getByRole('button', { name: 'Connect another agent' }).click();
+    const dialog = page.locator('dialog.is-sheet');
+    await dialog.locator('#app-cursor').click();
+    await dialog.getByText('Waiting for Cursor', { exact: true }).waitFor();
+    // The app signs in and is approved in another tab.
+    const cursor = await agent('Cursor');
+    const tab = await page.context().newPage();
+    await tab.goto(cursor.url);
+    await tab.click('#consent-approve');
+    await tab.waitForURL((u) => u.pathname === '/healthz');
+    const res = await fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: new URL(tab.url()).searchParams.get('code'), redirect_uri: redirect, client_id: new URL(cursor.url).searchParams.get('client_id'), code_verifier: cursor.verifier }) });
+    assert.equal(res.status, 200);
+    await tab.close();
+    await dialog.getByRole('heading', { name: 'Cursor is connected' }).waitFor({ timeout: 10000 });
+    // What is left is one message to the agent, which then sets itself up.
+    assert.equal(await dialog.locator('#set-up-next').innerText(), "Set up Olna for me: call Olna's get_setup_guide tool and follow it.");
+    assert.equal(await dialog.locator('.link-line.is-ok .agent-mark').count(), 1);
+    await dialog.locator('#connect-done').click();
+    await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));

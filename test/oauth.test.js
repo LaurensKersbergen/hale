@@ -246,7 +246,7 @@ test('the whole way: request, sign in, approve, code, tokens, an MCP call', asyn
     // nobody ticked them. It may remember: that box was ticked. The settings it may ask for.
     const listed = await s.mcp(traded.json.access_token);
     assert.equal(listed.status, 200);
-    assert.deepEqual(listed.json.result.tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'recall', 'remember', 'forget', 'update_profile', 'set_targets', 'set_body', 'list_connections', 'get_activity']);
+    assert.deepEqual(listed.json.result.tools.map((t) => t.name), ['get_longevity_briefing', 'get_profile', 'list_metrics', 'get_metrics', 'get_sleep', 'get_workouts', 'get_sources', 'recall', 'remember', 'forget', 'update_profile', 'set_targets', 'set_body', 'list_connections', 'get_activity', 'get_setup_guide', 'complete_setup']);
     assert.ok(listed.json.result.tools.filter((t) => t.name.startsWith('set_')).every((t) => t.description.startsWith("Needs the user's approval")));
     assert.match((await s.mcp(traded.json.access_token, STEPS)).json.result.content[0].text, /734561/);
     assert.match((await s.call('/mcp', { headers: bearer(traded.json.access_token) })).text, /^Longevity briefing/);

@@ -12,6 +12,8 @@ import { SECTIONS, cleanText, getProfile, profileText } from './profile.js';
 import { MAX_DAYS, requestedDay, today, workouts } from './query.js';
 import { eventsText, metricTypesText, pillarText, range, readingsText, sleepText, sourcesText, workoutsText } from './read.js';
 import { workoutStatsText, workoutsDetailed } from './workouts.js';
+import { GUIDES, setupGuide, updatesGuide } from './setup-guide.js';
+import { SETUP_VERSION, TEST_PROMPT } from '../public/setup.js';
 
 // Versions that begin with an initialize handshake, and the one that has none: there every
 // request carries its version and the client's capabilities in _meta.
@@ -132,11 +134,19 @@ function readInstructions(perm) {
 // An agent that signed in also sees the tools that write which it may ask for (requestable):
 // marked as needing approval, so that calling one starts the step-up (app.js).
 export function toolsFor(perm = EVERYTHING) {
-  const tools = TOOLS.filter((t) => mayUseTool(perm, t.name) || perm.requestable?.has(TOOL_WRITES[t.name]))
+  const tools = TOOLS.filter((t) => (mayUseTool(perm, t.name) && (!SIGNED_IN_ONLY.has(t.name) || perm.agent != null)) || perm.requestable?.has(TOOL_WRITES[t.name]))
     .map((t) => (mayUseTool(perm, t.name) ? t : { ...t, description: `Needs the user's approval: the first call asks them to let this agent ${WRITE_TEXT[TOOL_WRITES[t.name]].short} in Olna. ${t.description}` }));
   if (perm.all || mayRead(perm, 'readings')) return tools;
   return tools.map((t) => (t.name === 'get_metrics' ? { ...t, description: `The nightly sleep values over a range, as CSV with a units line: ${SLEEP_DAILY.join(', ')}. This agent may read these and no other kinds of readings.` } : t));
 }
+
+// Tools for an agent that signed in, and not for a key: what they record is about that agent,
+// and a key that reads is offered nothing that changes anything.
+const SIGNED_IN_ONLY = new Set(['complete_setup']);
+// The version of the standing instructions an agent holds (public/setup.js). The two tools a
+// chat starts with list it; every tool takes it, so an agent that sends it everywhere is not
+// refused.
+const INSTRUCTIONS_VERSION = { type: 'string', description: 'The version of the Olna instructions you hold, when you hold any (the line "Olna instructions v…"). Olna shows the user which agents are set up.' };
 
 // Every tool that reads a period takes the same four.
 const RANGE = {
@@ -164,7 +174,7 @@ export const TOOLS = [
       'Call this first for any question about health, training, sleep, recovery or what to do today.',
     inputSchema: {
       type: 'object',
-      properties: { date: { type: 'string', description: 'Day to evaluate as YYYY-MM-DD. Defaults to today in the user\'s time zone.' } },
+      properties: { date: { type: 'string', description: 'Day to evaluate as YYYY-MM-DD. Defaults to today in the user\'s time zone.' }, instructions_version: INSTRUCTIONS_VERSION },
       additionalProperties: false,
     },
     annotations: READ_ONLY,
@@ -176,7 +186,7 @@ export const TOOLS = [
       'What the user wrote about themselves for every assistant: who they are, what they are working towards, conditions, injuries, medication and allergies, and how they want advice given (units, tone, what to leave out). ' +
       'With their targets, and their birth year and maximum heart rate when they gave them. Call it together with get_longevity_briefing at the start of a conversation about health, and follow its preferences. ' +
       'It is the user\'s own account, not a diagnosis. Says so when the user has not written one yet.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { instructions_version: INSTRUCTIONS_VERSION }, additionalProperties: false },
     annotations: READ_ONLY,
   },
   {
@@ -389,6 +399,40 @@ export const TOOLS = [
     },
     annotations: READ_ONLY,
   },
+  {
+    name: 'get_setup_guide',
+    title: 'Set up Olna',
+    description:
+      'The guide for setting Olna up with the user, written for you to follow one step at a time: make every health chat start from Olna, fill in their profile, propose targets, and offer a daily check. ' +
+      'Call it when the user asks to set up Olna or to make it always on. With guide "updates": whether there are newer Olna instructions than the ones you hold, and what changed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        guide: { type: 'string', enum: GUIDES, description: 'setup (the default) for the whole guide, updates to check for a newer version of the instructions.' },
+        instructions_version: INSTRUCTIONS_VERSION,
+      },
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: 'complete_setup',
+    title: 'Setup is done',
+    description:
+      'Tell Olna that you saved the Olna instructions where your app keeps lasting instructions, so that you read Olna at the start of every health chat. Olna then shows the user that you are always on. ' +
+      'Call it only after the instructions are really in place: the user confirmed they pasted them, or your own save worked. It records this about you and changes nothing else.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        instructions_version: { type: 'string', description: `The version of the instructions you saved, such as "${SETUP_VERSION}".` },
+        where: { type: 'string', description: 'Where they are kept, in a few words: "custom instructions", "memory", "project instructions".' },
+        daily_check: { type: 'boolean', description: 'true when the user agreed to the daily check and you created it; false when they turned it off.' },
+      },
+      required: ['instructions_version'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
 ];
 
 // Arguments a tool still understands but no longer lists: get_metrics had group before bucket.
@@ -402,7 +446,7 @@ export function readArguments(tool, given) {
   if (given == null) return {};
   if (typeof given !== 'object' || Array.isArray(given)) throw new RangeError('arguments must be an object with the arguments by name.');
   const listed = tool.inputSchema.properties;
-  const known = { ...listed, ...UNLISTED[tool.name] };
+  const known = { instructions_version: INSTRUCTIONS_VERSION, ...listed, ...UNLISTED[tool.name] };
   const args = {};
   for (const name of tool.inputSchema.required ?? []) {
     if (given[name] == null) throw new RangeError(`${tool.name} needs ${name}. It takes: ${Object.keys(listed).join(', ')}.`);
@@ -410,10 +454,12 @@ export function readArguments(tool, given) {
   for (const [name, value] of Object.entries(given)) {
     const spec = Object.hasOwn(known, name) ? known[name] : null;
     if (!spec) {
-      const takes = Object.keys(listed);
+      const takes = Object.keys(listed).filter((n) => n !== 'instructions_version');
       throw new RangeError(`${tool.name} has no argument "${name}". ${takes.length ? `It takes: ${takes.join(', ')}.` : 'It takes no arguments.'}`);
     }
     if (value == null || value === '') continue;
+    // Taken from every tool and used by the caller of the tool (toolResult), not by the tool.
+    if (name === 'instructions_version' && !Object.hasOwn(listed, name)) continue;
     args[name] = readValue(name, spec, value);
   }
   return listed.days ? oneRange(args) : args;
@@ -462,8 +508,20 @@ const isPillarCall = (a) =>
   a.bucket == null && a.from == null && a.to == null && a.computed_by == null && (a.source == null || a.source === 'best') &&
   (a.metrics == null || (Array.isArray(a.metrics) && a.metrics.length > 0 && a.metrics.every((m) => DAILY_METRICS.includes(m))));
 
-//   perm  what the caller may read: the profile and recall hold only that
-export function callTool(db, name, args = {}, { perm = EVERYTHING } = {}) {
+//   perm   what the caller may read: the profile and recall hold only that
+//   setup  { done({ version, where, daily }) } for an agent that signed in: where what it says
+//          about its own setup is kept (always-on.js)
+export function callTool(db, name, args = {}, { perm = EVERYTHING, setup = null } = {}) {
+  if (name === 'get_setup_guide') {
+    if (args.guide === 'updates') return updatesGuide({ holds: args.instructions_version });
+    return setupGuide({ tools: toolsFor(perm).map((t) => t.name) });
+  }
+  if (name === 'complete_setup') {
+    if (!setup?.done) return 'Noted, but nothing was recorded: only an agent that signed in to Olna is shown as always on. A key is turned on by the user in Olna, under Connections.';
+    const kept = setup.done({ version: args.instructions_version, where: args.where, daily: args.daily_check });
+    const newer = kept.version === SETUP_VERSION ? '' : ` The newest instructions are version ${SETUP_VERSION}: call get_setup_guide with guide "updates" to see what changed.`;
+    return `Recorded: you hold the Olna instructions, version ${kept.version}${kept.where ? `, in ${kept.where}` : ''}${kept.daily ? ', and you run the daily check' : ''}. Olna now shows the user that you are always on.${newer} Tell the user to try it in a new chat: "${TEST_PROMPT}"`;
+  }
   if (name === 'get_longevity_briefing') {
     const now = today(db);
     if (requestedDay(db, args.date, 'date') > now) throw new RangeError(`${args.date} has not happened yet: today is ${now} in the user's time zone. Leave date out for today.`);
@@ -587,8 +645,11 @@ export class StepUp extends Error {
   }
 }
 
-function toolResult(db, params, { perm = EVERYTHING, onCall = () => {}, writer = PERSON, stepUp = null, later = null } = {}) {
+function toolResult(db, params, { perm = EVERYTHING, onCall = () => {}, writer = PERSON, stepUp = null, later = null, setup = null } = {}) {
   const tool = TOOLS.find((t) => t.name === params?.name);
+  // The version of the instructions the agent holds, when it sent one: kept for the page.
+  const holds = params?.arguments?.instructions_version;
+  if (tool && setup?.seen && typeof holds === 'string' && tool.name !== 'complete_setup') setup.seen(holds);
   // What a write was given is never summed up from its arguments: they hold its text.
   const summary = tool && TOOL_WRITES[tool.name] ? '' : summarize(params?.arguments);
   if (!tool) {
@@ -630,7 +691,7 @@ function toolResult(db, params, { perm = EVERYTHING, onCall = () => {}, writer =
   try {
     args = readArguments(tool, params.arguments);
     if (tool.name === 'get_metrics') args = metricArguments(perm, args);
-    return done(callTool(db, tool.name, args, { perm }), 'ok', areaOfCall(perm, tool, args));
+    return done(callTool(db, tool.name, args, { perm, setup }), 'ok', areaOfCall(perm, tool, args));
   } catch (err) {
     if (err instanceof NotAllowed) return done(err.message, 'refused', err.areas[0]);
     if (!(err instanceof RangeError)) throw err;
@@ -795,16 +856,9 @@ function promptQuestion(name, perm, args) {
   const listed = new Set(toolsFor(perm).map((t) => t.name));
   const has = (tool) => listed.has(tool);
   const quoted = (text) => text.split('\n').map((l) => `> ${l}`).join('\n');
+  // The same guide get_setup_guide returns, so a prompt and a message set up the same way.
   if (name === 'set_up_olna') {
-    const steps = [
-      has('list_connections') ? 'Call list_connections and tell me in a sentence whether data is coming in; if nothing sends yet, tell me how to pair the Olna iPhone app (in Olna: Connections › iPhone › Pair).' : 'Ask me whether my phone or watch already sends data to Olna; if not, tell me to pair the Olna iPhone app in Olna, under Connections.',
-      'Read my profile above and ask me, a few questions at a time, about what is missing: who I am, my goals, conditions, injuries and medication, and how I want advice.',
-      has('remember') && has('update_profile') ? 'Save what I tell you: each lasting fact with remember (kind fact, in its section), and when I want my own words kept, the section with update_profile. Recall first, so you replace what changed instead of adding it twice.' : 'Then write my answers out as a short profile per section, so I can paste it in Olna under Settings › Profile.',
-      has('set_targets') ? 'Propose targets for sleep, steps, exercise and strength training that fit my goals and what my data shows, and set them with set_targets once I agree.' : 'Propose targets for sleep, steps, exercise and strength training that fit my goals, so I can set them in Olna under Settings.',
-      has('set_body') ? 'Ask for my birth year and, if I know it, my maximum heart rate, which strain and cardio load need, and save them with set_body.' : 'Remind me to enter my birth year and maximum heart rate in Olna under Settings › Profile, for the heart rate zones, strain and cardio load.',
-      'End with what you saved and changed, in a few lines.',
-    ].filter(Boolean);
-    return `Set up Olna with me, starting from my Olna health context above. Go step by step and wait for my answers:\n\n${steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}\n\nNever save other people's details, passwords or keys.${advice}`;
+    return `Set up Olna with me. My Olna health context is above. Follow this guide, one step at a time, and wait for my answers.\n\n${setupGuide({ tools: [...listed] })}`;
   }
   if (name === 'update_my_profile') {
     const told = args.what ? `\n\nWhat changed, in my words:\n${quoted(args.what)}` : '\n\nAsk me what changed.';
@@ -912,8 +966,8 @@ function handleMessage(db, msg, version, who) {
 
 // Returns the JSON-RPC response body, or null when nothing has to be sent back. Every message
 // of a batch is checked on its own.
-export function handleMcp(db, body, { version = '', perm = EVERYTHING, onCall, writer = PERSON, stepUp = null, later = null } = {}) {
-  const who = { perm, onCall, writer, stepUp, later };
+export function handleMcp(db, body, { version = '', perm = EVERYTHING, onCall, writer = PERSON, stepUp = null, later = null, setup = null } = {}) {
+  const who = { perm, onCall, writer, stepUp, later, setup };
   if (Array.isArray(body)) {
     if (body.length === 0) return rpcError(null, -32600, 'Invalid Request');
     const out = body.map((m) => handleMessage(db, m, version, who)).filter(Boolean);
@@ -987,15 +1041,16 @@ function answerStateless(db, msg, headers, version, who) {
 //   later   runs long work in slices (jobs.js): counting heart rate zones again after set_body
 // A StepUp becomes { status: 403, body, stepUp: { scope, message } }: app.js adds the
 // WWW-Authenticate challenge.
-export function answerMcp(db, body, headers = {}, { version = '', perm = EVERYTHING, onCall, writer = PERSON, stepUp = null, later = null } = {}) {
+//   setup   where an agent that signed in records its own setup: { seen(version), done(said) }
+export function answerMcp(db, body, headers = {}, { version = '', perm = EVERYTHING, onCall, writer = PERSON, stepUp = null, later = null, setup = null } = {}) {
   try {
     const inBody = body?.params?._meta?.[`${META}protocolVersion`];
     const inHeader = headers['mcp-protocol-version'];
-    if (inBody !== undefined || inHeader === STATELESS_VERSION) return answerStateless(db, body, headers, version, { perm, onCall, writer, stepUp, later });
+    if (inBody !== undefined || inHeader === STATELESS_VERSION) return answerStateless(db, body, headers, version, { perm, onCall, writer, stepUp, later, setup });
     if (inHeader !== undefined && !PROTOCOL_VERSIONS.includes(inHeader)) {
       return { status: 400, body: rpcError(body?.id, -32022, 'Unsupported protocol version', { supported: SUPPORTED_VERSIONS, requested: inHeader }) };
     }
-    const out = handleMcp(db, body, { version, perm, onCall, writer, stepUp, later });
+    const out = handleMcp(db, body, { version, perm, onCall, writer, stepUp, later, setup });
     return { status: out == null ? 202 : 200, body: out };
   } catch (err) {
     if (!(err instanceof StepUp)) throw err;

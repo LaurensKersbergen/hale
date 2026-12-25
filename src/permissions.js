@@ -82,6 +82,9 @@ export const TOOL_AREAS = {
   // key, token or account address is in either.
   list_connections: ['sources'],
   get_activity: ['sources'],
+  // Setting Olna up with the agent (setup-guide.js): for whoever gets the health context.
+  get_setup_guide: ['briefing', 'profile'],
+  complete_setup: ['briefing', 'profile'],
 };
 
 // The tools that write, and what each one writes. A tool that writes is offered only to a

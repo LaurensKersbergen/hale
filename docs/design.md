@@ -166,11 +166,37 @@ page, to the row the person came from.
 
 *Always on* is a picture, a title, a line and one button per page, like the screens of the iPhone
 app. The first picture is an example chat that plays once: a question, a look in Olna, an answer
-that knows about the night. For a chat app the pages are "Copy the text", then where to paste it
-as a route of stops and "I pasted it" (Olna cannot see what is pasted there), then the tick. For an
+that knows about the night. For a chat app the pages are "Copy the message", then "Send it to
+NAME", which waits and turns into the tick by itself when the agent says it is set up. "Do it
+yourself" is the quiet way: the text, where to paste it as a route of stops, and "I pasted it"
+(Olna cannot see what is pasted there). Turning it off says what Olna cannot do: a message that
+tells the agent to stop, or where to take the text out. For an
 app on the computer: "Turn on", the commands, the address and the key, the tick. All pages with a
 picture are equally tall, so the sheet stays still. When the browser refuses to copy, the
 text is shown, selected.
+
+What an agent can do for the person, the agent does. Setup is one message the person sends, and
+a guide the agent follows with them in its own chat (`src/setup-guide.js`). The guide holds the
+same rules as this one, for the agent: one step at a time, everyday words, what they get before
+how, two choices at most, and a yes of its own for anything that runs on a schedule. Olna shows
+what the agent did; it does not ask the person to find a menu in another app.
+
+Connecting an agent (`connectFlow` in `public/connect.js`) is three pages, the same in the sheet
+and in the first setup. First the apps, as rows with their marks: the ones that work with this
+server's address first, six of them, and "More apps" for the rest. Each row says how much work it
+is. Then the steps for that one app: numbered, with what there is to copy, one main button when
+the app has a button that does it (the by-hand way is then folded), and "Waiting for NAME". When
+the app signs in, the page turns into "NAME is connected" by itself, with the tick on the line and
+the one message to send. Nothing technical stands on the first page: the address appears only
+where a step asks for it, and a server that an app cannot reach is said on that app's page, not as
+a warning for everyone.
+
+An agent is drawn as the app it is: the app's own one-colour mark, in the colour of the text, in
+its tile in the list, on its page, and at the end of the line from Olna (the approval screen and
+the always-on pages). The marks are path data in `public/agent-marks.js`, matched by the name the
+app signs in with; a new app is one entry and one pattern there. An app without a mark gets the
+first letter of its name, never a generic sign, so two unknown apps still differ. A mark is never
+recoloured, outlined or animated.
 
 Pairing a phone: on a phone "Open in the Olna app" leads and the code, for another device, is
 under "Need help?". On a wide screen the code leads. "What is sent" says in full what the app

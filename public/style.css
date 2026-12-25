@@ -1033,6 +1033,27 @@ input.switch:checked::before {
   color: var(--ui-ink-2);
 }
 
+/* The app an agent is: its own mark, filled with the text colour, or the first letter of its
+   name when the app has none. */
+.agent-mark {
+  flex: none;
+  fill: currentColor;
+}
+
+.agent-letter {
+  font-size: var(--text-control);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.agent-tile .agent-letter {
+  font-size: 1.5rem;
+}
+
+.link-end .agent-letter {
+  font-size: 1.125rem;
+}
+
 /* An agent that is always on: a dot on the corner of its icon. */
 .row-icon.is-on {
   position: relative;
@@ -1682,6 +1703,8 @@ select.select-title {
 .field-box.is-text p {
   margin: 0;
   line-height: 1.5;
+  /* The text as it is pasted: its own paragraphs. */
+  white-space: pre-line;
 }
 
 .switch-does {
@@ -2721,6 +2744,16 @@ svg.spark .ring {
   display: none;
 }
 
+/* On a page with a picture everything stands in the middle, and how it stands is the quiet
+   line under the lead: the spinner says it is still going, so the words need no dots. */
+.is-pictured > .live {
+  justify-content: center;
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+  font-weight: 400;
+}
+
 .pulse {
   flex: none;
   width: 0.5rem;
@@ -2738,10 +2771,14 @@ svg.spark .ring {
   background: var(--ui-danger);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .pulse.waiting {
-    animation: breathe 1.2s var(--ease-travel) infinite alternate;
-  }
+/* Still going: eight spokes, the brightest one moving round in steps. */
+.spinner {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  animation: turn 0.8s steps(8) infinite;
 }
 
 .pair-code {
@@ -3054,6 +3091,102 @@ svg.spark .ring {
 .agent-tile.is-on::after {
   width: 0.75rem;
   height: 0.75rem;
+}
+
+/* Connecting an agent. The steps for one app: a number, then what to do, one under the other. */
+.do-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  text-align: left;
+}
+
+.do-steps > li {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr;
+  gap: var(--space-3);
+  align-items: start;
+  counter-increment: step;
+  text-wrap: pretty;
+}
+
+.do-steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--raised);
+  box-shadow: var(--glass-control);
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A page with steps is for reading and copying: the picture is short, and what follows the
+   steps stands left, a little apart. */
+.is-pictured:has(> .do-steps) > .sheet-picture {
+  min-height: 0;
+  padding-block: var(--space-2) var(--space-4);
+}
+
+.is-pictured:has(> .do-steps) > h2 {
+  margin-bottom: var(--space-4);
+}
+
+.is-pictured > .do-steps ~ *,
+.is-pictured > .sheet-lead + .field {
+  margin-top: var(--space-4);
+  text-align: left;
+}
+
+.is-pictured > .field ~ .live,
+.is-pictured > .do-steps ~ .live {
+  margin-top: var(--space-4);
+}
+
+.is-pictured > .live + .caption {
+  margin-top: var(--space-3);
+  text-align: center;
+}
+
+/* What to send the agent, as the person would say it. */
+.say {
+  max-width: 22rem;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--tile-radius);
+  background: var(--tile);
+  box-shadow: var(--glass-edge);
+  color: var(--ui-ink);
+  text-align: left;
+  text-wrap: pretty;
+}
+
+.flow > .say {
+  max-width: none;
+  margin: 0;
+}
+
+/* In the first setup the same pages stand left, and the waiting line is as quiet as in a sheet. */
+.flow > .live {
+  margin: 0;
+  color: var(--ui-ink-2);
+  font-size: var(--text-control-sm);
+  font-weight: 400;
+}
+
+.flow-stack:empty {
+  display: none;
+}
+
+#connect-more {
+  margin-top: var(--space-2);
 }
 
 /* An example chat: a question, a look in Olna, an answer that knows about your night. */

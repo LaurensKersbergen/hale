@@ -58,6 +58,13 @@ export function icon(name, size = 16) {
   return h('svg', { cls: 'icon', viewBox: '0 0 20 20', width: size, height: size, 'aria-hidden': 'true' }, (ICONS[name] || []).map(([tag, attrs]) => h(tag, attrs)));
 }
 
+// Still going: eight spokes that light up one after the other, turning in steps. It stands
+// before the words that say what is waited for, so those need no dots.
+export function spinner(size = 14) {
+  return h('svg', { cls: 'spinner', viewBox: '0 0 20 20', width: size, height: size, 'aria-hidden': 'true' },
+    Array.from({ length: 8 }, (_, i) => h('line', { x1: 10, y1: 2.5, x2: 10, y2: 6, transform: `rotate(${i * 45} 10 10)`, opacity: (0.2 + (0.8 * i) / 7).toFixed(2) })));
+}
+
 // Keys as people see them on their own keyboard.
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
 export const MOD = isMac ? '⌘' : 'Ctrl';

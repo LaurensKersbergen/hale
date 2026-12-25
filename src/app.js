@@ -25,7 +25,8 @@ import { listJobs, startJob } from './jobs.js';
 import { StepUp, answerMcp, callTool, serverCard, toolsFor } from './mcp.js';
 import { buildContext } from './context.js';
 import { listSwitches } from './switches.js';
-import { alwaysOn } from './always-on.js';
+import { agentSetUp, alwaysOn, setupOf, versionSeen } from './always-on.js';
+import { changelog, setupGuide } from './setup-guide.js';
 import { createDocumentClients } from './client-metadata.js';
 import { ACCESS_RE, createClients, createGrants } from './oauth.js';
 import { createOAuth } from './routes/oauth.js';
@@ -108,6 +109,8 @@ const STATIC = {
   '/settings.js': ['settings.js', 'text/javascript; charset=utf-8'],
   '/profile.js': ['profile.js', 'text/javascript; charset=utf-8'],
   '/always-on.js': ['always-on.js', 'text/javascript; charset=utf-8'],
+  '/agent-marks.js': ['agent-marks.js', 'text/javascript; charset=utf-8'],
+  '/setup.js': ['setup.js', 'text/javascript; charset=utf-8'],
   '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
   '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -427,8 +430,9 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
     const perm = permissionsOf(who);
     // A grant that reads nothing (a scope Olna cannot read) is not offered anything either.
     if (who.token?.grant == null || (!perm.all && !perm.areas.size)) return perm;
+    // agent: the id of the agent that signed in, for what only such an agent is offered (mcp.js).
     const requestable = new Set(WRITE_AREAS.filter((w) => !perm.writes.has(w) && !(who.token.declined ?? []).includes(writeScope(w))));
-    return { ...perm, requestable };
+    return { ...perm, requestable, agent: who.token.grant };
   };
 
   const asset = createAssets(PUBLIC_DIR);
@@ -569,6 +573,15 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       return send(res, 200, html, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
     }
 
+    // The setup guide for agents (setup-guide.js), for anyone: a person hands this address to
+    // an agent, which reads it and runs setup with them. It holds nothing of anyone.
+    if (method === 'GET' && ['/prompts/setup', '/prompts/setup.md', '/prompts/setup/changelog', '/prompts/setup/changelog.md'].includes(path)) {
+      const wait = oauthLimiters.discovery.take(clientAddress(req));
+      if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
+      const text = path.includes('changelog') ? `# Olna setup guide: changes\n\n${changelog()}` : setupGuide({ baseUrl: baseUrl(req) });
+      return send(res, 200, text, { 'Content-Type': 'text/markdown; charset=utf-8', 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' });
+    }
+
     // The page where the person approves what an agent asked for with a link (step-up).
     if (method === 'GET' && path === '/approve') return page(res);
 
@@ -631,7 +644,10 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       if (writes) await settle();
       const onCall = caller ? (entry) => (writes ? record : logRead)(db, caller, { ...entry, how: 'mcp' }) : undefined;
       const later = (steps) => startJob('count active minutes again', steps, { owner: who.user?.id ?? null, db });
-      const { status, body, stepUp } = answerMcp(db, message, req.headers, { version: VERSION, perm: permOf(who), onCall, writer: writerOf(who), stepUp: stepUpFor(req, who), later });
+      // What an agent that signed in says about its own setup is kept by its id (always-on.js).
+      const agentId = who.token?.grant ?? null;
+      const setup = agentId == null ? null : { seen: (v) => versionSeen(db, agentId, v), done: (said) => agentSetUp(db, agentId, said) };
+      const { status, body, stepUp } = answerMcp(db, message, req.headers, { version: VERSION, perm: permOf(who), onCall, writer: writerOf(who), stepUp: stepUpFor(req, who), later, setup });
       // The client is asked to sign in again with more (MCP authorization, step-up).
       if (stepUp) return send(res, 403, body, { 'WWW-Authenticate': oauth.insufficient(req, stepUp.scope, stepUp.message) });
       return send(res, status, body);
@@ -969,7 +985,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
           workouts: w,
           tokens: auth.listTokens(),
           // Agents that signed in through OAuth, and whether a key may still be part of a link.
-          agents: ((on) => grants.list().map((a) => ({ ...a, always_on: on[a.id] ?? null })))(alwaysOn(db, auth)),
+          agents: ((on, setup) => grants.list().map((a) => ({ ...a, always_on: on[a.id] ?? null, setup: on[a.id] ? setup[a.id] ?? null : null })))(alwaysOn(db, auth), setupOf(db)),
           // The areas an agent or a key can be allowed to read, with their names, and what
           // it can be allowed to write (named write:<area>).
           areas: areaList(),
