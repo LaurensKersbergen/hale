@@ -102,7 +102,7 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     // The devices of a source open from its row.
     await page.getByRole('button', { name: /^Garmin/ }).click();
     assert.match(await page.locator('dialog .devices').innerText(), /Forerunner/);
-    assert.equal(await page.locator('dialog').getByRole('button', { name: 'Forget Garmin' }).count(), 1);
+    assert.equal(await page.locator('dialog').getByRole('button', { name: 'Delete data from Garmin' }).count(), 1);
     await page.getByRole('button', { name: 'Close' }).click();
     await page.locator('dialog').waitFor({ state: 'detached' });
     await go('sources/deliveries');
@@ -312,7 +312,7 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await asked.waitFor({ state: 'detached' });
     assert.equal((await (await page.request.get(app.base + '/api/status')).json()).retention_days, null);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await asked.getByRole('button', { name: 'Keep for this long' }).click();
+    await asked.getByRole('button', { name: 'Remove older readings' }).click();
     await page.getByText('Saved', { exact: true }).first().waitFor();
     const kept = await (await page.request.get(app.base + '/api/status')).json();
     assert.equal(kept.retention_days, 400);
@@ -362,7 +362,7 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     assert.match(text, /cannot do: change or delete anything at Google or Fitbit/);
     assert.match(text, /the computer this Olna runs on, kept apart from everyone else/);
     assert.match(text, /How to stop: choose Disconnect/);
-    assert.match(text, /How to delete: .*Forget under Sources.*Delete all health data under Settings/);
+    assert.match(text, /How to delete: .*Delete data under Sources.*Delete all health data under Settings/);
     assert.equal(asked, 0, 'reading the screen sends nobody to Google');
     await page.locator('dialog').getByRole('button', { name: 'Cancel' }).click();
     await page.locator('dialog').waitFor({ state: 'detached' });
@@ -739,7 +739,7 @@ test('several people: the admin invites, a member joins and sees only their own 
     await member.goto(`${base}/#/settings/account`);
     await member.locator('#key-replaced').getByText(/^Your key was replaced on .*\d{4} \(with a reset code from the admin\)\. If that was not you/).waitFor();
     // The notice says what to do and what to check.
-    await member.locator('#key-replaced').getByText(/Change your key now and tick "Also end every agent key, send key and connected agent".*Then look at the keys and connected agents on this page/).waitFor();
+    await member.locator('#key-replaced').getByText(/Change your key now and tick "Also end every agent key, send key and connected agent".*Then look at the keys and connected agents under Connections/).waitFor();
     assert.ok((await member.evaluate(() => document.documentElement.scrollWidth)) <= 375);
 
     // The member changes the key themselves, with the one they have.
@@ -975,7 +975,7 @@ test('an agent asks for more: the screen shows only what is new, and an approval
     await page.waitForSelector('#consent-approve');
     assert.equal(await page.locator('h1').innerText(), 'Allow more?');
     const text = await page.locator('main').innerText();
-    assert.match(text, /Sleep coach is connected already, and asks to also:/);
+    assert.match(text, /Sleep coach is already connected and asks for more access:/);
     assert.match(text, /It may already: read sleep\. That stays as it is\./);
     assert.deepEqual(await page.locator('main input[type=checkbox]').evaluateAll((boxes) => boxes.map((b) => [b.name, b.checked])), [['write:settings', true]]);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
@@ -1001,7 +1001,7 @@ test('an agent asks for more: the screen shows only what is new, and an approval
     await stranger.fill('#owner-key', KEY);
     await stranger.click('button[type=submit]');
     await stranger.waitForSelector('#approval-approve');
-    assert.match(await stranger.locator('main').innerText(), /Script \(a key\) asks to also:\s+Change your settings/);
+    assert.match(await stranger.locator('main').innerText(), /Script \(a key\) asks for more access:\s+Change your settings/);
     await stranger.click('#approval-approve');
     await stranger.locator('.shell').waitFor();
     assert.equal(new URL(stranger.url()).pathname, '/');

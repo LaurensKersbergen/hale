@@ -91,13 +91,13 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
   // When the body signals poor recovery, pushing training volume is the wrong advice.
   const focusPillars = rec.status === 'off_track' ? open.filter((p) => p.id === 'recovery' || p.id === 'sleep') : open;
   const focus = stopped
-    ? [`No data since ${weekdayName(day)} ${day}. Open the Olna app on the iPhone to sync; until then there is nothing to steer on today.`]
+    ? [`No data since ${weekdayName(day)} ${day}. Open the Olna app on the iPhone to sync; until then there is no advice for today.`]
     : focusPillars.slice(0, 2).map((p) => p.action);
   if (focus.length === 0) {
     focus.push(
       pillars.some((p) => p.status === 'on_track')
         ? 'All tracked pillars are on track. Keep the routine; no change needed today.'
-        : 'Not enough data yet to steer on. Open the Olna app on the iPhone to sync.',
+        : 'Not enough data yet for advice. Open the Olna app on the iPhone to sync.',
     );
   }
 
@@ -412,7 +412,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       ...judged.filter((m) => m.night && m.level > 0).map((m) => `${metricInText(m.code)} was ${valueText(m.code, m.night.v)}, ${m.night.place} your usual ${rangeText(m.code, m.night)}`),
       ...signs.map(([code, n]) => `${metricInText(code)} was ${valueText(code, n.v)}, ${n.place} your usual ${rangeText(code, n)}`),
     ];
-    const why = off.length ? `last night's ${off.join('; ')}.` : top === 2 ? 'HRV and/or resting heart rate are well off your baseline.' : 'slightly below your baseline.';
+    const why = off.length ? `last night's ${off.join('; ')}.` : top === 2 ? 'HRV or resting heart rate is far from your baseline.' : 'slightly below your baseline.';
     // Better than usual: one of the two is on the good side of its range, and nothing on the other.
     const better = (hrv?.night?.day === day && hrv.night.place === 'above') || (rhr?.night?.day === day && rhr.night.place === 'below');
     return {
@@ -435,7 +435,7 @@ export function buildBriefing(db, { date, now = Date.now() / 1000 } = {}) {
       },
       action:
         status === 'off_track'
-          ? `Recovery: ${why} Keep today easy (walking, mobility) and prioritise sleep tonight.`
+          ? `Recovery: ${why} Keep today easy (walking, mobility) and prioritize sleep tonight.`
           : status === 'attention'
             ? `Recovery: ${why} Train as planned but skip extra intensity today.`
             : null,

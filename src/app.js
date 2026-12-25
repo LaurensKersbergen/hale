@@ -1183,7 +1183,7 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       // Never log the URL: MCP paths can contain a token.
       logger.error('request failed', { method: req.method, path: safePath(req), reason: err.message });
       if (dev) console.error(err);
-      send(res, 500, { ok: false, error: 'Internal error.' });
+      send(res, 500, { ok: false, error: 'The server could not finish this request. Try again. If it keeps happening, look in the log of the server.' });
     }
   }
   // For work that is not a request, such as the hourly fetch: user is a row from the list of
