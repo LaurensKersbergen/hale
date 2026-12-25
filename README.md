@@ -666,6 +666,7 @@ All optional.
 
 ```bash
 npm test        # units, plus the server end to end over HTTP
+npm install --no-save playwright@1.66.1 && npx playwright install chromium   # once: npm test then also drives the web app in a browser
 npm run dev     # restarts on changes
 ```
 

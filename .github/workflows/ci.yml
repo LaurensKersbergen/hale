@@ -37,6 +37,22 @@ jobs:
       - run: pip install mcp==2.3.0
       - run: python scripts/mcp-check.py "$SERVER" "$OWNER_KEY"
 
+  web:
+    name: Web app, in a real browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # Olna itself has no dependencies, so this is not in package.json. The browser is the Chrome
+      # that is on the runner.
+      - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1.66.1
+      - run: node --disable-warning=ExperimentalWarning --test test/web.test.js
+        env:
+          BROWSER_REQUIRED: "1"
+
   docker:
     name: Docker image, started the way a host starts it
     runs-on: ubuntu-24.04
