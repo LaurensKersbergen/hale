@@ -39,7 +39,7 @@ Its `--basie-*` tokens are separate from the shared `--ui-*` tokens used by the 
 | Text | `--ui-ink`, `--ui-ink-2` | two tiers. `--ui-ink-3` is too light for text and is not used for it |
 | Lines | `--ui-line`, `--ui-line-2` | hairlines between rows, inside a tile only |
 | Buttons | `--ui-strong`, `--ui-on-strong`, `--raised`, `--glass-light` | the filled button is near black (near white in dark); the plain button is raised |
-| Accent | `--ui-accent`, `--ui-on-accent` | links, focus, the switch, a ticked box. Never a large fill |
+| Accent | `--ui-accent`, `--ui-on-accent` | jet black, near white in dark: links, focus, the switch, a ticked box. Never a large fill |
 | Status | `--ui-danger`, `--ui-warn`, `--ui-success` with `-tint` | only for their meaning |
 | Kinds | `--hue-*`, `--hue-*-pale`, `--ui-vivid-*` | the vivid colour of each kind, the same on Today and in the chart, and the pale end a bar starts from; chart lines after the first two |
 | Shape | `--tile-radius`, `--field-radius`, `--row-radius`, `--ui-radius-*` | tiles and dialogs, large fields, rows and small fields, controls |

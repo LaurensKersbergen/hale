@@ -149,9 +149,9 @@ struct Check {
 
         print("2. Pairing that cannot work")
         await model.pair(PairingLink(server: base, code: "WRNG2345")!)
-        expect(model.connection == nil && model.problem == "This pairing code is wrong or has expired.", "a wrong code shows the server's explanation", "\(String(describing: model.problem))")
+        expect(model.connection == nil && model.problem == "This pairing code is wrong or has expired. Choose Pair iPhone again for a new one.", "a wrong code shows the server's explanation", "\(String(describing: model.problem))")
         await model.pair(PairingLink(server: "http://127.0.0.1:9", code: "ABCD2345")!)
-        expect(model.connection == nil && (model.problem ?? "").contains("cannot be reached"), "an unreachable server says so", "\(String(describing: model.problem))")
+        expect(model.connection == nil && (model.problem ?? "").contains("cannot reach 127.0.0.1"), "an unreachable server says so", "\(String(describing: model.problem))")
         expect(health.authorizations == 0 && FakeKeychain.shared.count == 0, "nothing was read from Health or stored before pairing succeeded")
 
         // What Apple Health holds. dayA is yesterday, dayB the day before.
@@ -270,6 +270,7 @@ struct Check {
         expect(FakeKeychain.shared.count == 1 && FakeKeychain.shared.accessibility == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, "the connection is in the Keychain, readable after first unlock, this device only")
         expect(ConnectionStore.load() == (model.connection), "the stored connection reads back identically")
         expect(model.hasSentData && model.lastSync != nil, "the app reports that data was sent")
+        expect(model.history == 1 && model.sent > 0, "and that the whole history is there", "\(model.history), \(model.sent) sent")
         // A new feed first walks to the end of what Health has, to find the anchor of this moment
         // (served), and then sends the history from the newest sample back (historyServed). The
         // sample on the edge of two requests is sent in both.
@@ -407,7 +408,7 @@ struct Check {
         expect(revoked == 200, "the owner revokes the iPhone")
         await model.sync()
         expect(model.connection == nil && FakeKeychain.shared.count == 0, "the app forgets the server and removes the token from the Keychain")
-        expect(model.problem == "This iPhone was disconnected on the server. Pair it again.", "and says what happened", "\(String(describing: model.problem))")
+        expect(model.problem == "This iPhone is no longer connected to Olna. Scan a new code to connect again.", "and says what happened", "\(String(describing: model.problem))")
 
         print("9. Pairing again, with the app in the background")
         seen = newest(await deliveries())
@@ -478,7 +479,7 @@ struct Check {
         expect(model.problem == nil, "at first nothing is shown")
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         expect(Outage.times.count == 4 && !model.isSyncing, "it tries again three times, then leaves it to the usual wake-ups: no stream of requests", "\(Outage.times.count)")
-        expect(model.connection != nil && (model.problem ?? "").contains("keeps what it has not sent"), "once the server has been away for longer, the app says so, calmly", "\(String(describing: model.problem))")
+        expect(model.connection != nil && (model.problem ?? "").contains("Nothing is lost"), "once the server has been away for longer, the app says so, calmly", "\(String(describing: model.problem))")
         Outage.answer([])
         await model.sync()
         rows = await values()
@@ -500,6 +501,7 @@ struct Check {
         print("12. Disconnecting in the app")
         model.disconnect()
         expect(model.connection == nil && FakeKeychain.shared.count == 0 && !model.hasSentData, "the app forgets the server at once, without waiting for an answer to its goodbye")
+        expect(model.history == 0 && model.sent == 0, "and counts from nothing for the next one", "\(model.history), \(model.sent) sent")
         var listed = 1
         for _ in 0..<60 where listed > 0 {
             try? await Task.sleep(nanoseconds: 50_000_000)

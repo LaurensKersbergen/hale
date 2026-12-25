@@ -23,7 +23,7 @@ enum HaleError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .message(let text): return text
-        case .revoked: return "This iPhone was disconnected on the server. Pair it again."
+        case .revoked: return "This iPhone is no longer connected to Olna. Scan a new code to connect again."
         case .unreachable(let text, _): return text
         }
     }
@@ -57,7 +57,7 @@ enum ConnectionStore {
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
-            throw HaleError.message("The connection could not be saved in the Keychain (error \(status)).")
+            throw HaleError.message("This iPhone could not save the connection (error \(status)). Restart it, then try again with a new pairing code.")
         }
     }
 
@@ -210,7 +210,9 @@ enum Server {
         let body = try JSONSerialization.data(withJSONObject: ["code": link.code, "name": deviceName])
         let (data, status, takes, _) = try await post(link.server.appendingPathComponent("api/pair"), body: body, token: nil, session: patient)
         guard status == 200, let reply = try? JSONDecoder().decode(PairReply.self, from: data) else {
-            throw HaleError.message(message(from: data) ?? "The server did not accept this code (status \(status)).")
+            if let text = message(from: data) { throw HaleError.message(text) }
+            throw restarting(status, retryAfter: nil, from: link.server)
+                ?? HaleError.message("\(name(link.server)) did not answer like an Olna server (status \(status)). Check the address, then try again.")
         }
         GzipServers.shared.note(link.server, takes)
         return Connection(server: link.server, token: reply.token)
@@ -249,7 +251,7 @@ enum Server {
                 status = answer
                 comeBackAfter = seconds
                 problem = Server.restarting(answer, retryAfter: seconds, from: connection.server)
-                    ?? HaleError.message(message(from: data) ?? "The server refused the data (status \(answer)).")
+                    ?? HaleError.message(message(from: data) ?? "Olna could not save the new data (status \(answer)). Nothing is lost. Try again in a minute.")
             } catch let error as HaleError where error != .revoked {
                 status = 0
                 problem = error
@@ -318,13 +320,28 @@ enum Server {
             // iOS took back the background time this sync was running on. That is not a
             // problem with the server, and the next sync carries on from the same place.
             if Task.isCancelled { throw CancellationError() }
-            // Plain HTTP is only used for a server on the home network.
-            let atHome = url.scheme == "http"
-                ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network."
-                : ""
-            throw HaleError.unreachable("The server at \(url.host ?? "that address") cannot be reached. \(error.localizedDescription)\(atHome)", retryAfter: nil)
+            throw HaleError.unreachable(noAnswer(from: url, error), retryAfter: nil)
         }
     }
+
+    private static func name(_ server: URL) -> String { server.host ?? "that address" }
+
+    /// What to check when a server gives no answer.
+    private static func noAnswer(from server: URL, _ error: Error) -> String {
+        if isAtHome(server) { return "Olna cannot reach \(name(server)). Join the same Wi\u{2011}Fi as your server.\n\(localNetworkHelp)" }
+        switch (error as? URLError)?.code {
+        case .secureConnectionFailed?, .serverCertificateUntrusted?, .serverCertificateHasUnknownRoot?,
+             .serverCertificateHasBadDate?, .serverCertificateNotYetValid?:
+            return "Olna cannot make a secure connection to \(name(server)). Check the server’s HTTPS certificate, then try again."
+        default:
+            return "Olna cannot reach \(name(server)). Check the address and your internet connection, then try again."
+        }
+    }
+
+    /// Plain HTTP is only used for a server on the home network. That one is the person's own, so
+    /// only there the texts say "your server": most people use the one we run.
+    static func isAtHome(_ server: URL) -> Bool { server.scheme == "http" }
+    static let localNetworkHelp = "Already on it? Turn on Local Network for Olna in Settings."
 
     /// 502 and 504 come from a proxy in front of the server that got no answer from it, 503 from
     /// a server that is starting, stopping or too busy. During a deploy that lasts a minute or so.
@@ -332,7 +349,7 @@ enum Server {
     /// so the app tries again later instead of showing an error. Nil for any other status.
     static func restarting(_ status: Int, retryAfter: Double?, from server: URL) -> HaleError? {
         guard [502, 503, 504].contains(status) else { return nil }
-        return HaleError.unreachable("The server at \(server.host ?? "that address") is not answering right now (status \(status)).", retryAfter: retryAfter)
+        return HaleError.unreachable("\(name(server)) is starting up or too busy (status \(status)). Try again in a minute.", retryAfter: retryAfter)
     }
 
     private static func message(from data: Data) -> String? {

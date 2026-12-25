@@ -921,8 +921,9 @@ test('the texts people decide on say what is sent and what stays', () => {
   assert.match(read('ios/Hale/HealthReader.swift'), /\.pregnancy, /);
   const purpose = /NSHealthShareUsageDescription: (.*)/.exec(read('ios/project.yml'))[1];
   for (const word of [/meals/, /cycle log/, /pregnancy/, /sleep/, /workouts/]) assert.match(purpose, word);
-  const pairing = /Text\("(Sends your Apple Health data[^"]*)"\)/.exec(read('ios/Hale/PairView.swift'))[1];
-  for (const word of [/meals/, /cycle log/, /pregnancy/]) assert.match(pairing, word);
+  const pairing = /Text\("(Olna sends your Apple Health data[^"]*)"\)/.exec(read('ios/Hale/PairView.swift'))[1];
+  for (const word of [/meals/, /cycle log/, /pregnancy/, /sleep/, /workouts/, /every other kind you allow/]) assert.match(pairing, word);
+  assert.match(read('ios/Hale/PairView.swift'), /What you do not allow stays on this iPhone\./);
   assert.match(read('README.md'), /plus sleep, mindful minutes, workouts, meals and the cycle log \(which includes pregnancy and pregnancy tests\)/);
   // Forgetting a source says what stays, before and after.
   const views = read('public/views.js');

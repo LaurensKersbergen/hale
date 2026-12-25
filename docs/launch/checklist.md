@@ -48,7 +48,7 @@ Checked by reading the code on 2026-12-11.
 - [x] Sends to the paired server only; the key is in the Keychain, this device only (`ios/Hale/Connection.swift`).
 - [x] Purpose strings for Health, camera and local network say what, why and where (`ios/project.yml`).
 - [x] Privacy manifest: no tracking, four collected data types, UserDefaults with reason `CA92.1` (`ios/Hale/PrivacyInfo.xcprivacy`).
-- [x] The first screen says what the app sends: every kind the person allows on the Health permission screen (`ios/Hale/PairView.swift`). The pairing screen of the web page says the same.
+- [x] The first screen says that the person chooses which health data is sent, and *What is sent* on it says it in full: every kind the person allows on the Health permission screen (`ios/Hale/PairView.swift`). The pairing screen of the web page says the same.
 - [x] The paired app links to the server's `/privacy` and to its settings page for account removal (`ios/Hale/RootView.swift`). Written without a compiler at hand: build it on a Mac and tap both links before submitting.
 
 **Operations**
@@ -211,7 +211,7 @@ Each row was checked against the code on 2026-12-11. What is done has moved to "
 | --- | --- |
 | The app's first screen said it sends "the few Apple Health measurements that matter". | Done: `ios/Hale/PairView.swift`. |
 | The same claim on the pairing screen of the web page. | Done: `public/app.js`. |
-| No link to the privacy statement inside the app. | Done for the paired app: `ios/Hale/RootView.swift`. Before pairing the app knows no server, so the first screen says where the statement is. Not compiled here. |
+| No link to the privacy statement inside the app. | Done for the paired app: `ios/Hale/RootView.swift`. Before pairing the app knows no server, so *What is sent* on the first screen says where the statement is. |
 | No link from the app to account removal. | Done: the same screen opens the settings page of the server. Not compiled here. |
 | No link to the privacy statement and the terms on the web page. | Done: foot of the page, sign-in, join, and where an agent is approved. |
 | No consent step at sign-up, and no record of consent. | Done. |
