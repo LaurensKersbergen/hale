@@ -130,6 +130,22 @@ test('always on for one agent: a switch for a chat app, a key of its own for an 
   assert.equal((await withKey('/api/context', again.key)).status, 200);
   assert.equal(app.auth.listTokens().filter((k) => / · always on$/.test(k.name)).length, 1);
 
+  // What the person takes away from the agent is gone for its key too, and comes back with it.
+  const limit = (areas) => app.owner(`/api/oauth/grants/${code.id}`, { method: 'PUT', body: { areas } });
+  const context = async () => (await withKey('/api/context', again.key)).status;
+  const mayRead = () => app.auth.listTokens().find((k) => / · always on$/.test(k.name))?.areas;
+  await limit(['briefing', 'sleep']);
+  assert.deepEqual(mayRead(), ['briefing']);
+  await limit(['briefing', 'profile', 'sleep']);
+  assert.deepEqual(mayRead(), ['briefing', 'profile']);
+  assert.equal(await context(), 200);
+  await limit(['sleep']);
+  assert.equal(await context(), 401);
+  assert.equal((await app.agents())[1].always_on, null);
+  await limit(['briefing', 'profile', 'sleep']);
+  again.key = (await set(code.id, { on: true, how: 'key' })).json.key;
+  assert.equal(await context(), 200);
+
   // Revoking the agent ends its key too.
   assert.equal((await app.owner(`/api/oauth/grants/${code.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await withKey('/api/context', again.key)).status, 401);
@@ -147,7 +163,7 @@ test('always on: an agent that may read neither the briefing nor the profile get
   const [agent] = await app.agents();
   const res = await app.owner(`/api/oauth/grants/${agent.id}/always-on`, { method: 'PUT', body: { on: true, how: 'key' } });
   assert.equal(res.status, 400);
-  assert.match(res.json.error, /Allow one of them under Access first/);
+  assert.match(res.json.error, /Allow one of them under What it can read first/);
   assert.equal(app.auth.listTokens().length, 0);
 });
 

@@ -24,7 +24,7 @@ import { safeEqual, sha256 } from '../auth.js';
 import * as logger from '../log.js';
 import { ACCESS_TTL, CODE_TTL, REFRESH_RE, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
 import { AREAS, SCOPES, areaList, areasText, checkAreas, checkWrites, proposedAreas, proposedWrites, requestedAreas, sameAsLast, requestedWrites, scopeOf, scopeParts, splitChoices, writeList, writeScope } from '../permissions.js';
-import { turnOff, turnOn } from '../always-on.js';
+import { follow, turnOff, turnOn } from '../always-on.js';
 
 // A step-up: the grant this client holds, and what it asks for that the grant lacks, as boxes.
 // Null when the client holds nothing yet, or asks for nothing new: then the whole screen shows.
@@ -516,7 +516,9 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         throw new HttpError(400, err.message);
       }
       if (!changed) throw new HttpError(404, 'There is no such connected agent.');
-      send(res, 200, { ok: true, agent: who.grants.list().find((a) => a.id === Number(grantId)) });
+      const agent = who.grants.list().find((a) => a.id === Number(grantId));
+      if (agent) follow(who.db, who.auth, agent);
+      send(res, 200, { ok: true, agent });
       return true;
     }
     return false;
