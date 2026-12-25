@@ -144,8 +144,9 @@ private struct SentSheet: View {
 
     var body: some View {
         SheetPage(title: "What is sent") {
-            Text("Olna sends your Apple Health data to the server you pair with, and nowhere else: sleep, workouts, meals and every other kind you allow. That includes the cycle log and pregnancy, if you allow those. Olna also sends which app and which kind of device a reading came from.")
-            Text("You choose right after pairing, on the Health permission screen. What you do not allow stays on this iPhone.")
+            Text("Olna sends your Apple Health data to your personal archive, and nowhere else.")
+            Text("You choose what to share right after pairing: sleep, workouts, meals, the cycle log, pregnancy and every other kind of data. What you do not allow stays on this iPhone.")
+            Text("Olna also saves which app and kind of device a reading came from.")
             Text("To read the privacy statement, open Olna in your browser and add /privacy to the address.")
         } bottom: {
             Button("Done") { dismiss() }

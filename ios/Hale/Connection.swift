@@ -251,7 +251,7 @@ enum Server {
                 status = answer
                 comeBackAfter = seconds
                 problem = Server.restarting(answer, retryAfter: seconds, from: connection.server)
-                    ?? HaleError.message(message(from: data) ?? "Olna could not save the new data (status \(answer)). Nothing is lost. Try again in a minute.")
+                    ?? HaleError.message(message(from: data) ?? "Olna could not save the new data (status \(answer)). Try again in a minute.")
             } catch let error as HaleError where error != .revoked {
                 status = 0
                 problem = error

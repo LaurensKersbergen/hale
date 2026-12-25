@@ -479,7 +479,7 @@ struct Check {
         expect(model.problem == nil, "at first nothing is shown")
         try? await Task.sleep(nanoseconds: 2_500_000_000)
         expect(Outage.times.count == 4 && !model.isSyncing, "it tries again three times, then leaves it to the usual wake-ups: no stream of requests", "\(Outage.times.count)")
-        expect(model.connection != nil && (model.problem ?? "").contains("Nothing is lost"), "once the server has been away for longer, the app says so, calmly", "\(String(describing: model.problem))")
+        expect(model.connection != nil && (model.problem ?? "").contains("No answer since"), "once the server has been away for longer, the app says so, calmly", "\(String(describing: model.problem))")
         Outage.answer([])
         await model.sync()
         rows = await values()

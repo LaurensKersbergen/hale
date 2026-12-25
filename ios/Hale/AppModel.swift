@@ -241,8 +241,8 @@ final class AppModel: ObservableObject {
             format.timeStyle = .short
             let time = format.string(from: since)
             problem = Server.isAtHome(server)
-                ? "No answer since \(time). Nothing is lost: Olna syncs once you are on the same Wi\u{2011}Fi as your server.\n\(Server.localNetworkHelp)"
-                : "No answer since \(time). Nothing is lost: Olna syncs as soon as it can connect again."
+                ? "No answer since \(time). Olna syncs once you are on the same Wi\u{2011}Fi as your server.\n\(Server.localNetworkHelp)"
+                : "No answer since \(time). Olna syncs as soon as it can connect again."
         } else {
             problem = nil
         }
