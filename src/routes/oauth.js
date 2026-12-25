@@ -23,7 +23,8 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { safeEqual, sha256 } from '../auth.js';
 import * as logger from '../log.js';
 import { ACCESS_TTL, CODE_TTL, REFRESH_RE, SCOPE, canonicalResource, isLoopbackRedirect, pkceMatches, redirectAllowed, readClientMetadata, validChallenge } from '../oauth.js';
-import { AREAS, SCOPES, areaList, areasText, checkAreas, checkWrites, proposedAreas, proposedWrites, requestedAreas, requestedWrites, scopeOf, scopeParts, splitChoices, writeList, writeScope } from '../permissions.js';
+import { AREAS, SCOPES, areaList, areasText, checkAreas, checkWrites, proposedAreas, proposedWrites, requestedAreas, sameAsLast, requestedWrites, scopeOf, scopeParts, splitChoices, writeList, writeScope } from '../permissions.js';
+import { turnOff, turnOn } from '../always-on.js';
 
 // A step-up: the grant this client holds, and what it asks for that the grant lacks, as boxes.
 // Null when the client holds nothing yet, or asks for nothing new: then the whole screen shows.
@@ -266,6 +267,9 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
         // Someone is looking at this client right now: newer registrations do not push it out.
         if (!request.client.document) people.clients.seen(request.client.id);
         const expires = Date.now() + TICKET_TTL_MS;
+        // Approved another agent before: the boxes start as they are for that one.
+        const same = delta ? null : sameAsLast(who.grants?.list(), request.client.id, { requested: request.requested, requestedWrites: request.requestedWrites });
+        const ticked = { areas: same?.areas ?? proposedAreas(request.requested), writes: same?.writes ?? proposedWrites(request.requestedWrites) };
         send(res, 200, {
           client: { name: request.client.name, id: request.client.id },
           redirect_uri: request.redirectUri,
@@ -280,11 +284,13 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
           areas: delta
             ? delta.items
             : [
-                ...areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: proposedAreas(request.requested).includes(item.area) })),
-                ...writeList().map((item) => ({ ...item, requested: (request.requestedWrites ?? []).some((w) => writeScope(w) === item.area), checked: proposedWrites(request.requestedWrites).some((w) => writeScope(w) === item.area) })),
+                ...areaList().map((item) => ({ ...item, requested: (request.requested ?? AREAS).includes(item.area), checked: ticked.areas.includes(item.area) })),
+                ...writeList().map((item) => ({ ...item, requested: (request.requestedWrites ?? []).some((w) => writeScope(w) === item.area), checked: ticked.writes.some((w) => writeScope(w) === item.area) })),
               ],
           // With a step-up: what the agent may do already, in plain words. Only areas holds
           // the boxes for what is new.
+          // The agent whose boxes these start as, and what it may do that was not carried over.
+          ...(same ? { same_as: { name: same.name, more: same.more } } : {}),
           ...(delta ? { existing: { reads: areasText(delta.held.areas.length === AREAS.length ? null : delta.held.areas), writes: delta.held.writes } } : {}),
           resource: request.resource,
           person: who.user?.name ?? null,
@@ -329,8 +335,10 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
           writes = chosen.writes;
           declined = delta.items.filter((i) => !(i.write ? chosen.writes.map(writeScope).includes(i.area) : chosen.areas.includes(i.area))).map(itemScope);
         } else if (body.areas === undefined) {
-          areas = proposedAreas(request.requested);
-          writes = proposedWrites(request.requestedWrites);
+          // As the screen stood: the same as the last agent when there is one.
+          const same = sameAsLast(who.grants?.list(), request.client.id, { requested: request.requested, requestedWrites: request.requestedWrites });
+          areas = same?.areas ?? proposedAreas(request.requested);
+          writes = same?.writes ?? proposedWrites(request.requestedWrites);
           declined = (request.requested ?? AREAS).filter((a) => !areas.includes(a)).map((a) => `read:${a}`);
         } else {
           const chosen = splitChoices(body.areas);
@@ -461,7 +469,34 @@ export function createOAuth({ people, baseUrl, served = () => true, send, readBo
       const who = need(identify(req), 'owner');
       sameOrigin(req);
       if (!who.grants.end(Number(grantId))) throw new HttpError(404, 'There is no such connected agent.');
+      // The key its hook fetched the context with goes with it.
+      turnOff(who.db, who.auth, Number(grantId));
       send(res, 200, { ok: true });
+      return true;
+    }
+    // Always on for one agent (always-on.js): { "on": true, "how": "line" | "key" } or
+    // { "on": false }. With how "key" the answer holds the key and the address, this one time.
+    const alwaysId = /^\/api\/oauth\/grants\/(\d+)\/always-on$/.exec(path)?.[1];
+    if (method === 'PUT' && alwaysId) {
+      const who = need(identify(req), 'owner');
+      sameOrigin(req);
+      const body = await readJson(req, SMALL_BODY);
+      if (typeof body?.on !== 'boolean') throw new HttpError(400, 'Send on: true or false.');
+      const agent = who.grants.list().find((a) => a.id === Number(alwaysId));
+      if (!agent) throw new HttpError(404, 'There is no such connected agent.');
+      if (!body.on) {
+        turnOff(who.db, who.auth, agent.id);
+        send(res, 200, { ok: true, always_on: null });
+        return true;
+      }
+      let made;
+      try {
+        made = turnOn(who.db, who.auth, agent, body.how);
+      } catch (err) {
+        if (err instanceof RangeError) throw new HttpError(400, err.message);
+        throw err;
+      }
+      send(res, 200, { ok: true, always_on: made.how, ...(made.key ? { key: made.key } : {}) });
       return true;
     }
     // { "areas": ["sleep", "workouts"] } or { "areas": "all" }, and { "writes": ["memory"] } or

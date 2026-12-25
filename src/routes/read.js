@@ -17,6 +17,8 @@ import { callTool } from '../mcp.js';
 import { workoutDetail, workoutStats, workoutStatsText } from '../workouts.js';
 import { forgetSource, retentionDays, retentionStatus, retentionSteps, unconfirmedNote } from '../retention.js';
 import { listPriorities, replacePriorities } from '../priorities.js';
+import { listSwitches, newSwitch, setSwitches } from '../switches.js';
+import { today } from '../query.js';
 import { recomputeFor } from '../aggregate.js';
 import { getProfile, maxHeartRate, setProfile } from '../intensity.js';
 import * as written from '../profile.js';
@@ -72,6 +74,26 @@ export async function handle(ctx) {
     const metrics = replacePriorities(db, Array.isArray(body) ? body : body?.priorities);
     const recomputed = recomputeFor(db, metrics);
     return send(res, 200, { ok: true, priorities: listPriorities(db), recomputed_days: recomputed }), true;
+  }
+  // Switching device (switches.js). POST is the whole action: the device counts first, what was
+  // usual starts again from that day, and the answer holds how it was, so it can be put back.
+  // PUT replaces the list, which is how a switch is removed or undone.
+  if (path === '/api/switches' && ['GET', 'POST', 'PUT'].includes(method)) {
+    need(identify(req), 'owner');
+    if (method === 'GET') return send(res, 200, { switches: listSwitches(db) }), true;
+    sameOrigin(req);
+    const body = await readJson(req);
+    try {
+      if (method === 'PUT') return send(res, 200, { ok: true, switches: setSwitches(db, body?.switches, { today: today(db) }) }), true;
+      const before = { switches: listSwitches(db), priorities: listPriorities(db) };
+      const next = newSwitch(db, body ?? {}, { today: today(db) });
+      setSwitches(db, next.switches, { today: today(db) });
+      const recomputed = recomputeFor(db, replacePriorities(db, next.priorities));
+      return send(res, 200, { ok: true, switched: next.made, switches: listSwitches(db), priorities: listPriorities(db), recomputed_days: recomputed, before }), true;
+    } catch (err) {
+      if (err instanceof RangeError) throw new HttpError(400, err.message);
+      throw err;
+    }
   }
   // The profile: what the person wrote about themselves for every agent (sections, see
   // profile.js), and what a calculation needs to know about them: a birth year or a maximum

@@ -220,7 +220,7 @@ test('the page shows what the server can do', { skip: skip || false }, async (t)
     await page.getByRole('button', { name: 'Count first' }).click();
     await page.locator('.toast').getByText('Fitbit now counts first for heart rate').waitFor();
     assert.deepEqual((await prioritiesNow()).map((p) => [p.metric, p.provider, p.rank]), [['heart_rate', 'fitbit', 1]]);
-    await page.locator('.toast').getByRole('button', { name: 'Undo' }).click();
+    await page.locator('.toast').getByRole('button', { name: 'Undo' }).last().click();
     await page.getByText('No choices yet').waitFor();
     assert.deepEqual(await prioritiesNow(), []);
     await page.selectOption('select[name=kind]', 'heart_rate');
@@ -820,15 +820,16 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
     assert.equal(await page.title(), 'Olna');
     assert.equal(await page.locator('#consent-host').innerText(), new URL(app.base).host);
     const text = await page.locator('main').innerText();
-    assert.match(text, /It cannot: change or delete your health data, or connect anything/);
+    assert.match(text, /It cannot change or delete your health data, or connect anything/);
     // Remembering is a box of its own, ticked for a new agent; the person can untick it.
     assert.match(text, /It may also\s+Remember for you/);
+    assert.equal(await page.locator('.flow-top .link-mark').count(), 0, 'nothing says connected yet');
     assert.equal(await page.locator('#consent-area-write-memory').isChecked(), true);
     // A box for each area. Meals, the cycle and pregnancy are for the person to tick.
     assert.match(text, /Meals, the menstrual cycle and pregnancy/);
     assert.equal(await page.locator('#consent-area-events').isChecked(), false);
     for (const area of ['briefing', 'sleep', 'workouts', 'readings', 'sources']) assert.equal(await page.locator(`#consent-area-${area}`).isChecked(), true, area);
-    assert.match(text, /runs on the computer your browser is on/);
+    assert.match(text, /Approve only if you just started this yourself\. You go back to an app on this computer .*Olna cannot check its name\./);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
   });
 
@@ -851,36 +852,46 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
 
     await page.goto(`${app.base}/#/connections`);
     await page.getByRole('button', { name: 'Manage agents' }).click();
-    const row = page.locator('#connected-agents .conn');
-    assert.equal(await row.locator('.conn-name').innerText(), NAME);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, sleep, workouts, readings and sources · may remember · connected \w+ \d+, \d{4} · last used just now/);
+    // The list has one line per agent; the rest is on pages of the same sheet.
+    const sheet = page.locator('dialog.is-sheet');
+    const agent = page.locator('#connected-agents .row-press');
+    assert.equal(await agent.locator('.conn-name').innerText(), NAME);
+    assert.equal(await agent.locator('.conn-meta').innerText(), 'Last used just now');
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await agent.click();
+    assert.equal(await sheet.locator('h2').innerText(), NAME);
+    assert.equal(await sheet.locator('h2 *').count(), 0);
+    assert.match(await sheet.innerText(), /Connected \w+ \d+, \d{4}/);
+    const reads = page.locator('#agent-access .conn-meta');
+    assert.equal(await reads.innerText(), 'Briefing, profile, sleep, workouts, readings and sources · may remember');
+    await page.click('#agent-activity');
+    await sheet.getByText('It has not read anything yet.').waitFor();
+    // The arrow goes back one page, to the row the person came from.
+    await sheet.getByRole('button', { name: 'Back' }).click();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'agent-activity');
     // What it may read is changed in place, and counts for the token it holds.
-    await row.getByRole('button', { name: /^What .* may read$/ }).click();
-    const access = page.locator('dialog.is-sheet').last();
-    await access.getByText('It has not read anything yet.').waitFor();
-    assert.equal(await access.locator('input[name=events]').isChecked(), false);
-    await access.locator('input[name=sleep]').uncheck();
+    await page.click('#agent-access');
+    assert.equal(await sheet.locator('input[name=events]').isChecked(), false);
+    await sheet.locator('input[name=sleep]').uncheck();
     // Remembering was ticked when it was approved; taking it away is one box too.
-    assert.equal(await access.locator('input[name="write:memory"]').isChecked(), true);
-    await access.locator('input[name="write:memory"]').uncheck();
-    await access.getByRole('button', { name: 'Save' }).click();
-    await access.getByText('Saved').waitFor();
+    assert.equal(await sheet.locator('input[name="write:memory"]').isChecked(), true);
+    await sheet.locator('input[name="write:memory"]').uncheck();
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+    await sheet.getByRole('button', { name: 'Save' }).click();
+    await page.locator('.toast').getByText('Saved').waitFor();
     const tools = async () => (await (await read()).json()).result.tools.map((t) => t.name);
     assert.equal((await tools()).includes('get_sleep'), false);
     assert.equal((await tools()).includes('remember'), false);
-    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
-    await access.getByRole('button', { name: 'Close' }).click();
-    await page.waitForFunction(() => document.querySelectorAll('dialog').length === 1);
-    assert.match(await row.locator('.conn-meta').innerText(), /Can read briefing, profile, workouts, readings and sources · connected/);
+    assert.equal(await reads.innerText(), 'Briefing, profile, workouts, readings and sources');
+    assert.equal(await page.locator('dialog').count(), 1, 'no sheet on top of a sheet');
     // Revoking asks first. Cancel leaves the agent working.
     const asked = page.locator('dialog.is-alert');
-    await row.getByRole('button', { name: /^Revoke/ }).click();
+    await sheet.getByRole('button', { name: /^Revoke/ }).click();
     assert.match(await asked.innerText(), /It stops working immediately\./);
     await asked.getByRole('button', { name: 'Cancel' }).click();
     await asked.waitFor({ state: 'detached' });
     assert.equal((await read()).status, 200);
-    await row.getByRole('button', { name: /^Revoke/ }).click();
+    await sheet.getByRole('button', { name: /^Revoke/ }).click();
     await asked.getByRole('button', { name: 'Revoke' }).click();
     await page.getByText('No agent has signed in yet.').waitFor();
     assert.equal((await read()).status, 401);
@@ -941,6 +952,218 @@ test('an agent signs in: the person signs in, sees who asks, approves, and can r
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
 });
 
+test('swapping without setting up again: a device in one action, a second agent like the first, always on as a switch', { skip: skip || false }, async (t) => {
+  const app = await boot();
+  const context = await browser.newContext({ viewport: { width: 375, height: 800 } });
+  const page = await context.newPage();
+  t.after(async () => {
+    await context.close();
+    app.close();
+  });
+  const problems = [];
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && problems.push(m.text()));
+  page.on('pageerror', (e) => problems.push(String(e)));
+  const fits = async () => assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
+  const status = async () => (await page.request.get(`${app.base}/api/status`)).json();
+
+  await page.goto(app.base + '/');
+  await page.fill('#owner-key', KEY);
+  await page.click('button[type=submit]');
+  await page.waitForSelector('.pillar');
+
+  await t.test('switch device: pick it, confirm, and it is done; Undo and Remove take it back', async () => {
+    await page.goto(`${app.base}/#/sources`);
+    await page.click('#switch-device');
+    const sheet = page.locator('dialog.is-sheet');
+    assert.match(await sheet.innerText(), /Which device do you use now\?/);
+    const name = await sheet.locator('#switch-devices .row-name').first().innerText();
+    await sheet.locator('#switch-devices button').first().click();
+    await page.getByText(`Switch to ${name}?`).waitFor();
+    const text = await sheet.innerText();
+    assert.match(text, new RegExp(`${name} counts first for everything it measures\\.`));
+    assert.match(text, /Your usual ranges for heart rate, HRV and breathing start again from that day/);
+    assert.match(text, /Nothing is deleted\./);
+    assert.ok(await page.inputValue('#switch-day'), 'a day is filled in already');
+    await fits();
+    await page.click('#switch-go');
+    await page.locator('.toast').getByText(new RegExp(`^Switched to ${name}, since `)).waitFor();
+    await page.locator('#switches').getByText(name).waitFor();
+    let now = await status();
+    assert.equal(now.switches.length, 1);
+    assert.equal(now.switches[0].name, name);
+    const first = (await (await page.request.get(`${app.base}/api/priorities`)).json()).priorities[0];
+    assert.deepEqual([first.metric, first.provider, first.rank], ['*', now.switches[0].provider, 1]);
+
+    // The day is on the charts of what a device measures.
+    await page.goto(`${app.base}/#/data/resting_hr`);
+    await page.locator('.chart .event text').first().waitFor();
+    await fits();
+
+    // Undo puts everything back as it was.
+    await page.goto(`${app.base}/#/sources`);
+    await page.click('#switch-device');
+    await sheet.locator('#switch-devices button').first().click();
+    await page.click('#switch-go');
+    await page.locator('.toast').getByRole('button', { name: 'Undo' }).last().click();
+    await page.waitForFunction(async () => (await (await fetch('/api/priorities')).json()).priorities.length === 1);
+    // One switch a day: the second one replaced the first, and Undo brought the first back.
+    assert.equal((await status()).switches.length, 1);
+
+    // Remove asks first.
+    await page.reload();
+    await page.getByRole('button', { name: `Remove the switch to ${name}` }).click();
+    const asked = page.locator('dialog.is-alert');
+    assert.match(await asked.innerText(), /your usual ranges look back past it again/);
+    await asked.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.locator('.toast').getByText(`Switch to ${name} removed`).waitFor();
+    await page.locator('#switches').waitFor({ state: 'detached' });
+    assert.deepEqual((await status()).switches, []);
+  });
+
+  // Two apps that return to this same computer; the health check stands in for their callback page.
+  const redirect = `${app.base}/healthz`;
+  const agent = async (client_name) => {
+    const { client_id } = await (await fetch(`${app.base}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name, redirect_uris: [redirect] }) })).json();
+    const verifier = randomBytes(32).toString('base64url');
+    const url = `${app.base}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id, redirect_uri: redirect, state: client_name, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource: `${app.base}/mcp` })}`;
+    const finish = async () => {
+      await page.waitForURL((u) => u.pathname === '/healthz' && u.searchParams.get('state') === client_name);
+      const res = await fetch(`${app.base}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: new URL(page.url()).searchParams.get('code'), code_verifier: verifier, client_id, redirect_uri: redirect }) });
+      assert.equal(res.status, 200);
+    };
+    return { url, finish };
+  };
+
+  await t.test('the second agent: one line says it gets the same as the first, and the boxes are one press away', async () => {
+    const first = await agent('ChatGPT');
+    await page.goto(first.url);
+    await page.waitForSelector('#consent-approve');
+    assert.equal(await page.locator('#consent-change').count(), 0, 'nothing to be the same as yet');
+    await page.locator('#consent-area-sources').uncheck();
+    await page.locator('#consent-area-events').check();
+    await page.click('#consent-approve');
+    await first.finish();
+
+    const second = await agent('Claude Code');
+    await page.goto(second.url);
+    await page.waitForSelector('#consent-approve');
+    assert.equal(await page.locator('#consent-same').innerText(), 'The same as ChatGPT');
+    assert.equal(await page.locator('#consent-choices').isVisible(), false);
+    const said = await page.locator('#consent-summary').innerText();
+    assert.match(said, /sleep/);
+    assert.doesNotMatch(said, /sources|meals/i);
+    // What is sensitive is named and left for the person to tick.
+    assert.match(await page.locator('#consent-more').innerText(), /^ChatGPT may also read .*meals.*\. To allow that here too, choose Change\.$/i);
+    await fits();
+    await page.click('#consent-change');
+    assert.equal(await page.locator('#consent-change').innerText(), 'Done');
+    assert.equal(await page.locator('#consent-area-sources').isChecked(), false);
+    assert.equal(await page.locator('#consent-area-events').isChecked(), false);
+    assert.equal(await page.locator('#consent-area-sleep').isChecked(), true);
+    // The line follows the boxes.
+    await page.locator('#consent-area-sleep').uncheck();
+    assert.doesNotMatch(await page.locator('#consent-summary').innerText(), /sleep/);
+    await page.locator('#consent-area-sleep').check();
+    await page.click('#consent-change');
+    assert.equal(await page.locator('#consent-choices').isVisible(), false);
+    await page.click('#consent-approve');
+    await second.finish();
+    const held = (await status()).agents.find((a) => a.name === 'Claude Code');
+    assert.deepEqual(held.areas, ['briefing', 'profile', 'sleep', 'workouts', 'readings']);
+  });
+
+  await t.test('always on: a chat app gets a text to paste, an app with a hook a key of its own, one step at a time', async () => {
+    await page.goto(`${app.base}/#/connections`);
+    await page.getByRole('button', { name: 'Manage agents' }).click();
+    const sheet = page.locator('dialog.is-sheet');
+    const open = (name) => page.locator('#connected-agents .row-press').filter({ has: page.getByText(name, { exact: true }) }).click();
+    const always = page.locator('#agent-always-on');
+    const onServer = (name) => status().then((s) => s.agents.find((a) => a.name === name).always_on);
+    // What copying does in this browser: it works, or the browser refuses.
+    const clipboard = (works) => page.evaluate((ok) => {
+      window.copied = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => (ok ? (window.copied = text) : Promise.reject(new Error('no'))) } });
+    }, works);
+
+    await open('ChatGPT');
+    assert.match(await always.innerText(), /Off/);
+    await always.click();
+    // One button, and the text itself one press away.
+    assert.equal(await sheet.locator('#always-on-line').count(), 0);
+    await sheet.locator('#always-on-text').click();
+    assert.match(await sheet.locator('#always-on-line').innerText(), /get_longevity_briefing and get_profile/);
+    await fits();
+    await sheet.getByRole('button', { name: 'Back' }).click();
+    // The browser refuses to copy: the text is shown and selected, and the way on stays open.
+    await clipboard(false);
+    await sheet.locator('#always-on-go').click();
+    await sheet.getByText('Your browser blocked copying.').waitFor();
+    assert.match(await page.evaluate(() => String(getSelection())), /get_longevity_briefing and get_profile/);
+    await sheet.locator('#always-on-copied').click();
+    await sheet.getByRole('heading', { name: 'Paste it in ChatGPT' }).waitFor();
+    // It copies: the next page says where to paste it, and nothing is on until the person did.
+    await sheet.getByRole('button', { name: 'Back' }).click();
+    await clipboard(true);
+    await sheet.locator('#always-on-go').click();
+    await sheet.locator('#always-on-pasted').waitFor();
+    assert.match(await page.evaluate(() => window.copied), /get_longevity_briefing and get_profile/);
+    assert.deepEqual(await sheet.locator('.path-picture li').allInnerTexts(), ['Settings', 'Personalization', 'Custom instructions']);
+    await fits();
+    assert.ok(!(await onServer('ChatGPT')));
+    await sheet.locator('#always-on-pasted').click();
+    await sheet.getByRole('heading', { name: 'ChatGPT is always on' }).waitFor();
+    assert.equal(await onServer('ChatGPT'), 'line');
+    await sheet.locator('#always-on-done').click();
+    assert.match(await always.innerText(), /On$/m);
+    // Turning it off says what Olna cannot do itself, and where.
+    await always.click();
+    await sheet.locator('#always-on-off').click();
+    await sheet.getByText('ChatGPT keeps reading Olna first until you take the text out here.').waitFor();
+    assert.equal(await sheet.locator('.path-picture li').last().innerText(), 'Custom instructions');
+    assert.ok(!(await onServer('ChatGPT')));
+    await sheet.locator('#always-on-done').click();
+    assert.match(await always.innerText(), /Off/);
+    await sheet.getByRole('button', { name: 'Back' }).click();
+
+    await open('Claude Code');
+    await always.click();
+    await sheet.locator('#always-on-go').click();
+    await sheet.getByRole('heading', { name: 'Run this in Claude Code' }).waitFor();
+    assert.match(await sheet.innerText(), /\/plugin install olna@olna/);
+    await fits();
+    await sheet.locator('#always-on-next').click();
+    await sheet.getByText('The key is shown only once.').waitFor();
+    await sheet.getByText('The key reads your briefing and profile, and nothing else.').waitFor();
+    // Back to the commands and on again: the key is still there.
+    await sheet.getByRole('button', { name: 'Back' }).click();
+    await sheet.locator('#always-on-next').click();
+    const key = (await sheet.locator('.field-box code').allInnerTexts()).map((x) => x.replace(/\s/g, '')).find((x) => /^hale_r_/.test(x));
+    assert.ok(key, 'the key is on the screen');
+    const read = (path) => fetch(app.base + path, { headers: { authorization: `Bearer ${key}` } });
+    assert.equal((await read('/api/context')).status, 200);
+    assert.equal((await read('/api/sleep')).status, 403);
+    await fits();
+    await sheet.locator('#always-on-pasted').click();
+    await sheet.getByRole('heading', { name: 'Claude Code is always on' }).waitFor();
+    await sheet.locator('#always-on-done').click();
+    assert.match(await always.innerText(), /On$/m);
+    // The list says it too, and the key is not shown again.
+    await sheet.getByRole('button', { name: 'Back' }).click();
+    await page.locator('#connected-agents').getByText(/^Always on · /).waitFor();
+    await open('Claude Code');
+    await always.click();
+    assert.doesNotMatch(await sheet.innerText(), /hale_r_/);
+    await sheet.locator('#always-on-off').click();
+    await page.locator('.toast').getByText('Always on is off for Claude Code. Its key no longer works.').waitFor();
+    assert.equal((await read('/api/context')).status, 401);
+    await always.click();
+    assert.equal(await sheet.locator('#always-on-go').innerText(), 'Turn on');
+    assert.equal(await page.locator('dialog').count(), 1, 'no sheet on top of a sheet');
+  });
+
+  await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
+});
+
 test.after(() => browser?.close());
 
 test('an agent asks for more: the screen shows only what is new, and an approval link is one click', { skip: skip || false }, async (t) => {
@@ -975,8 +1198,8 @@ test('an agent asks for more: the screen shows only what is new, and an approval
     await page.waitForSelector('#consent-approve');
     assert.equal(await page.locator('h1').innerText(), 'Allow more?');
     const text = await page.locator('main').innerText();
-    assert.match(text, /Sleep coach is already connected and asks for more access:/);
-    assert.match(text, /It may already: read sleep\. That stays as it is\./);
+    assert.match(text, /Sleep coach is already connected and asks for more access\./);
+    assert.match(text, /It may already read sleep\. That stays as it is\./);
     assert.deepEqual(await page.locator('main input[type=checkbox]').evaluateAll((boxes) => boxes.map((b) => [b.name, b.checked])), [['write:settings', true]]);
     assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= 375);
     await page.click('#consent-approve');

@@ -10,6 +10,7 @@ import { syncStatus } from './archive.js';
 import { mayRead } from './permissions.js';
 import { listedSessions, series, today } from './query.js';
 import { addDays, hhmm, hm } from './time.js';
+import { restartOf } from './switches.js';
 
 // How far back "usually" looks, and what a trend compares it with.
 export const USUAL_DAYS = 30;
@@ -40,9 +41,14 @@ function heartLine(db, from, to) {
   const beforeFrom = addDays(from, -BEFORE_DAYS);
   const beforeTo = addDays(from, -1);
   const parts = [];
+  // Another device since the days it would be compared with: those numbers are not its own.
+  const switched = (metric) => {
+    const s = restartOf(db, metric, to);
+    return s && s.day > beforeFrom ? s : null;
+  };
   const rhr = values(db, 'resting_hr', from, to);
   if (rhr.length >= MIN_DAYS) {
-    const before = values(db, 'resting_hr', beforeFrom, beforeTo);
+    const before = switched('resting_hr') ? [] : values(db, 'resting_hr', beforeFrom, beforeTo);
     const change = before.length >= MIN_DAYS * 2 ? `, ${signed(mean(rhr) - mean(before), whole)} bpm against the ${BEFORE_DAYS} days before` : '';
     parts.push(`resting heart rate ${whole(mean(rhr))} bpm${change}`);
   }
@@ -52,12 +58,14 @@ function heartLine(db, from, to) {
   const rmssd = values(db, 'hrv_rmssd', from, to);
   const [kind, hrv] = rmssd.length > sdnn.length ? ['hrv_rmssd', rmssd] : ['hrv', sdnn];
   if (hrv.length >= MIN_DAYS) {
-    const before = values(db, kind, beforeFrom, beforeTo);
+    const before = switched(kind) ? [] : values(db, kind, beforeFrom, beforeTo);
     const change = before.length >= MIN_DAYS * 2 ? `, ${signed(((mean(hrv) - mean(before)) / mean(before)) * 100, whole)}% against the ${BEFORE_DAYS} days before` : '';
     parts.push(`HRV (${kind === 'hrv' ? 'SDNN' : 'RMSSD'}) ${whole(mean(hrv))} ms${change}`);
   }
   if (parts.length === 0) return null;
-  return `Heart: ${parts.join('; ')} (averages over the last ${USUAL_DAYS} days).`;
+  const s = switched('resting_hr');
+  const note = s ? ` Measured by another device since ${s.day} (${s.name}): numbers from before that day cannot be compared with these.` : '';
+  return `Heart: ${parts.join('; ')} (averages over the last ${USUAL_DAYS} days).${note}`;
 }
 
 function trainingLine(db, to) {

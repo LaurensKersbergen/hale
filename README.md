@@ -148,7 +148,7 @@ You can change the targets under *Settings*, or with `node hale targets`.
 
 You decide per assistant what it may read. When you approve one, Olna shows a box for each area: the briefing, your profile, sleep, workouts, readings, meals with the menstrual cycle and pregnancy, and sources. Everything but meals, the cycle and pregnancy is ticked; those you tick yourself. An assistant then reads what you ticked and nothing else, over MCP, the REST API and the briefing link alike. Ask it about sleep and, if you allowed only sleep, it cannot read your workouts or your cycle. Within an area it reads everything, old and new: Olna doesn't ask again for each question or limit a connection to a date range. [What an agent may read](#what-an-agent-may-read) lists the areas.
 
-Under *Connections › Agents › Manage* you see what each assistant may read and when it last used its connection. *Access* changes what it may read, without connecting it again, and shows what it read lately. *Connections › Activity* shows what every agent and key read, newest first. For an agent key, use *Connections › Advanced › Agent keys*. Revoke each connection and key separately. Closing a chat doesn't end access, and revoking it can't recall data the provider has already received. Check the provider's retention and model training settings before connecting.
+Under *Connections › Agents* you see when each assistant last used its connection. Press one to see what it read lately. *What it can read* there changes what it may read, without connecting it again. *Connections › Activity* shows what every agent and key read, newest first. For an agent key, use *Connections › Advanced › Agent keys*. Revoke each connection and key separately. Closing a chat doesn't end access, and revoking it can't recall data the provider has already received. Check the provider's retention and model training settings before connecting.
 
 A briefing looks like this (sample data):
 
@@ -293,6 +293,8 @@ node hale context-key "Claude Code"   # a key for one app, with OLNA_URL and OLN
 | OpenCode | A plugin that adds it to the system prompt | No |
 | VS Code and Copilot CLI | A `sessionStart` hook in `~/.copilot/hooks/` | No |
 | Claude, ChatGPT and other chat apps | One line in your instructions that makes the model read Olna first; the connector's own instructions ask the same | No |
+
+On the web page this is done per agent: *Connections › Agents*, press the agent, then *Always on*. For a chat app it copies the line, says where to paste it, and asks you to say you did. For an app on your computer it makes a key for that agent, which reads your briefing and profile and nothing else, and shows it once with the step for that app. Turning it off, or revoking the agent, ends the key. `PUT /api/oauth/grants/<number>/always-on` with `{"on": true, "how": "line"}` or `"key"` does the same.
 
 [`integrations/`](integrations/) has the files and the steps for each, with the documentation they follow. Every hook runs the same small script, `olna-context` (POSIX shell and `curl`): it waits three seconds at most and prints nothing when Olna can't be reached, so a session never waits on Olna or breaks because of it. Keys go in environment variables or the app's own secret store, never in a file.
 
@@ -462,6 +464,16 @@ node hale prefer --reset             # back to the built-in order
 
 The day values behind the briefing are worked out again when you change this.
 
+### A new watch, band or ring
+
+*Sources › Switch device* does this in one go: choose the device you wear now and the first day you used it. From then on:
+
+- it counts first for everything it measures;
+- your charts show the day;
+- what is usual for you starts again from that day for resting heart rate, HRV, breathing rate, blood oxygen, wrist temperature, heart rate and VO₂ max. Two devices measure these differently, so the old range would make a new watch look like a change in you. The range is back after 14 nights, and until then the briefing tells your assistants why it is missing. Steps, sleep, weight, cardio load and strain keep their history.
+
+Nothing is deleted. *Undo* right after, or *Remove* in the list of switches, takes it back. Another scale counts first too, and restarts nothing. Two devices of the same kind through the same app (two Apple Watches) cannot be told apart for what counts first; the day and the new range still apply. Over the API: `POST /api/switches` with `{"provider", "device_type", "name", "day"}`, and `PUT /api/switches` with `{"switches": [...]}` to change the list.
+
 ## Connect your assistant
 
 Every app below takes the same MCP address, `https://<your-address>/mcp`. On the web page, *Connect agent › Steps for your app* shows the steps for one app with your address filled in. In a terminal, `node hale connect` lists the apps and `node hale connect <app>` prints the steps, command or config for one (`--json` for a script). Both read the same list, [`public/agents.js`](public/agents.js), so they never disagree.
@@ -514,7 +526,9 @@ Give the agent the plain MCP address, `https://<your-address>/mcp`. There is no 
 2. The page shows which app asks (the name it gives itself and the address your browser returns to), that it can only read, and a box for each area it may read. Meals, the menstrual cycle and pregnancy are not ticked unless you tick them.
 3. You choose *Approve* or *Refuse*.
 
-The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again, and it never reads more than you ticked. Under *Connections › Agents › Manage* you can see what it may read, when it connected and when it last used the connection. *Access* changes what it may read: that counts from its next request, also with the token it holds. Or run `node hale allow a<number> sleep,workouts`. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
+When you approved another agent before, the boxes start the way they are for that one and a single line says so ("The same as ChatGPT"), with *Change* to open them. Meals, the cycle, pregnancy and changing your settings are never ticked for you, whatever the other agent has.
+
+The agent gets a one-hour access token and a refresh token it can exchange within 60 days for a new pair. It can keep renewing access without asking you again, and it never reads more than you ticked. Under *Connections › Agents* press the agent to see what it may read, when it connected and when it last used the connection. *What it can read* changes that: it counts from its next request, also with the token it holds. Or run `node hale allow a<number> sleep,workouts`. Revoke it there or with `node hale revoke a<number>` (`node hale links` shows the number).
 
 Where to paste the address in each app, and which have been tried: [Connect your assistant](#connect-your-assistant).
 
@@ -583,7 +597,7 @@ The list takes `sleep`, `workouts` and the codes of kinds of readings (`node hal
 
 ### What an agent may read
 
-Each agent and each agent key has a list of areas. You set it when you approve the agent or make the key, and change it at any time: *Access* under *Connections*, `node hale allow <id> <areas>` (`all` is everything), or `PUT /api/oauth/grants/<number>` and `PUT /api/tokens/<number>` with `{"areas": [...]}`. A change counts from the next request.
+Each agent and each agent key has a list of areas. You set it when you approve the agent or make the key, and change it at any time: *What it can read* on the agent's page under *Connections › Agents* (*Access* next to a key), `node hale allow <id> <areas>` (`all` is everything), or `PUT /api/oauth/grants/<number>` and `PUT /api/tokens/<number>` with `{"areas": [...]}`. A change counts from the next request.
 
 | Area | MCP | REST and the link |
 | --- | --- | --- |
@@ -596,13 +610,13 @@ Each agent and each agent key has a list of areas. You set it when you approve t
 | `events` | `get_events`: meals, the menstrual cycle and pregnancy | `/api/events` |
 | `sources` | `get_sources`; `list_connections` (what sends data, which agents and keys read it: names and dates, never a key) and `get_activity` (the activity log) | `/api/sources` |
 
-Writing is separate from reading. `write:memory` lets an agent use `remember`, `forget` and `update_profile`, or `POST`, `DELETE` and `PUT` on `/api/memories` and `/api/profile`; set it with `node hale allow <id> --write=memory` (or `none`), the box under *Access*, or `{"writes": ["memory"]}` (or `"none"`) in the same `PUT`. A new agent gets it ticked when you approve it; agents and keys from before don't have it. `write:settings` lets an agent use `set_targets` and `set_body` (over MCP only); it is never ticked by itself, and an agent asks for it when it needs it. Give it with `--write=memory,settings`, the box under *Access* or `{"writes": ["memory", "settings"]}`. The OAuth scopes are `write:memory` and `write:settings`, next to `read` and `read:<area>`.
+Writing is separate from reading. `write:memory` lets an agent use `remember`, `forget` and `update_profile`, or `POST`, `DELETE` and `PUT` on `/api/memories` and `/api/profile`; set it with `node hale allow <id> --write=memory` (or `none`), the box under *What it can read* (*Access* for a key), or `{"writes": ["memory"]}` (or `"none"`) in the same `PUT`. A new agent gets it ticked when you approve it; agents and keys from before don't have it. `write:settings` lets an agent use `set_targets` and `set_body` (over MCP only); it is never ticked by itself, and an agent asks for it when it needs it. Give it with `--write=memory,settings`, the same box or `{"writes": ["memory", "settings"]}`. The OAuth scopes are `write:memory` and `write:settings`, next to `read` and `read:<area>`.
 
 An agent sees only the tools it may call, and the instructions it gets name only those, with one exception: an agent that signed in also sees the tools that write which it may ask for, marked as needing approval. Calling one starts a step-up (below). A tool outside its areas answers that the person has not allowed it and can change that under *Connections*; a REST address answers `403` with the same reason. `get_metrics` refuses a code outside its areas by name, and without codes reads the usual ones it may read. Some areas overlap a little by nature: the briefing summarises sleep, cardio, strength and recovery, `get_sources` includes the scores a provider worked out (such as a sleep score), and the day totals of nutrients and basal body temperature are readings, not events. The person on their own page reads everything. Agents and keys from before this list existed keep reading everything until you change them.
 
 ### What agents read
 
-Every tool call, REST request and opened briefing link of an agent or a key is written down in the person's own database, and so is every change it made to what Olna remembers, with the ids it takes to undo it (never the text), and to your settings, with the numbers they had before: when, which agent or key (with the name it had then, so the line outlives it), how (MCP, API or link), the tool or address, what it asked for (the period, the codes of the kinds of readings, the category), whether it was answered, refused or failed, and the size of the answer. Never a value or the text of an answer. What you do on your own page is not written down. *Connections › Activity* shows the newest lines, *Access* next to an agent those of that agent, `node hale activity [id]` prints them and `GET /api/activity?who=a3` gives them as JSON. Lines are kept for 400 days, at most 100,000 of them, and are part of the export. They go with your account when it is removed.
+Every tool call, REST request and opened briefing link of an agent or a key is written down in the person's own database, and so is every change it made to what Olna remembers, with the ids it takes to undo it (never the text), and to your settings, with the numbers they had before: when, which agent or key (with the name it had then, so the line outlives it), how (MCP, API or link), the tool or address, what it asked for (the period, the codes of the kinds of readings, the category), whether it was answered, refused or failed, and the size of the answer. Never a value or the text of an answer. What you do on your own page is not written down. *Connections › Activity* shows the newest lines, *Recent activity* on an agent's page those of that agent (*Access* for a key), `node hale activity [id]` prints them and `GET /api/activity?who=a3` gives them as JSON. Lines are kept for 400 days, at most 100,000 of them, and are part of the export. They go with your account when it is removed.
 
 ## Security
 

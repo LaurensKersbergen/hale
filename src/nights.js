@@ -5,6 +5,7 @@ import { NIGHTS, metric } from '../public/metrics.js';
 import { NIGHT_VALUES } from './metrics.js';
 import { series } from './query.js';
 import { addDays } from './time.js';
+import { restartOf } from './switches.js';
 
 // The side on which a value is a sign of strain. The other side is no reason for advice.
 const WORSE = { resting_hr: 'above', hrv: 'below', hrv_rmssd: 'below', respiratory_rate: 'above', spo2: 'below', wrist_temperature: 'above' };
@@ -20,6 +21,8 @@ const FAR = { resting_hr: 3, hrv: 0.1, hrv_rmssd: 0.1, respiratory_rate: 1, spo2
 //   place       'below', 'in' or 'above' the usual range
 //   average     the mean of the nights in those seven days
 //   level       0, 1 when it is outside that range on the worse side, 2 when it is twice as far off
+//   restart     the switch of device the usual range started again from, when that is why it is
+//               short or missing: { day, name }
 export function newestNight(db, code, day) {
   if (!(code in NIGHT_VALUES)) return null;
   const { exact } = metric(code);
@@ -31,10 +34,13 @@ export function newestNight(db, code, day) {
   // Rounded first, as the chart gets them, so both come to the same range.
   const points = rows.map((r) => ({ t: Date.parse(r.day), v: round(r.value) }));
   const { v, t } = points.at(-1);
-  const before = points.filter((p) => p.t < t && p.t >= t - NIGHTS.span * DAY);
-  const range = usual(points, { span: NIGHTS.span * DAY, least: NIGHTS.least }).at(-1);
+  // Another device since: only its own nights say what is usual for it.
+  const restart = restartOf(db, code, last.day);
+  const from = Math.max(t - NIGHTS.span * DAY, restart ? Date.parse(restart.day) : -Infinity);
+  const before = points.filter((p) => p.t < t && p.t >= from);
+  const range = usual(points, { span: NIGHTS.span * DAY, least: NIGHTS.least, restarts: restart ? [Date.parse(restart.day)] : [] }).at(-1);
   const average = mean(rows.filter((r) => r.day >= addDays(day, -6)).map((r) => r.value));
-  const found = { day: last.day, v, average, lo: null, hi: null, middle: null, place: null, level: 0, nights: before.length };
+  const found = { day: last.day, v, average, lo: null, hi: null, middle: null, place: null, level: 0, nights: before.length, restart: restart && Date.parse(restart.day) > t - NIGHTS.span * DAY ? restart : null };
   if (range.lo == null) return found;
   const [middle, sd] = [mean(before.map((p) => p.v)), (range.hi - range.lo) / 2];
   // Judged as written: a value that reads as the edge of the range is inside it.
