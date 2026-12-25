@@ -159,14 +159,15 @@ CREATE TABLE IF NOT EXISTS provider_scores (
   PRIMARY KEY (day, category, source_id)
 ) WITHOUT ROWID;
 
--- Which source counts when several measured the same thing. '*' matches anything; the most
--- specific row wins, and a lower rank is preferred. Empty means the built-in order.
+-- Which source counts when several measured the same thing. '*' matches anything; device is one
+-- of several of a type (public/devices.js). The most specific row wins, and a lower rank is preferred. Empty means the built-in order.
 CREATE TABLE IF NOT EXISTS priorities (
   metric      TEXT NOT NULL DEFAULT '*',
   provider    TEXT NOT NULL DEFAULT '*',
   device_type TEXT NOT NULL DEFAULT '*',
+  device      TEXT NOT NULL DEFAULT '*',
   rank        INTEGER NOT NULL,
-  PRIMARY KEY (metric, provider, device_type)
+  PRIMARY KEY (metric, provider, device_type, device)
 ) WITHOUT ROWID;
 
 -- One row per delivery or fetch: what arrived, when, and what went wrong.
@@ -302,7 +303,7 @@ CREATE TABLE IF NOT EXISTS access_log (
 CREATE INDEX IF NOT EXISTS access_log_reader ON access_log (kind, ref, id);
 `;
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 // Tables that hold health data, as opposed to keys, settings and connections.
 // The written profile is one of them: conditions and medication are health data. So are the
@@ -363,6 +364,22 @@ function migrate(db, from) {
   add('access_log', 'undone', 'INTEGER');
   add('oauth_grants', 'declined', 'TEXT');
   add('daily', 'night', 'INTEGER NOT NULL DEFAULT 0');
+  // One device became part of the key of a priority, so this table is rebuilt once as well.
+  // Every choice from before is for any device.
+  if (!has('priorities', 'device')) {
+    db.exec(`
+      BEGIN;
+      CREATE TABLE priorities_rebuilt (
+        metric TEXT NOT NULL DEFAULT '*', provider TEXT NOT NULL DEFAULT '*', device_type TEXT NOT NULL DEFAULT '*',
+        device TEXT NOT NULL DEFAULT '*', rank INTEGER NOT NULL,
+        PRIMARY KEY (metric, provider, device_type, device)
+      ) WITHOUT ROWID;
+      INSERT INTO priorities_rebuilt (metric, provider, device_type, rank) SELECT metric, provider, device_type, rank FROM priorities;
+      DROP TABLE priorities;
+      ALTER TABLE priorities_rebuilt RENAME TO priorities;
+      COMMIT;
+    `);
+  }
   memorySearch(db);
   if (from < 4) freezeLeftBehind(db);
 }

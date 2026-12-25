@@ -227,7 +227,7 @@ function mergedPieces(rows, metric, prefs) {
 function dayGroups(db, metric, agg, from, to) {
   const where = 'metric = ? AND day >= ? AND day <= ? AND unit IS NULL';
   const groups = db.all(
-    `SELECT g.*, so.provider, so.name, so.device_type FROM (
+    `SELECT g.*, so.provider, so.name, so.device_type, so.device_model FROM (
        SELECT day, source_id, COUNT(*) AS n, SUM(value) AS sum, MAX(value) AS max, MIN(value) AS min, MAX(prio) AS prio, MAX(start) AS at
        FROM samples INDEXED BY samples_day WHERE ${where} GROUP BY day, source_id
      ) AS g LEFT JOIN sources so ON so.id = g.source_id ORDER BY g.day, g.source_id`,
@@ -317,7 +317,7 @@ export function readings(db, a = {}) {
     const grouped = !(bucket in STEP);
     const { groups, otherUnit } = grouped ? dayGroups(db, metric, type.agg, from, to) : {};
     const rows = grouped ? groups : db.all(
-      `SELECT s.start, s.end, s.tz, s.day, s.value, s.prio, s.unit, s.source_id, so.provider, so.name, so.device_type
+      `SELECT s.start, s.end, s.tz, s.day, s.value, s.prio, s.unit, s.source_id, so.provider, so.name, so.device_type, so.device_model
        FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
        WHERE s.metric = ? AND s.day >= ? AND s.day <= ? ORDER BY s.start LIMIT ?`,
       metric, from, to, MAX_READINGS + 1,
@@ -376,7 +376,7 @@ export function readings(db, a = {}) {
 // What a provider computed for a day (provider_daily). Never mixed with Hale's own values.
 function providerDay(db, metric, from, to, source, prefs, units, addColumn, put) {
   const rows = db.all(
-    `SELECT d.day, d.value, d.unit, d.source_id, so.provider, so.name, so.device_type
+    `SELECT d.day, d.value, d.unit, d.source_id, so.provider, so.name, so.device_type, so.device_model
      FROM provider_daily d LEFT JOIN sources so ON so.id = d.source_id WHERE d.metric = ? AND d.day >= ? AND d.day <= ?`,
     metric, from, to,
   );

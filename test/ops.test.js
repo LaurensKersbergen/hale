@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, SCHEMA_VERSION } from '../src/db.js';
+import { listPriorities } from '../src/priorities.js';
 import { createAuth } from '../src/auth.js';
 import { createApp, VERSION } from '../src/app.js';
 import { recordRun } from '../src/archive.js';
@@ -44,6 +45,33 @@ function start(env, { until = /Olna is running/, ms = 4000 } = {}) {
     });
   });
 }
+
+test('choices for which source counts survive the upgrade that lets a choice name one device', () => {
+  const dir = tmp();
+  try {
+    const file = join(dir, 'hale.db');
+    openDb(file).close();
+    // As version 5 had it.
+    const old = new DatabaseSync(file);
+    old.exec(`
+      DROP TABLE priorities;
+      CREATE TABLE priorities (metric TEXT NOT NULL DEFAULT '*', provider TEXT NOT NULL DEFAULT '*', device_type TEXT NOT NULL DEFAULT '*', rank INTEGER NOT NULL, PRIMARY KEY (metric, provider, device_type)) WITHOUT ROWID;
+      INSERT INTO priorities VALUES ('*', 'iPhone', 'watch', 1), ('steps', 'fitbit', '*', 1);
+      UPDATE settings SET value = '5' WHERE key = 'schema_version';
+      PRAGMA user_version = 0;
+    `);
+    old.close();
+    const db = openDb(file);
+    assert.equal(db.copiedTo, `${file}.before-upgrade`);
+    assert.deepEqual(listPriorities(db).map((r) => ({ ...r })), [
+      { metric: '*', provider: 'iPhone', device_type: 'watch', device: '*', rank: 1 },
+      { metric: 'steps', provider: 'fitbit', device_type: '*', device: '*', rank: 1 },
+    ]);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('a database from an older version is copied before it is changed, once', () => {
   const dir = tmp();

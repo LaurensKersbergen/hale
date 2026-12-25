@@ -21,7 +21,7 @@ The [hospital-to-home handover](vision.md) is a proposed use of the health memor
 | `frozen_daily` | The day values retention left behind when it removed their detail: `day`, `metric`. A value listed here is final (see Removing data) |
 | `provider_daily` | Day values **a provider computed**. Never mixed with `daily` |
 | `provider_scores` | Scores a provider computed (readiness, sleep score), stored as reported with their `components` |
-| `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type` (`*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
+| `priorities` | Which source counts when several measured the same thing: `metric`, `provider`, `device_type`, `device` (one of several of a type: the name of the source, with its model where two share that name, see `public/devices.js`; `*` matches anything), `rank` (lower wins). Empty means the built-in order in `registry.js` |
 | `sync_runs` | One row per delivery or fetch: `provider`, `kind` (`live`, `historical`, `import`, `fetch`), `cause`, `session`, `status`, `received` (JSON counts), `deleted`, `skipped` (readings left out because their day value is frozen), `window_start`, `window_end`, `error`, `raw_id` |
 | `raw` | Each payload exactly as it arrived, gzipped, stored once (`sha256`): deliveries from a phone or a send link, and fetches from Fitbit. Parsing can be redone from it. A record the source deleted later is removed from `samples`, `workouts` and `events`, and stays inside the payload it arrived in until that payload goes |
 | `connections` | An account at a provider that Olna fetches from itself. `secret` is encrypted with the master key (`secrets.js`), `cursor` is JSON the fetcher owns |

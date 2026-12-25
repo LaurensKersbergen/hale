@@ -1,5 +1,6 @@
 import { nightsChart, timeOf, trendChart } from './chart.js';
 import { DAY, byWeek, mean, placeIn, rolling, usual, weekOf } from './trend.js';
+import { devicesOf, modelName } from './devices.js';
 import { NIGHTS, RESTARTS, goalOf, loadRange, metric, minutesFromHeart, withUnit, writerFor } from './metrics.js';
 import { api, state, refresh, addCleanup, num, plural, ago, bytes, dayText, hm, shiftDay, metricName, metricInText, providerName, page, pageHead, lazy, row, rowName, rowSub, savedMark, flash, more } from './core.js';
 import { h, icon, busy, copyButton, copyField, openDialog, ask, confirmAction, tell, toast, slideMarks } from './ui.js';
@@ -404,13 +405,13 @@ function providersPart() {
     const p = health.get(provider.toLowerCase());
     const [kind, text] = p?.disconnected ? ['', 'Disconnected'] : p?.quiet ? ['is-warn', `Quiet: last delivery ${ago(p.last_ok)}`] : p?.failing ? ['is-bad', 'Last delivery failed'] : ['is-ok', 'Delivering'];
     const name = providerName(provider);
-    const names = devices.map((d) => d.name || d.device_model || 'Unnamed');
+    const names = devicesOf(devices).map((d) => d.label);
     const open = () => {
       const deleteBtn = h('button', { cls: 'btn btn-quiet-danger', type: 'button', 'aria-label': `Delete data from ${name}` }, 'Delete data');
       deleteBtn.addEventListener('click', () => deleteDelivered(provider, deleteBtn, () => sheet.close()));
       const sheet = openDialog(name, h('div', { cls: 'stack' },
         h('p', { cls: 'sheet-status' }, badge(kind, text)),
-        h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', { cls: 'row-name' }, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, d.device_model, `seen ${ago(d.last_seen)}`].filter(Boolean).join(' · '))))),
+        h('ul', { cls: 'devices' }, devices.map((d) => h('li', {}, h('span', { cls: 'row-name' }, d.name || d.device_model || 'Unnamed'), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type, d.manufacturer, modelName(d.device_model), `seen ${ago(d.last_seen)}`].filter(Boolean).join(' · '))))),
       ), { actions: [deleteBtn] });
     };
     return h('li', { cls: 'row row-link source' },
@@ -428,27 +429,20 @@ function providersPart() {
 // ---------------------------------------------------------- switching device
 
 const WORN_FIRST = ['watch', 'band', 'ring', 'chest_strap', 'sleep_monitor', 'bike_computer', 'scale', 'bp_monitor', 'glucose_meter', 'thermometer', 'headphones', 'phone'];
-const deviceName = (d) => d.name || d.device_model || 'Unnamed';
 const localDay = (epoch) => new Date(epoch * 1000).toLocaleDateString('en-CA');
 const sinceText = (day) => (day === today() ? 'today' : dayText(day));
 
 // Every device that sent data, the ones a person wears first, the newest of each sort on top.
 function devicesToChoose() {
-  const seen = new Map();
-  for (const d of state.status.sources) {
-    const key = [d.provider, d.device_type, deviceName(d)].join('\u0000');
-    const known = seen.get(key);
-    seen.set(key, known ? { ...known, first_seen: Math.min(known.first_seen, d.first_seen), last_seen: Math.max(known.last_seen, d.last_seen) } : d);
-  }
   const order = (d) => (WORN_FIRST.indexOf(d.device_type) + 1 || WORN_FIRST.length + 1);
-  return [...seen.values()].sort((a, b) => order(a) - order(b) || b.last_seen - a.last_seen);
+  return devicesOf(state.status.sources).sort((a, b) => order(a) - order(b) || b.last_seen - a.last_seen);
 }
 
 // Step 1: which device. One press on a row goes on.
 export function openSwitchDevice() {
   const devices = devicesToChoose();
   const press = (d) => h('li', { cls: 'row-link' }, h('button', { cls: 'row-press', type: 'button', onclick: () => (sheet.close(), confirmSwitch(d)) },
-    h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, deviceName(d)), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type !== 'other' && groupName(d.device_type), `through ${providerName(d.provider)}`, `last sent ${ago(d.last_seen)}`].filter(Boolean).join(' · '))),
+    h('span', { cls: 'row-main' }, h('span', { cls: 'row-name' }, d.label), h('span', { cls: 'row-sub' }, [d.device_type !== 'unknown' && d.device_type !== 'other' && groupName(d.device_type), `through ${providerName(d.provider)}`, `last sent ${ago(d.last_seen)}`].filter(Boolean).join(' · '))),
     h('span', { cls: 'row-chevron' }, icon('chevron'))));
   const missing = more('It is not in the list',
     h('p', { cls: 'hint lead' }, 'A device shows up here once it has sent data. Wear it for a while, then open Olna on your iPhone, or connect its service under Connections.'),
@@ -461,7 +455,7 @@ export function openSwitchDevice() {
 
 // Step 2: since when, and what it does, in three lines. The button does all of it at once.
 function confirmSwitch(d) {
-  const name = deviceName(d);
+  const name = d.label;
   const worn = !['scale', 'bp_monitor', 'glucose_meter', 'thermometer'].includes(d.device_type);
   // A device that is new here started on the day it first sent data. One that was here all along
   // (going back to an old watch) starts today.
@@ -485,7 +479,7 @@ function confirmSwitch(d) {
     if (!day.value) return void (error.textContent = 'Choose the first day you used it.');
     busy(submit, async () => {
       try {
-        const done = await api('/api/switches', { method: 'POST', body: { provider: d.provider, device_type: d.device_type, name, day: day.value } });
+        const done = await api('/api/switches', { method: 'POST', body: { provider: d.provider, device_type: d.device_type, device: d.key || undefined, name, day: day.value } });
         sheet.close();
         const undo = async () => {
           try {
@@ -566,7 +560,7 @@ function priorityPart() {
     async () => ({ list: (await api('/api/priorities')).priorities, types: (await api('/api/metric-types')).metrics }),
     ({ list, types }, reload) => {
       const put = (next) => api('/api/priorities', { method: 'PUT', body: { priorities: next } });
-      const plain = (rows) => rows.map((r) => ({ metric: r.metric, provider: r.provider, device_type: r.device_type, rank: r.rank }));
+      const plain = (rows) => rows.map((r) => ({ metric: r.metric, provider: r.provider, device_type: r.device_type, device: r.device, rank: r.rank }));
       // Every change here can be taken back: the list as it was is put back.
       const save = async (next, done) => {
         const before = plain(list);
@@ -575,13 +569,14 @@ function priorityPart() {
         reload();
       };
       const failed = (e) => toast(e.message, { error: true });
+      const devices = new Map(devicesOf(state.status.sources).map((d) => [d.key, d.label]));
       const names = (code) => (code === '*' ? 'All kinds' : metricName(code));
       const metrics = [...new Set(list.map((r) => r.metric))];
       const current = metrics.map((m) => {
         const mine = list.filter((r) => r.metric === m).sort((a, b) => a.rank - b.rank);
         const reset = h('button', { cls: 'btn btn-small btn-quiet', type: 'button', 'aria-label': `Reset ${names(m)}` }, 'Reset');
         reset.addEventListener('click', () => busy(reset, () => save(list.filter((r) => r.metric !== m), `${names(m)} reset.`).catch(failed)));
-        return row([rowName(names(m)), rowSub(mine.map((r, i) => `${i + 1}. ${r.provider === '*' ? 'any source' : providerName(r.provider)}${r.device_type !== '*' ? ` (${r.device_type})` : ''}`).join(', '))], reset);
+        return row([rowName(names(m)), rowSub(mine.map((r, i) => `${i + 1}. ${r.provider === '*' ? 'any source' : providerName(r.provider)}${r.device !== '*' ? ` (${devices.get(r.device) ?? r.device})` : r.device_type !== '*' ? ` (${r.device_type})` : ''}`).join(', '))], reset);
       });
 
       const shared = types.filter((t) => t.providers.length > 0);
@@ -603,10 +598,10 @@ function priorityPart() {
         e.preventDefault();
         if (!kind.value || !who.value) return;
         // Same as `node hale prefer`: this provider is first for the kind, the others keep their order after it.
-        const first = { metric: kind.value, provider: who.value, device_type: '*' };
-        const same = (r) => r.metric === first.metric && r.provider === first.provider && r.device_type === first.device_type;
+        const first = { metric: kind.value, provider: who.value, device_type: '*', device: '*' };
+        const same = (r) => r.metric === first.metric && r.provider === first.provider && r.device_type === first.device_type && r.device === first.device;
         const rest = list.filter((r) => r.metric === first.metric && !same(r)).sort((a, b) => a.rank - b.rank);
-        const mine = [first, ...rest].map((r, i) => ({ metric: r.metric, provider: r.provider, device_type: r.device_type, rank: i + 1 }));
+        const mine = [first, ...rest].map((r, i) => ({ metric: r.metric, provider: r.provider, device_type: r.device_type, device: r.device, rank: i + 1 }));
         busy(submit, () => save([...plain(list.filter((r) => r.metric !== first.metric)), ...mine], `${providerName(who.value)} now counts first for ${metricInText(first.metric)}.`).catch(failed));
       });
       const resetAll = h('button', { cls: 'btn btn-small btn-quiet', type: 'button' }, 'Reset all');

@@ -1,6 +1,6 @@
 import { METRICS, DAILY_METRICS, NIGHT_VALUES } from './metrics.js';
 import { addDays, hhmm, localDay, weekdayIndex } from './time.js';
-import { preference } from './priorities.js';
+import { listPriorities, preference } from './priorities.js';
 import { LOAD_DAILY, loadValues } from './load.js';
 import { NIGHTS } from '../public/metrics.js';
 
@@ -67,12 +67,12 @@ export function series(db, metric, from, to, { fill = false } = {}) {
   const own = ownDays(db, metric, from, to);
   if (!fill || !PROVIDER_FILLS.has(metric)) return own;
   const theirs = db.all(
-    `SELECT p.day, p.value, so.provider, so.device_type FROM provider_daily p LEFT JOIN sources so ON so.id = p.source_id
+    `SELECT p.day, p.value, so.provider, so.name, so.device_type, so.device_model FROM provider_daily p LEFT JOIN sources so ON so.id = p.source_id
      WHERE p.metric = ? AND p.day >= ? AND p.day <= ? ORDER BY p.day, p.updated DESC`,
     metric, from, to,
   );
   if (theirs.length === 0) return own;
-  const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
+  const prefs = listPriorities(db);
   const have = new Set(own.map((r) => r.day));
   const byDay = new Map(own.map((r) => [r.day, r]));
   const rankOfDay = new Map();

@@ -1,6 +1,6 @@
 import { INTENSITY_DAILY, METRICS, NIGHT_VALUES, SLEEP_DAILY, SLEEP_STAGE } from './metrics.js';
 import { addDays, dayStartLocal, localDay } from './time.js';
-import { appliesTo, preference } from './priorities.js';
+import { appliesTo, listPriorities, preference } from './priorities.js';
 
 // The one rule for day values whose detail retention has removed: such a value is frozen. It
 // is listed in frozen_daily by day and metric. Its readings are gone, so it can no longer be
@@ -88,12 +88,14 @@ const STAGED = [SLEEP_STAGE.core, SLEEP_STAGE.deep, SLEEP_STAGE.rem];
 // Two trackers that record the same night disagree in the details, and merging them counts
 // minutes that one of them saw as awake as sleep. So a night comes from one source: one that
 // reports sleep stages before one that does not, then the Apple Watch, then the most sleep.
-// A source the user prefers (pref) is taken before all of those.
+// A source the user prefers (pref) is taken before all of those. Two devices can share a name:
+// the one that is preferred is then a source of its own.
 function oneSource(samples) {
   const sources = new Map();
   for (const s of samples) {
-    if (!sources.has(s.source)) sources.set(s.source, []);
-    sources.get(s.source).push(s);
+    const key = `${rankIn(s)}\u0000${s.source}`;
+    if (!sources.has(key)) sources.set(key, []);
+    sources.get(key).push(s);
   }
   if (sources.size < 2) return samples;
   const ranked = [...sources.values()]
@@ -175,13 +177,15 @@ export function summarizeNight(day, all) {
 // How much a sample is wanted, higher is better: the configured preference first, the ingest
 // prio as the tie-breaker. The archive merge in read.js must agree with the daily totals here.
 export const samplePref = (prefs, metric, r) => (1e6 - preference(prefs, metric, r)) * 10 + Math.min(r.prio || 0, 9);
+// The configured preference in a pref, without the tie-breaker.
+const rankIn = (r) => Math.floor((r.pref ?? 0) / 10);
 
 // The samples of one metric on one day. With priorities that apply, each sample also carries
 // pref (higher is better): the configured preference first, the ingest prio as the tie-breaker.
 function dayRows(db, metric, day, prefs) {
   if (!appliesTo(prefs, metric)) return db.all('SELECT start, end, tz, value, prio, source FROM samples INDEXED BY samples_day WHERE metric = ? AND day = ? ORDER BY start', metric, day);
   const rows = db.all(
-    `SELECT s.start, s.end, s.tz, s.value, s.prio, s.source, so.provider, so.device_type
+    `SELECT s.start, s.end, s.tz, s.value, s.prio, s.source, so.provider, so.name, so.device_type, so.device_model
      FROM samples AS s INDEXED BY samples_day LEFT JOIN sources so ON so.id = s.source_id
      WHERE s.metric = ? AND s.day = ? ORDER BY s.start`,
     metric, day,
@@ -194,17 +198,22 @@ function dayRows(db, metric, day, prefs) {
 // preferred source's readings are used.
 function preferred(rows) {
   if (!rows.length || rows[0].pref === undefined) return rows;
-  const top = Math.max(...rows.map((r) => Math.floor(r.pref / 10)));
-  return rows.filter((r) => Math.floor(r.pref / 10) === top);
+  const top = Math.max(...rows.map(rankIn));
+  return rows.filter((r) => rankIn(r) === top);
 }
 
 // The readings of one source: the preferred one, and when the user has no preference the one
-// with the most readings. Two devices averaged together would count the same moment twice.
+// with the most readings. Two devices averaged together would count the same moment twice, also
+// when they share a name and the user prefers one of them.
 export function oneSourceOf(metric, rows, prefs) {
   const bySource = new Map();
+  const ranks = new Map();
   for (const r of rows) {
-    const key = `${r.provider ?? ''}\u0000${r.source}`;
-    if (!bySource.has(key)) bySource.set(key, { rows: [], rank: preference(prefs, metric, r) });
+    const device = `${r.provider ?? ''}\u0000${r.source}\u0000${r.device_type}\u0000${r.device_model}`;
+    if (!ranks.has(device)) ranks.set(device, preference(prefs, metric, r));
+    const rank = ranks.get(device);
+    const key = `${r.provider ?? ''}\u0000${r.source}\u0000${rank}`;
+    if (!bySource.has(key)) bySource.set(key, { rows: [], rank });
     bySource.get(key).rows.push(r);
   }
   return [...bySource.values()].sort((a, b) => a.rank - b.rank || b.rows.length - a.rows.length)[0].rows;
@@ -231,7 +240,7 @@ function nightValue(db, metric, night, prefs) {
   const [start, end] = night.main;
   const rows = db
     .all(
-      `SELECT s.start, s.end, s.value, s.source, so.provider, so.device_type
+      `SELECT s.start, s.end, s.value, s.source, so.provider, so.name, so.device_type, so.device_model
        FROM samples AS s LEFT JOIN sources so ON so.id = s.source_id
        WHERE s.metric = ? AND s.start >= ? AND s.start <= ? AND s.unit IS NULL`,
       // One reading can stand for the whole night and begin before it, like wrist temperature.
@@ -263,7 +272,7 @@ function withNights(touched) {
 // are left as they are (frozenValues). heart_rate and the other kinds in NIGHT_VALUES may be
 // among the touched ones: they have a value for the night only.
 export function recompute(db, touched) {
-  const prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities');
+  const prefs = listPriorities(db);
   const frozen = frozenValues(db);
   const upsert = (day, metric, value, night = 0) =>
     frozen(day, metric) ||

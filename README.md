@@ -494,7 +494,7 @@ The day values behind the briefing are worked out again when you change this.
 - your charts show the day;
 - what is usual for you starts again from that day for resting heart rate, HRV, breathing rate, blood oxygen, wrist temperature, heart rate and VO₂ max. Two devices measure these differently, so the old range would make a new watch look like a change in you. The range is back after 14 nights, and until then the briefing tells your assistants why it is missing. Steps, sleep, weight, cardio load and strain keep their history.
 
-Nothing is deleted. *Undo* right after, or *Remove* in the list of switches, takes it back. Another scale counts first too, and restarts nothing. Two devices of the same kind through the same app (two Apple Watches) cannot be told apart for what counts first; the day and the new range still apply. Over the API: `POST /api/switches` with `{"provider", "device_type", "name", "day"}`, and `PUT /api/switches` with `{"switches": [...]}` to change the list.
+Nothing is deleted. *Undo* right after, or *Remove* in the list of switches, takes it back. Another scale counts first too, and restarts nothing. Two devices of the same kind through the same app (an old and a new Apple Watch) are told apart by their name, and by their model where they share one; the one you choose counts first and the other comes after it. Only two of the same model under the same name stay one device. Over the API: `POST /api/switches` with `{"provider", "device_type", "device", "name", "day"}`, where `device` is the name of the source, with ` · ` and its model where two share that name, and `PUT /api/switches` with `{"switches": [...]}` to change the list.
 
 ## Connect your assistant
 

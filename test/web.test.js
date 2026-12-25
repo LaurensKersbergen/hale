@@ -1037,6 +1037,29 @@ test('swapping without setting up again: a device in one action, a second agent 
     assert.deepEqual((await status()).switches, []);
   });
 
+  await t.test('switch device: a new watch with the name of the old one is a device of its own, listed by model', async () => {
+    const at = Math.floor(Date.now() / 1000) - 7200;
+    const beat = (model, value) => ({ samples: [{ metric: 'heart_rate', start: at, end: at, value, source: 'Watch of L', device: { type: 'watch', model } }] });
+    ingest(app.db, beat('Watch6,2', 60), { now: at, provider: 'phone' });
+    ingest(app.db, beat('Watch7,5', 61), { now: at, provider: 'phone' });
+    await page.reload();
+    await page.getByText('Apple Watch Series 6, Apple Watch Ultra 2', { exact: true }).waitFor();
+    await page.click('#switch-device');
+    const sheet = page.locator('dialog.is-sheet');
+    await sheet.getByText('Apple Watch Series 6', { exact: true }).waitFor();
+    await sheet.getByText('Apple Watch Ultra 2', { exact: true }).click();
+    await page.getByText('Switch to Apple Watch Ultra 2?').waitFor();
+    await fits();
+    await page.click('#switch-go');
+    await page.locator('#switches').getByText('Apple Watch Ultra 2').waitFor();
+    // Which counts names the device too.
+    await page.goto(`${app.base}/#/sources/priority`);
+    await page.getByText('1. Phone (Apple Watch Ultra 2), 2. Phone (watch)').waitFor();
+    // As it was, for the tests after this one.
+    await page.request.put(`${app.base}/api/priorities`, { data: { priorities: [] }, headers: { origin: app.base } });
+    await page.request.put(`${app.base}/api/switches`, { data: { switches: [] }, headers: { origin: app.base } });
+  });
+
   // Two apps that return to this same computer; the health check stands in for their callback page.
   const redirect = `${app.base}/healthz`;
   const agent = async (client_name) => {

@@ -6,6 +6,7 @@
 //   the charts show the day.
 // The switches are kept in the person's own settings, newest last, and are undone by putting
 // the list and the priorities back as they were.
+import { devicesOf } from '../public/devices.js';
 import { RESTARTS } from '../public/metrics.js';
 import { DEVICE_TYPES } from './registry.js';
 import { listPriorities } from './priorities.js';
@@ -65,18 +66,23 @@ export function restartOf(db, metric, day) {
 // The priorities after a switch: the new device first for everything it measures. Earlier
 // choices for devices of the same sort go, also those for one kind of reading: they would
 // keep the old device counting. Choices for the other sort (a scale next to a watch) stay.
-export function prioritiesAfter(before, { provider, device_type }) {
+//   device  the key of the one device meant, where its source sends from several of its type:
+//           that one is first, and the others of its type come after it, before anything else
+export function prioritiesAfter(before, { provider, device_type, device = null }) {
   const type = typeOf(device_type);
   const sameSort = (r) => (r.device_type === '*' ? worn(type) : worn(r.device_type) === worn(type));
   const kept = before.filter((r) => r.metric === '*' && !sameSort(r));
-  const first = { metric: '*', provider, device_type: type === 'unknown' ? '*' : type, rank: 1 };
-  return [first, ...kept.filter((r) => !(r.provider === first.provider && r.device_type === first.device_type)).map((r, i) => ({ ...r, rank: i + 2 }))];
+  const all = { metric: '*', provider, device_type: type === 'unknown' ? '*' : type };
+  const first = device ? [{ ...all, device }, all] : [all];
+  return [...first, ...kept.filter((r) => !(r.provider === all.provider && r.device_type === all.device_type))].map((r, i) => ({ ...r, rank: i + 1 }));
 }
 
 // What a switch to this device would be, checked: the device has to be one that sent data.
-export function newSwitch(db, { provider, device_type, name, day }, { today }) {
-  const known = db.get('SELECT provider FROM sources WHERE provider = ? LIMIT 1', String(provider ?? ''));
-  if (!known) throw new RangeError('Choose a device that has sent data to Olna.');
-  const [made] = cleanSwitches([{ provider: known.provider, device_type, name, day }], { today });
-  return { made, switches: cleanSwitches([...listSwitches(db), made], { today }), priorities: prioritiesAfter(listPriorities(db), made) };
+//   device  its key (public/devices.js); without it any device of this type from the provider
+export function newSwitch(db, { provider, device_type, device, name, day }, { today }) {
+  const known = devicesOf(db.all('SELECT provider, name, device_type, device_model, first_seen, last_seen FROM sources WHERE provider = ?', String(provider ?? '')));
+  const alike = known.filter((d) => d.device_type === typeOf(device_type));
+  if (!known.length || (device != null && !alike.some((d) => d.key === device))) throw new RangeError('Choose a device that has sent data to Olna.');
+  const [made] = cleanSwitches([{ provider: known[0].provider, device_type, name, day }], { today });
+  return { made, switches: cleanSwitches([...listSwitches(db), made], { today }), priorities: prioritiesAfter(listPriorities(db), { ...made, device: alike.length > 1 ? device : null }) };
 }

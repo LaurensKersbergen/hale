@@ -7,7 +7,7 @@ import { putFirst } from '../src/priorities.js';
 export default function commands(h) {
   const show = (list) => {
     if (list.length === 0) return 'No preferences: the built-in order counts (watch, band, ring, ... phone).';
-    return list.map((r) => `  ${r.metric.padEnd(24)} ${String(r.rank).padStart(3)}   ${r.provider}${r.device_type !== '*' ? ` ${r.device_type}` : ''}`).join('\n');
+    return list.map((r) => `  ${r.metric.padEnd(24)} ${String(r.rank).padStart(3)}   ${r.provider}${r.device_type !== '*' ? ` ${r.device_type}` : ''}${r.device !== '*' ? ` (${r.device})` : ''}`).join('\n');
   };
 
   return {

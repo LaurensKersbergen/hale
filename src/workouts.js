@@ -3,6 +3,7 @@
 // that time are in the archive anyway, so the rest is worked out from them here: the average
 // and the maximum, the minutes in each zone, and a curve short enough for an agent to read.
 import { MODERATE, VIGOROUS, activeMinutes, getProfile, maxHeartRate, oneSource } from './intensity.js';
+import { listPriorities } from './priorities.js';
 import { listedSessions } from './query.js';
 import { csv, range } from './read.js';
 import { hhmm } from './time.js';
@@ -48,9 +49,9 @@ export function heartCurve(readings, start, end) {
 //   { avg_hr, max_hr, hr_from, readings, max_hr_used, moderate_min, vigorous_min, curve }
 // Without readings only the source's numbers are there; without a known maximum heart rate
 // there is nothing to measure a zone against, and the zones are left out.
-export function workoutHeart(db, w, { profile = getProfile(db), prefs = db.all('SELECT metric, provider, device_type, rank FROM priorities'), curve = true } = {}) {
+export function workoutHeart(db, w, { profile = getProfile(db), prefs = listPriorities(db), curve = true } = {}) {
   const rows = db.all(
-    `SELECT s.start, s.value, s.source, so.provider, so.device_type
+    `SELECT s.start, s.value, s.source, so.provider, so.name, so.device_type, so.device_model
      FROM samples AS s INDEXED BY samples_time LEFT JOIN sources so ON so.id = s.source_id
      WHERE s.metric = 'heart_rate' AND s.start >= ? AND s.start <= ? AND s.unit IS NULL ORDER BY s.start`,
     w.start, w.end,
@@ -79,7 +80,7 @@ export function workoutHeart(db, w, { profile = getProfile(db), prefs = db.all('
 // The sessions of a range with what their heart rate shows, for get_workouts with details.
 export function workoutsDetailed(db, from, to) {
   const list = sessions(db, from, to);
-  const shared = { profile: getProfile(db), prefs: db.all('SELECT metric, provider, device_type, rank FROM priorities') };
+  const shared = { profile: getProfile(db), prefs: listPriorities(db) };
   return list.map((w, i) => ({ ...w, heart: workoutHeart(db, w, { ...shared, curve: i >= list.length - CURVES_IN_A_LIST }) }));
 }
 
@@ -115,7 +116,7 @@ const point = (w, key, value = w?.[key]) => (w ? { day: w.day, type: w.type, [ke
 // a dozen decimals: the hardest session is found with them and shown in whole beats.
 export function workoutStats(db, a = {}) {
   const { from, to } = range(db, a, 30);
-  const shared = { profile: getProfile(db), prefs: db.all('SELECT metric, provider, device_type, rank FROM priorities'), curve: false };
+  const shared = { profile: getProfile(db), prefs: listPriorities(db), curve: false };
   const list = sessions(db, from, to).map((w) => ({ ...w, avg_hr: workoutHeart(db, w, shared).avg_hr }));
   const groups = new Map();
   for (const w of list) {
