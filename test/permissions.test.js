@@ -165,6 +165,9 @@ test('every tool and every address that reads has an area', async () => {
   const files = ['src/app.js', ...readdirSync(new URL('../src/routes/', import.meta.url)).map((f) => `src/routes/${f}`)];
   const paths = new Set();
   for (const file of files) for (const [, p] of readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').matchAll(/'(\/api\/[a-z][a-z0-9/-]*)'/g)) paths.add(p);
+  // What the sign-in page asks before anyone is signed in: it says the same to everyone, and
+  // nothing about a person.
+  const SAME_FOR_ALL = ['/api/signin'];
   const s = await boot();
   try {
     const full = (await s.key('Everything')).token;
@@ -172,7 +175,7 @@ test('every tool and every address that reads has an area', async () => {
       for (const p of [path, path.replace(/^\/api\//, '/api/v1/')]) {
         const res = await s.call(p, { headers: bearer(full) });
         assert.ok(!(res.status === 403 && /cannot read this address/.test(res.text)), `${p} reads, but has no area in ROUTE_AREAS (src/permissions.js)`);
-        if (res.status === 200) assert.ok(Object.hasOwn(ROUTE_AREAS, path), `${p} answers an agent but has no area`);
+        if (res.status === 200 && !SAME_FOR_ALL.includes(path)) assert.ok(Object.hasOwn(ROUTE_AREAS, path), `${p} answers an agent but has no area`);
       }
     }
     // The briefing as text is an address too.

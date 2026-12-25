@@ -192,7 +192,7 @@ Still to do before the tag:
 - [ ] **Copies outside Olna:** Verify HTTPS, disk and backup encryption, and what the host and any proxy log. Confirm that requests, exports and backups match the [privacy statement](../privacy.md). Don’t describe the server as device-only or end-to-end encrypted.
 - [ ] **Backups with several people.** `scripts/backup.sh` copies only the file of the person whose key it runs with. Every person's file needs a copy; a copy of the whole data folder holds everyone. Try a restore of one person.
 - [ ] **A review account** on the review server that is no real person's. The marker in [app-store.md](app-store.md) stays until it exists.
-- [ ] **Whether the account e-mail has to be declared in App Privacy.** The code stores no e-mail address for an account. The marker in [app-store.md](app-store.md) stays with the decision next to it.
+- [ ] **Whether the account e-mail has to be declared in App Privacy.** A hosted server asks everyone who joins for an e-mail address, on the web, to reach them about their account; the app itself has no form for it. The marker in [app-store.md](app-store.md) stays with the decision next to it.
 - [ ] `npm test` passes. `ios/build.sh` passes on a Mac: the Swift changes of 3.0 (`PairView.swift`, `RootView.swift`) were written without a compiler. `PrivacyInfo.xcprivacy` is in *Copy Bundle Resources*. Xcode's privacy report matches [app-store.md](app-store.md).
 - [ ] The app has run on a real iPhone against the hosted service. The repository says it never has. Tap *Privacy statement* and *Remove account and data* there.
 - [ ] The Fitbit connection has run against a real Google account, if it is offered.

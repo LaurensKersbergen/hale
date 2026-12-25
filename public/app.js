@@ -6,6 +6,7 @@ import { DAY, rolling } from './trend.js';
 import { goalOf, metric, metricInText, minutesFromHeart, pillarLead, writerFor } from './metrics.js';
 import { renderData, renderSources, openSwitchDevice } from './views.js';
 import { renderSettings, settingsPages } from './settings.js';
+import { createPasskey, deviceWay, passkeyProblem, passkeysHere, passkeyUsedHere, rememberPasskey, signInWithPasskey, signinInfo } from './passkey.js';
 
 // ------------------------------------------------------------------ state
 
@@ -154,12 +155,55 @@ function renderLogin(message) {
     });
   });
   gate(submit, input);
-  flow({ title: 'Sign in to Olna' },
-    consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.'),
-    form,
-    legalLinks(),
-  );
+
+  // A browser that made or used a passkey opens with that and nothing else: one button. The
+  // key is one press away. Any other browser opens with the key, as before, and where the
+  // server knows passkeys a quiet line offers that way too. Nothing on the page moves.
+  const withPasskey = async (button, problem) => {
+    clear();
+    problem.textContent = '';
+    await busy(button, async () => {
+      try {
+        await signInWithPasskey();
+        await start();
+      } catch (err) {
+        problem.textContent = passkeyProblem(err);
+      }
+    });
+  };
+  const notice = consentQuery != null && h('p', { cls: 'notice', role: 'status' }, 'An app wants to connect to your data. Sign in first; you decide on the next screen.');
+  if (passkeyUsedHere() && !message) {
+    const problem = h('p', { cls: 'error', role: 'alert' });
+    const go = h('button', { cls: 'btn btn-primary btn-block', type: 'button', id: 'passkey-signin' }, 'Sign in with a passkey');
+    const other = h('button', { cls: 'btn btn-quiet btn-block', type: 'button', id: 'use-key' }, 'Use a key instead');
+    const way = h('div', { cls: 'stack flow-stack passkey-way' }, go, problem, other);
+    go.addEventListener('click', () => withPasskey(go, problem));
+    other.addEventListener('click', () => {
+      form.classList.add('is-arriving');
+      way.replaceWith(form);
+      input.focus();
+    });
+    flow({ title: 'Sign in to Olna' }, notice, way, legalLinks());
+    // The passkeys of this server may be gone since: then the hint goes, and the key comes back.
+    signinInfo().then((info) => {
+      if (info.passkeys) return;
+      rememberPasskey(false);
+      if (way.isConnected) way.replaceWith(form);
+    });
+    return;
+  }
+  flow({ title: 'Sign in to Olna' }, notice, form, legalLinks());
   input.focus();
+  if (passkeysHere()) {
+    signinInfo().then((info) => {
+      if (!info.passkeys || !form.isConnected) return;
+      const go = h('button', { cls: 'link', type: 'button', id: 'passkey-signin' }, 'Sign in with a passkey');
+      go.addEventListener('click', () => withPasskey(go, error));
+      // On the line under the field, across from "No key?". What goes wrong gets a line of its own.
+      help.before(go);
+      help.parentNode.classList.add('has-two');
+    });
+  }
 }
 
 function openNoKey() {
@@ -224,35 +268,61 @@ function renderReset() {
 // Someone who was given an invitation code makes their account here, in three steps: who
 // they are, what they agree to, and the key they get. The server answers with the key once,
 // so the page does not move on until they say they saved it.
-function renderJoin(code, { name = '', message = '' } = {}) {
+function renderJoin(code, { name = '', email = '', message = '', needEmail = false } = {}) {
   const codeInput = h('input', { id: 'join-code', name: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, value: code || null });
   const nameInput = h('input', { id: 'join-name', name: 'name', type: 'text', autocomplete: 'name', required: true, maxlength: 40, value: name || null });
+  // Where whoever runs this server can reach the person about their account. A service for
+  // other people asks everyone; on a server of one's own it can stay empty.
+  const emailInput = h('input', { id: 'join-email', name: 'email', type: 'email', autocomplete: 'email', inputmode: 'email', spellcheck: 'false', maxlength: 254, required: needEmail, value: email || null, 'aria-describedby': 'join-email-why' });
   const error = h('p', { cls: 'error', role: 'alert' }, message);
-  // An invitation link brings the code, so only the name is left to ask. A code that did not
-  // work is shown again, to be corrected.
-  const known = code && !message;
-  const one = known && arrowField(nameInput, 'Your name', 'Continue');
-  const next = known ? one.go : h('button', { cls: 'btn btn-primary btn-block', type: 'submit' }, 'Continue');
+  // An invitation link brings the code, so it is not asked again. A code that did not work
+  // is shown again, to be corrected.
+  const known = code && !/code/i.test(message);
+  const next = h('button', { cls: 'btn btn-primary btn-block', type: 'submit' }, 'Continue');
+  const emailError = h('p', { cls: 'error', role: 'alert' });
+  const emailField = textField(needEmail ? 'E-mail' : 'E-mail (optional)', emailInput, emailError);
+  emailField.append(h('p', { cls: 'hint', id: 'join-email-why' }, 'Only to reach you about your account.'));
+  emailInput.setAttribute('aria-describedby', 'join-email-why join-email-error');
+  emailInput.addEventListener('input', () => {
+    emailError.textContent = '';
+    emailInput.removeAttribute('aria-invalid');
+  });
   const form = known
-    ? h('form', { cls: 'flow-form arrow-form' }, h('div', { hidden: true }, codeInput), one.el)
-    : h('form', { cls: 'flow-form' }, textField('Invitation code', codeInput, error), textField('Your name', nameInput), next);
+    ? h('form', { cls: 'flow-form' }, h('div', { hidden: true }, codeInput), textField('Your name', nameInput, error), emailField, next)
+    : h('form', { cls: 'flow-form' }, textField('Invitation code', codeInput, error), textField('Your name', nameInput), emailField, next);
+  // The page says what is wrong in its own words, where it is wrong, before the next step.
+  form.noValidate = true;
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    renderJoinConsent({ code: codeInput.value.trim(), name: nameInput.value.trim() });
+    const address = emailInput.value.trim();
+    if (address && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
+      emailError.textContent = 'That is not an e-mail address yet. It looks like name@example.com.';
+      emailInput.setAttribute('aria-invalid', 'true');
+      emailInput.focus();
+      return;
+    }
+    renderJoinConsent({ code: codeInput.value.trim(), name: nameInput.value.trim(), email: address, needEmail });
   });
-  gate(next, codeInput, nameInput);
+  gate(next, ...[codeInput, nameInput, needEmail && emailInput].filter(Boolean));
   const back = h('button', { cls: 'link', type: 'button' }, 'Sign in with a key');
   back.addEventListener('click', () => renderLogin(''));
   flow({ title: 'Join Olna', step: 1, of: 3 }, form, h('p', { cls: 'flow-links' }, back), legalLinks());
   (known ? nameInput : codeInput).focus();
+  // What the server asks is known a moment later, the first time: the field then says so.
+  if (!needEmail) {
+    signinInfo().then((info) => {
+      if (info.email !== 'required' || !form.isConnected) return;
+      renderJoin(codeInput.value.trim(), { name: nameInput.value.trim(), email: emailInput.value.trim(), message, needEmail: true });
+    });
+  }
 }
 
-function renderJoinConsent({ code, name }) {
+function renderJoinConsent({ code, name, email = '', needEmail = false }) {
   const error = h('p', { cls: 'error', role: 'alert' });
   const consent = consentBlock('join-consent');
   const submit = h('button', { cls: 'btn btn-primary', type: 'submit' }, 'Join');
   const back = h('button', { cls: 'btn', type: 'button' }, 'Back');
-  back.addEventListener('click', () => renderJoin(code, { name }));
+  back.addEventListener('click', () => renderJoin(code, { name, email, needEmail }));
   const form = h('form', { cls: 'flow-form' }, consent.el, error, h('div', { cls: 'flow-actions' }, back, submit));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -261,11 +331,13 @@ function renderJoinConsent({ code, name }) {
     if (!consent.box.checked) return void (error.textContent = CONSENT_MISSING);
     busy(submit, async () => {
       try {
-        const joined = await api('/api/join', { method: 'POST', body: { code, name, consent: true } });
-        renderNewKey({ ...joined, step: 3, of: 3 });
+        const joined = await api('/api/join', { method: 'POST', body: { code, name, consent: true, ...(email ? { email } : {}) } });
+        renderWelcome({ ...joined, step: 3, of: 3 });
       } catch (err) {
-        // A code that does not work is fixed one step back, where the code is.
-        if (err.status === 401) return renderJoin(code, { name, message: 'That code is not right, was used already or has expired. Ask for a new one.' });
+        // A code that does not work is fixed one step back, where the code is. So is an
+        // e-mail address that is missing or is not one.
+        if (err.status === 401) return renderJoin(code, { name, email, needEmail, message: 'That code is not right, was used already or has expired. Ask for a new one.' });
+        if (err.status === 400 && /e-mail/i.test(err.message)) return renderJoin(code, { name, email, needEmail: true, message: 'Give an e-mail address, like name@example.com.' });
         error.textContent = err.status === 429 ? 'Too many attempts. Try again later.' : err.status === 404 ? 'This server does not take new people. Ask whoever runs it.' : err.message;
       }
     });
@@ -315,6 +387,48 @@ function renderDataConsent() {
     form,
     legalLinks(),
   );
+}
+
+// Joined. Where the device can keep a passkey, that is how they sign in from now on: nothing
+// to save, nothing to lose in a drawer. The key is the other way, one press away.
+async function renderWelcome({ name, key, step, of }) {
+  const withKey = () => renderNewKey({ name, key, step, of });
+  if (!passkeysHere()) return withKey();
+  // Making a passkey takes a session, so the key the server just made signs in here once.
+  try {
+    await api('/api/login', { method: 'POST', body: { key } });
+  } catch {
+    return withKey();
+  }
+  const error = h('p', { cls: 'error', role: 'alert' });
+  const make = h('button', { cls: 'btn btn-primary btn-block', type: 'button', id: 'passkey-create' }, 'Create a passkey');
+  const other = h('button', { cls: 'btn btn-quiet btn-block', type: 'button', id: 'passkey-skip' }, 'Use a key instead');
+  other.addEventListener('click', withKey);
+  make.addEventListener('click', async () => {
+    error.textContent = '';
+    const made = await busy(make, async () => {
+      try {
+        await createPasskey();
+        return true;
+      } catch (err) {
+        error.textContent = passkeyProblem(err, 'Or use a key instead.');
+        return false;
+      }
+    });
+    if (!made) return;
+    // A moment to see that it worked, before the page moves on.
+    other.hidden = true;
+    make.classList.add('is-done');
+    make.setAttribute('aria-disabled', 'true');
+    make.replaceChildren(icon('check', 18), 'Passkey saved');
+    await new Promise((r) => setTimeout(r, 700));
+    await start();
+  });
+  flow({ title: `Welcome, ${name}`, step, of },
+    h('p', { cls: 'flow-lead' }, 'A passkey lets you sign in with ', h('strong', {}, deviceWay()), '. No password to remember, nothing to save.'),
+    h('div', { cls: 'stack flow-stack passkey-way' }, make, error, other),
+  );
+  make.focus();
 }
 
 // The key, shown this one time. The way on opens when the person says it is saved.

@@ -125,7 +125,8 @@ async function bootSeveral({ dataDir = mkdtempSync(join(tmpdir(), 'hale-oauth-')
 }
 
 // The account route also says whether consent was given. These tests look at the rest.
-const noConsent = ({ consent, ...rest }) => rest;
+// Who is signed in, without what has tests of its own: consent, where to be reached, passkeys.
+const noConsent = ({ consent, email, passkeys, ...rest }) => rest;
 
 test('an agent finds out where to sign in, registers, and is told what the server supports', async () => {
   const s = await boot({ oauthRateLimit: { register: 100 } });
@@ -1168,7 +1169,7 @@ test('a lost key: the admin issues a one-time reset code and never a key; whoeve
     // Her page says that the key was replaced, when and how. It is stored, so it is there
     // at every sign-in, whoever redeemed the code.
     const me = (await back('/api/me')).json;
-    assert.deepEqual(Object.keys(me).sort(), ['consent', 'key_changes', 'key_replaced', 'name', 'role']);
+    assert.deepEqual(Object.keys(me).sort(), ['consent', 'email', 'key_changes', 'key_replaced', 'name', 'passkeys', 'role']);
     assert.ok(me.key_replaced >= before && me.key_replaced <= before + 5);
     assert.deepEqual(me.key_changes, [{ at: me.key_replaced, how: 'reset' }]);
     assert.deepEqual((await (await s.signIn(redeemed.json.key))('/api/me')).json, me);

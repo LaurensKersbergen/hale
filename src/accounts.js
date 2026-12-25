@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import { PAIRING_ALPHABET, PAIRING_MAX_FAILURES, PAIRING_TTL_MS, SESSION_DAYS, TOKEN_RE, createAuth, safeEqual, sha256, tidy } from './auth.js';
 import { dbFile, openDb } from './db.js';
 import { ACCESS_RE, REFRESH_RE, createClients, createGrants } from './oauth.js';
+import { CHALLENGE_MINUTES, MAX_PASSKEYS, deviceName, toB64, verifyAssertion, verifyRegistration } from './passkeys.js';
 import { createFailureGate } from './ratelimit.js';
 
 const RESET_HOURS = 24;
@@ -80,6 +81,20 @@ CREATE TABLE IF NOT EXISTS key_changes (
   at      INTEGER NOT NULL,
   how     TEXT NOT NULL CHECK (how IN ('reset', 'self'))
 );
+-- Passkeys: the public half of a key pair a person's device made for this address. With it
+-- the server checks that the device signed a challenge; nothing here can be used to sign in.
+CREATE TABLE IF NOT EXISTS passkeys (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    INTEGER NOT NULL,
+  credential TEXT NOT NULL UNIQUE,              -- the number the device gave it, base64url
+  public_key TEXT NOT NULL,                     -- SPKI, base64url
+  algorithm  INTEGER NOT NULL,                  -- COSE: -7 ES256, -257 RS256, -8 EdDSA
+  count      INTEGER NOT NULL DEFAULT 0,        -- how often the device says it was used
+  name       TEXT NOT NULL,
+  created    INTEGER NOT NULL,
+  last_used  INTEGER
+);
+CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys (user_id);
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -97,6 +112,13 @@ const personName = (name) => {
 const nameKey = (name) => name.normalize('NFKC').toLowerCase();
 // Names that say "the one who runs this server". Only the admin has one.
 const RESERVED_NAMES = new Set(['admin', 'administrator', 'owner']);
+// An e-mail address as it is kept: without spaces around it, in small letters. Null when it
+// is not one. It is only checked for its shape: whether it is theirs shows when it is used.
+const EMAIL_RE = /^[^\s@<>"',;:]{1,64}@[^\s@<>"',;:]{1,190}\.[^\s@<>"',;:.]{2,24}$/;
+export const cleanEmail = (email) => {
+  const clean = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  return clean.length <= 254 && EMAIL_RE.test(clean) ? clean : null;
+};
 const cleanCode = (code) => (typeof code === 'string' ? code : '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 64);
 const randomCode = (length) => Array.from({ length }, () => PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)]).join('');
 
@@ -130,6 +152,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
   const userColumns = sys.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!userColumns.includes('consent_at')) sys.exec('ALTER TABLE users ADD COLUMN consent_at INTEGER');
   if (!userColumns.includes('consent_version')) sys.exec('ALTER TABLE users ADD COLUMN consent_version TEXT');
+  // The address to reach a person at about their account. Empty for whoever joined without one.
+  if (!userColumns.includes('email')) sys.exec('ALTER TABLE users ADD COLUMN email TEXT');
   const stmts = new Map();
   const prep = (sql) => {
     let s = stmts.get(sql);
@@ -361,6 +385,74 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     return user && user.role === 'member' ? user : null;
   }
 
+  // A session for someone the server just recognised, by their key or by a passkey.
+  function sessionFor(user, now = Date.now()) {
+    const maxAge = SESSION_DAYS * 86400;
+    if (user.role === 'admin') {
+      let made = adminBase.login(ownerKey, 'verified', now);
+      for (let later = 1000; wasEnded(made.session); later += 1000) made = adminBase.login(ownerKey, 'verified', now + later);
+      return { ...made, user: admin() };
+    }
+    // A session is named by the second it ends. One that was signed out a moment ago
+    // must not come back, so a new one then ends a second later.
+    let exp = seconds(now) + maxAge;
+    let session;
+    while (wasEnded((session = `m.${user.id}.${exp}.${memberMac(user, String(exp))}`))) exp++;
+    return { session, maxAge, user };
+  }
+
+  // --- passkeys -----------------------------------------------------------------------------
+  // A challenge is made up here, handed out once and used once, within a few minutes. It
+  // says what it is for: 'create' for the signed-in person who asked, 'get' for whoever
+  // answers with a passkey this server knows.
+  const challenges = new Map();
+  const MAX_CHALLENGES = 5000;
+  function newChallenge(kind, userId, now) {
+    for (const [key, value] of challenges) if (value.expires <= now || challenges.size >= MAX_CHALLENGES) challenges.delete(key);
+    const challenge = randomBytes(32).toString('base64url');
+    challenges.set(challenge, { kind, userId, expires: now + CHALLENGE_MINUTES * 60_000 });
+    return challenge;
+  }
+  // The challenge inside what a browser sent back, taken out of the list: it never works twice.
+  function takeChallenge(sent, kind, now) {
+    let challenge = null;
+    try {
+      challenge = JSON.parse(Buffer.from(String(sent?.client_data ?? ''), 'base64url').toString('utf8')).challenge;
+    } catch {}
+    const known = typeof challenge === 'string' ? challenges.get(challenge) : null;
+    if (!known) return null;
+    challenges.delete(challenge);
+    return known.kind === kind && known.expires > now ? { challenge, userId: known.userId } : null;
+  }
+  // What the device knows a person by: made from their number and the server's secret, so it
+  // says nothing about them.
+  const userHandle = (user) => createHmac('sha256', secret).update(`passkey-user:${user.id}`).digest('base64url');
+  const passkeyGate = createFailureGate();
+  const TOO_LONG = 'This took too long. Try again.';
+  // Checks an answer made with a passkey and says whose it is. Wrong answers are counted
+  // per address, like wrong keys.
+  //   { user, passkey } | { error: 'throttled', retryAfter } | { error: 'invalid', message }
+  function checkPasskey(sent, { origin, rpId }, client, now) {
+    const own = passkeyGate.blocked(client, now);
+    if (own) return { error: 'throttled', retryAfter: own };
+    const refuse = (message) => {
+      const wait = passkeyGate.wait(client, now);
+      if (wait) return { error: 'throttled', retryAfter: wait };
+      passkeyGate.fail(client, now);
+      return { error: 'invalid', message };
+    };
+    const given = takeChallenge(sent, 'get', now);
+    if (!given) return refuse(TOO_LONG);
+    const row = typeof sent?.id === 'string' ? get('SELECT * FROM passkeys WHERE credential = ?', sent.id) : null;
+    const user = row ? userById(row.user_id) : null;
+    if (!user) return refuse('Olna does not know this passkey. Sign in with your key, or ask for a reset code.');
+    const checked = verifyAssertion(sent, { publicKey: row.public_key, algorithm: row.algorithm }, { challenge: given.challenge, origin, rpId });
+    if (checked.error) return refuse(checked.error);
+    passkeyGate.pass(client);
+    run('UPDATE passkeys SET count = ?, last_used = ? WHERE id = ?', Math.max(row.count, checked.count), seconds(now), row.id);
+    return { user, passkey: row.id };
+  }
+
   const api = {
     multi: true,
     systemFile,
@@ -375,22 +467,14 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     login(key, client, now = Date.now()) {
       const own = loginGate.blocked(client, now);
       if (own) return { error: 'throttled', retryAfter: own };
-      const maxAge = SESSION_DAYS * 86400;
       const member = memberByKey(key);
       if (member) {
         loginGate.pass(client);
-        // A session is named by the second it ends. One that was signed out a moment ago
-        // must not come back, so a new one then ends a second later.
-        let exp = seconds(now) + maxAge;
-        let session;
-        while (wasEnded((session = `m.${member.id}.${exp}.${memberMac(member, String(exp))}`))) exp++;
-        return { session, maxAge, user: member };
+        return sessionFor(member, now);
       }
       if (typeof key === 'string' && safeEqual(key, ownerKey)) {
         loginGate.pass(client);
-        let made = adminBase.login(key, 'verified', now);
-        for (let later = 1000; wasEnded(made.session); later += 1000) made = adminBase.login(key, 'verified', now + later);
-        return { ...made, user: admin() };
+        return sessionFor(admin(), now);
       }
       const wait = loginGate.wait(client, now);
       if (wait) return { error: 'throttled', retryAfter: wait };
@@ -525,7 +609,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       return listUsers().map((user) => {
         const handle = acquire(user);
         try {
-          const person = { id: user.id, name: user.name, role: user.role, created: user.created, last_delivery: handle.db.getSetting('last_sync', null), bytes: fileBytes(fileOf(user)) };
+          const person = { id: user.id, name: user.name, role: user.role, email: user.email ?? null, created: user.created, last_delivery: handle.db.getSetting('last_sync', null), bytes: fileBytes(fileOf(user)) };
           // Only there when a reset code was ever made for them.
           const reset = resetState(user.id);
           return reset ? { ...person, reset } : person;
@@ -578,8 +662,10 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
     // Two people can ask for the same name; the second one gets a number after it.
     // consent is the version of the privacy statement the person agreed to when they ticked
     // the box for health data. Without it nobody joins, and it is stored with the moment.
-    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'consent' } | { error: 'invalid' }
-    join(code, name, client, now = Date.now(), { consent = null } = {}) {
+    // email is where the person can be reached about their account. It is kept when given;
+    // with needEmail nobody joins without one. An address that is not one never joins.
+    //   { key, user } | { error: 'throttled', retryAfter } | { error: 'name' } | { error: 'reserved' } | { error: 'email' } | { error: 'consent' } | { error: 'invalid' }
+    join(code, name, client, now = Date.now(), { consent = null, email = null, needEmail = false } = {}) {
       const own = joinGate.blocked(client, now);
       if (own) return { error: 'throttled', retryAfter: own };
       const clean = personName(name);
@@ -595,6 +681,9 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       // A name that cannot be used does not use the code up.
       if (!clean) return { error: 'name' };
       if (RESERVED_NAMES.has(nameKey(clean)) || nameKey(clean) === nameKey(admin().name)) return { error: 'reserved' };
+      // Neither does an e-mail address that is missing or is not one.
+      const given_email = email == null || email === '' ? null : cleanEmail(email);
+      if ((email != null && email !== '' && !given_email) || (needEmail && !given_email)) return { error: 'email' };
       // No consent does not use the code up either.
       if (typeof consent !== 'string' || !consent) return { error: 'consent' };
       const key = `hale_u_${randomBytes(32).toString('base64url')}`;
@@ -609,7 +698,7 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         const taken = new Set(listUsers().map((user) => nameKey(user.name)));
         let unique = clean;
         for (let n = 2; taken.has(nameKey(unique)); n++) unique = `${clean.slice(0, 40 - String(n).length - 1).trim()} ${n}`;
-        id = Number(run("INSERT INTO users (slug, name, role, key_hash, created, consent_at, consent_version) VALUES (?, ?, 'member', ?, ?, ?, ?)", slug, unique, sha256(key), seconds(now), seconds(now), consent.slice(0, 40)).lastInsertRowid);
+        id = Number(run("INSERT INTO users (slug, name, role, key_hash, email, created, consent_at, consent_version) VALUES (?, ?, 'member', ?, ?, ?, ?, ?)", slug, unique, sha256(key), given_email, seconds(now), seconds(now), consent.slice(0, 40)).lastInsertRowid);
         run('UPDATE invitations SET used_by = ?, used_at = ? WHERE id = ?', id, seconds(now), invitation.id);
         sys.exec('COMMIT');
       } catch (err) {
@@ -702,6 +791,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
         run('UPDATE key_resets SET used_at = ? WHERE id = ?', seconds(now), reset.id);
         run('UPDATE users SET key_hash = ? WHERE id = ?', sha256(key), user.id);
         run("INSERT INTO key_changes (user_id, at, how) VALUES (?, ?, 'reset')", user.id, seconds(now));
+        // A key is reset because it was lost or someone else had it: a passkey they added goes too.
+        run('DELETE FROM passkeys WHERE user_id = ?', user.id);
         sys.exec('COMMIT');
       } catch (err) {
         sys.exec('ROLLBACK');
@@ -743,6 +834,63 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       }
     },
 
+    // --- the address to reach a person at ------------------------------------------------------
+    emailOf: (user) => (user ? get('SELECT email FROM users WHERE id = ?', user.id)?.email ?? null : null),
+    // Sets or clears it. Returns the address as kept, null when cleared, false when it is not one.
+    setEmail(user, email) {
+      const clean = email == null || email === '' ? null : cleanEmail(email);
+      if (email != null && email !== '' && !clean) return false;
+      run('UPDATE users SET email = ? WHERE id = ? AND removed IS NULL', clean, user.id);
+      return clean;
+    },
+
+    // --- passkeys -------------------------------------------------------------------------------
+    // True when someone on this server has a passkey: the sign-in page then offers it.
+    anyPasskey: () => Boolean(get('SELECT 1 AS x FROM passkeys LIMIT 1')),
+    listPasskeys: (user) => all('SELECT id, name, created, last_used FROM passkeys WHERE user_id = ? ORDER BY id', user.id),
+    // What the browser needs to let a signed-in person make a passkey.
+    passkeyCreation(user, { rpId }, now = Date.now()) {
+      return {
+        challenge: newChallenge('create', user.id, now),
+        rp: { id: rpId, name: 'Olna' },
+        user: { id: userHandle(user), name: api.emailOf(user) || user.name, display_name: user.name },
+        exclude: all('SELECT credential FROM passkeys WHERE user_id = ?', user.id).map((row) => row.credential),
+      };
+    },
+    // Keeps the passkey a signed-in person just made.
+    //   { passkey: { id, name, created, last_used } } | { error: 'invalid', message } | { error: 'full' }
+    addPasskey(user, sent, { origin, rpId }, { name = '', userAgent = '' } = {}, now = Date.now()) {
+      const given = takeChallenge(sent, 'create', now);
+      if (!given || given.userId !== user.id) return { error: 'invalid', message: TOO_LONG };
+      const made = verifyRegistration(sent, { challenge: given.challenge, origin, rpId });
+      if (made.error) return { error: 'invalid', message: made.error };
+      if (get('SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?', user.id).n >= MAX_PASSKEYS) return { error: 'full' };
+      if (get('SELECT 1 AS x FROM passkeys WHERE credential = ?', made.id)) return { error: 'invalid', message: 'This passkey is already here.' };
+      const id = Number(run('INSERT INTO passkeys (user_id, credential, public_key, algorithm, count, name, created) VALUES (?, ?, ?, ?, ?, ?, ?)', user.id, made.id, made.publicKey, made.algorithm, made.count, cleanName(name) || deviceName(userAgent), seconds(now)).lastInsertRowid);
+      return { passkey: get('SELECT id, name, created, last_used FROM passkeys WHERE id = ?', id) };
+    },
+    removePasskey(user, id) {
+      const done = run('DELETE FROM passkeys WHERE id = ? AND user_id = ?', Number(id), user.id).changes > 0;
+      settle();
+      return done;
+    },
+    // The challenge for whoever wants to answer with a passkey. Anyone may ask.
+    passkeyChallenge: (now = Date.now()) => newChallenge('get', null, now),
+    // Signing in with a passkey: a session for the person it belongs to.
+    //   { session, maxAge, user } | { error: 'throttled', retryAfter } | { error: 'invalid', message }
+    passkeyLogin(sent, party, client, now = Date.now()) {
+      const found = checkPasskey(sent, party, client, now);
+      return found.error ? found : sessionFor(found.user, now);
+    },
+    // "Is it really you" for something that cannot be undone: an answer with one of this
+    // person's own passkeys, made just now.
+    //   true | { error: 'throttled', retryAfter } | { error: 'invalid', message }
+    ownPasskey(user, sent, party, client, now = Date.now()) {
+      const found = checkPasskey(sent, party, client, now);
+      if (found.error) return found;
+      return found.user.id === user.id ? true : { error: 'invalid', message: 'That passkey belongs to someone else.' };
+    },
+
     // When this member's key was replaced and how, newest first.
     keyChanges: (id) => all('SELECT at, how FROM key_changes WHERE user_id = ? ORDER BY id DESC LIMIT 20', Number(id)),
 
@@ -753,7 +901,8 @@ export function openAccounts({ dataDir, ownerKey, adminUser = 'default', maxOpen
       const user = userById(Number(id));
       if (!user) return false;
       if (user.role === 'admin') return 'admin';
-      run("UPDATE users SET removed = ?, key_hash = NULL, name = '' WHERE id = ?", seconds(now), user.id);
+      run("UPDATE users SET removed = ?, key_hash = NULL, name = '', email = NULL WHERE id = ?", seconds(now), user.id);
+      run('DELETE FROM passkeys WHERE user_id = ?', user.id);
       run('DELETE FROM token_index WHERE user_id = ?', user.id);
       run('DELETE FROM key_resets WHERE user_id = ?', user.id);
       run('DELETE FROM key_changes WHERE user_id = ?', user.id);

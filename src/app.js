@@ -37,6 +37,7 @@ import { metricsTable, today, workouts } from './query.js';
 import { createFailureGate, createRateLimiter } from './ratelimit.js';
 import { range } from './read.js';
 import { handle as providerRoutes } from './routes/providers.js';
+import { relyingParty } from './passkeys.js';
 import { handle as readRoutes } from './routes/read.js';
 import { handle as memoryRoutes } from './routes/memory.js';
 import { handle as replayRoutes } from './routes/replay.js';
@@ -86,6 +87,9 @@ const CONSENT_FREE = [
   // Undoing what an agent wrote.
   ['POST', /^\/api\/activity\/\d+\/undo$/],
   ['POST', /^\/api\/account\/key$/],
+  // Where to be reached, and passkeys: how someone signs in is theirs before anything is stored.
+  ['PUT', /^\/api\/account\/email$/],
+  [null, /^\/api\/passkeys(?:\/options|\/\d+)?$/],
   [null, /^\/api\/admin\//],
 ];
 // The browser's session lives in one cookie, readable by the server only.
@@ -110,6 +114,7 @@ const STATIC = {
   '/profile.js': ['profile.js', 'text/javascript; charset=utf-8'],
   '/always-on.js': ['always-on.js', 'text/javascript; charset=utf-8'],
   '/agent-marks.js': ['agent-marks.js', 'text/javascript; charset=utf-8'],
+  '/passkey.js': ['passkey.js', 'text/javascript; charset=utf-8'],
   '/setup.js': ['setup.js', 'text/javascript; charset=utf-8'],
   '/brand.css': ['brand.css', 'text/css; charset=utf-8'],
   '/tokens.css': ['tokens.css', 'text/css; charset=utf-8'],
@@ -263,6 +268,27 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
   const oauthLimiters = Object.fromEntries(Object.entries(oauthLimits).map(([kind, max]) => [kind, createRateLimiter({ max })]));
   // Wrong keys given to remove an account are counted like wrong sign-ins.
   const accountGate = createFailureGate();
+  const NO_PASSKEYS = 'Passkeys are for a server with accounts. Here you sign in with the owner key.';
+  // "Is it really you", before a key is replaced or an account removed: the person's key, or
+  // an answer made just now with one of their passkeys. An open browser tab is not enough.
+  // Wrong keys are counted per address; only wrong ones, and never those of other addresses.
+  function confirmIsYou(user, { key, passkey }, req, nothing) {
+    const client = clientAddress(req);
+    if (passkey != null && people.ownPasskey) {
+      const own = people.ownPasskey(user, passkey, relyingParty(baseUrl(req)), client);
+      if (own === true) return;
+      if (own.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own.retryAfter) });
+      throw new HttpError(401, `${own.message} ${nothing}`);
+    }
+    const blocked = accountGate.blocked(client);
+    if (blocked) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(blocked) });
+    if (!people.ownKey(user, key)) {
+      const wait = accountGate.wait(client);
+      if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
+      accountGate.fail(client);
+      throw new HttpError(401, `That is not your key. ${nothing}`);
+    }
+  }
 
   // The address failed sign-ins are counted for. A header is only believed behind a proxy;
   // the last entry is the one the nearest proxy wrote.
@@ -767,6 +793,28 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       if (result.error) throw new HttpError(401, people.multi ? 'Wrong key.' : 'Wrong owner key.');
       return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(result.session, result.maxAge, baseUrl(req).startsWith('https://')) });
     }
+    // What the sign-in and join screens need to know before anyone is signed in: whether a
+    // passkey can work here, and whether joining asks for an e-mail address.
+    if (method === 'GET' && path === '/api/signin') {
+      return send(res, 200, { passkeys: Boolean(people.anyPasskey?.()), email: hosted ? 'required' : 'optional' });
+    }
+    // Signing in with a passkey: a challenge for anyone who asks, and a session for whoever
+    // answers it with a passkey this server keeps.
+    if (method === 'POST' && path === '/api/passkey/options') {
+      sameOrigin(req);
+      if (!people.passkeyChallenge) throw new HttpError(404, NO_PASSKEYS);
+      const wait = oauthLimiters.authorize.take(clientAddress(req));
+      if (wait) throw new HttpError(429, 'Too many requests. Wait a moment and try again.', { 'Retry-After': String(wait) });
+      return send(res, 200, { challenge: people.passkeyChallenge(), rp_id: relyingParty(baseUrl(req)).rpId });
+    }
+    if (method === 'POST' && path === '/api/passkey/login') {
+      sameOrigin(req);
+      if (!people.passkeyLogin) throw new HttpError(404, NO_PASSKEYS);
+      const result = people.passkeyLogin(await readJson(req, MAX_BODY_SIGNED_OUT), relyingParty(baseUrl(req)), clientAddress(req));
+      if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again in 15 minutes.', { 'Retry-After': String(result.retryAfter ?? 900) });
+      if (result.error) throw new HttpError(401, result.message);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(result.session, result.maxAge, baseUrl(req).startsWith('https://')) });
+    }
     if (method === 'POST' && path === '/api/logout') {
       // The session ends on the server as well: a copy of the cookie is worth nothing after this.
       people.endSession(sessionOf(req));
@@ -780,14 +828,17 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       sameOrigin(req);
       // consent must be exactly true: the box for health data on the join screen, ticked by
       // the person. It is stored with the moment and the version of the privacy statement.
-      const { code, name, consent } = await readJson(req, MAX_BODY_SIGNED_OUT);
+      // email is where the person is reached about their account. A service for other
+      // people (HOSTED=1) takes nobody in without one.
+      const { code, name, consent, email = null } = await readJson(req, MAX_BODY_SIGNED_OUT);
       // A service for other people takes nobody in while there is no finished privacy
       // statement to agree to. The admin reads why in /api/health.
       if (hosted && legal.privacy().open_decisions !== 0) throw new HttpError(503, 'This server does not take new people yet: its privacy statement is not finished. Ask whoever runs it. Your invitation code was not used.');
-      const result = people.join(code, name, clientAddress(req), Date.now(), { consent: consent === true ? legal.privacy().version : null });
+      const result = people.join(code, name, clientAddress(req), Date.now(), { consent: consent === true ? legal.privacy().version : null, email, needEmail: hosted });
       if (result.error === 'throttled') throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(result.retryAfter) });
       if (result.error === 'name') throw new HttpError(400, 'Give a name of 1 to 40 characters.');
       if (result.error === 'reserved') throw new HttpError(409, 'That name is kept for the admin of this server. Choose another name.');
+      if (result.error === 'email') throw new HttpError(400, 'Give an e-mail address where you can be reached about your account, like name@example.com.');
       if (result.error === 'consent') throw new HttpError(400, 'Olna stores health data only with your consent. Tick the box to agree, or do not join.');
       if (result.error) throw new HttpError(401, 'This invitation code is wrong, used or has expired.');
       logger.info('a person joined', { people: people.serverSummary().people });
@@ -865,10 +916,44 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       // time of the latest one. Whoever got in with a reset code cannot take this away.
       if (method === 'GET' && path === '/api/me') {
         if (!user) return send(res, 200, { name: 'Owner', role: 'admin', consent: consentState(user) });
-        if (user.role !== 'member') return send(res, 200, { name: user.name, role: user.role, consent: consentState(user) });
+        // email: where this person is reached about their account. passkeys: how many they have.
+        const mine = { name: user.name, role: user.role, consent: consentState(user), email: people.emailOf(user), passkeys: people.listPasskeys(user).length };
+        if (user.role !== 'member') return send(res, 200, mine);
         const changes = people.keyChanges(user.id);
         // Only there when there is something to look at.
-        return send(res, 200, changes.length ? { name: user.name, role: user.role, consent: consentState(user), key_replaced: changes[0].at, key_changes: changes } : { name: user.name, role: user.role, consent: consentState(user) });
+        return send(res, 200, changes.length ? { ...mine, key_replaced: changes[0].at, key_changes: changes } : mine);
+      }
+
+      // The address this person is reached at about their account. An empty one clears it,
+      // except on a service for other people, where everyone has one.
+      if (method === 'PUT' && path === '/api/account/email') {
+        if (!user) throw new HttpError(404, 'This server has one person and keeps no e-mail address.');
+        const { email } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        if (hosted && user.role === 'member' && (email == null || email === '')) throw new HttpError(400, 'This service needs an e-mail address to reach you about your account.');
+        const kept = people.setEmail(user, email);
+        if (kept === false) throw new HttpError(400, 'That is not an e-mail address. It looks like name@example.com.');
+        return send(res, 200, { ok: true, email: kept });
+      }
+
+      // Passkeys of the signed-in person: the list, making one, removing one.
+      if (path === '/api/passkeys' || path.startsWith('/api/passkeys/')) {
+        if (!user) throw new HttpError(404, NO_PASSKEYS);
+        const party = relyingParty(baseUrl(req));
+        if (method === 'GET' && path === '/api/passkeys') return send(res, 200, { passkeys: people.listPasskeys(user) });
+        if (method === 'POST' && path === '/api/passkeys/options') return send(res, 200, people.passkeyCreation(user, party));
+        if (method === 'POST' && path === '/api/passkeys') {
+          const sent = await readJson(req, MAX_BODY_SIGNED_OUT);
+          const made = people.addPasskey(user, sent, party, { name: sent?.name, userAgent: req.headers['user-agent'] });
+          if (made.error === 'full') throw new HttpError(409, 'You have ten passkeys here already. Remove one first.');
+          if (made.error) throw new HttpError(400, made.message);
+          return send(res, 201, { ok: true, passkey: made.passkey });
+        }
+        const one = /^\/api\/passkeys\/(\d+)$/.exec(path);
+        if (method === 'DELETE' && one) {
+          if (!people.removePasskey(user, one[1])) throw new HttpError(404, 'No such passkey.');
+          return send(res, 200, { ok: true });
+        }
+        throw new HttpError(404, 'Not found.');
       }
 
       // A member replaces their own key. It asks for the key they have, so an open browser
@@ -877,17 +962,10 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       if (method === 'POST' && path === '/api/account/key') {
         if (!user || user.role === 'admin') throw new HttpError(400, 'The admin signs in with the owner key of the server. node hale rotate shows how to replace it.');
         // With "end_agents": true every agent key, send key and connected agent ends as well.
-        const { key, end_agents: endAgents = false } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        // Whoever signs in with a passkey may never have saved a key: they answer with the passkey.
+        const { key, passkey, end_agents: endAgents = false } = await readJson(req, MAX_BODY_SIGNED_OUT);
         if (typeof endAgents !== 'boolean') throw new HttpError(400, 'end_agents must be true or false.');
-        const client = clientAddress(req);
-        const own = accountGate.blocked(client);
-        if (own) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own) });
-        if (!people.ownKey(user, key)) {
-          const wait = accountGate.wait(client);
-          if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
-          accountGate.fail(client);
-          throw new HttpError(401, 'That is not your key. Nothing was changed.');
-        }
+        confirmIsYou(user, { key, passkey }, req, 'Nothing was changed.');
         const made = people.changeKey(user);
         const session = people.login(made.key, clientAddress(req));
         return send(res, 200, { ok: true, key: made.key, ...(endAgents ? { ended: endAccess(made.user) } : {}) }, { 'Set-Cookie': sessionCookie(session.session, session.maxAge, baseUrl(req).startsWith('https://')) });
@@ -906,18 +984,8 @@ export function createApp({ db, auth, accounts = null, sends = createSends(), se
       // their key again, so an open browser tab is not enough.
       if (method === 'DELETE' && path === '/api/account') {
         if (!user || user.role === 'admin') throw new HttpError(400, 'The admin account cannot be removed. To remove everything, delete the data folder of the server.');
-        const { key } = await readJson(req, MAX_BODY_SIGNED_OUT);
-        // An address with too many wrong keys is refused before the key is compared. Only
-        // wrong keys are counted, and those of other addresses never refuse the right one.
-        const client = clientAddress(req);
-        const own = accountGate.blocked(client);
-        if (own) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(own) });
-        if (!people.ownKey(user, key)) {
-          const wait = accountGate.wait(client);
-          if (wait) throw new HttpError(429, 'Too many attempts. Try again later.', { 'Retry-After': String(wait) });
-          accountGate.fail(client);
-          throw new HttpError(401, 'That is not your key. Nothing was removed.');
-        }
+        const { key, passkey } = await readJson(req, MAX_BODY_SIGNED_OUT);
+        confirmIsYou(user, { key, passkey }, req, 'Nothing was removed.');
         people.removeUser(user.id);
         return send(res, 200, { ok: true }, { 'Set-Cookie': CLEAR_SESSION });
       }

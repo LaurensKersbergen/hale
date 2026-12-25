@@ -362,7 +362,7 @@ test('on a hosted server a member does not hear about the papers, and the admin 
   const s = await several({ hosted: true, legal: createLegal({ dir }) });
   try {
     assert.equal((await s.admin('/api/me')).json.consent.needed, true, 'hosted: asked even when alone');
-    const joined = (await s.call('/api/join', { method: 'POST', body: { code: await s.invite(), name: 'Mila', consent: true } })).json;
+    const joined = (await s.call('/api/join', { method: 'POST', body: { code: await s.invite(), name: 'Mila', consent: true, email: 'mila@example.com' } })).json;
     const mila = await s.signIn(joined.key);
     assert.equal((await mila('/api/me')).json.consent.version, '3');
     writeFileSync(join(dir, 'privacy.md'), '# Privacy\n\nVersion: 3\n\n[DECISION: everything]\n');
@@ -548,7 +548,7 @@ test('without consent the server stores, fetches and shows nothing for a person,
   const s = await several({ hosted: true, legal: createLegal({ dir }), secrets });
   try {
     const join = async (name) => {
-      const joined = (await s.call('/api/join', { method: 'POST', body: { code: await s.invite(), name, consent: true } })).json;
+      const joined = (await s.call('/api/join', { method: 'POST', body: { code: await s.invite(), name, consent: true, email: 'mila@example.com' } })).json;
       const as = await s.signIn(joined.key);
       const id = (await s.admin('/api/admin/users')).json.users.find((u) => u.name === name).id;
       return { as, key: joined.key, id };
@@ -700,7 +700,7 @@ test('a hosted server takes nobody in while its privacy statement is missing, to
   const s = await several({ hosted: true, legal: createLegal({ dir, maxBytes: 2000 }) });
   try {
     const code = await s.invite();
-    const tryJoin = () => s.call('/api/join', { method: 'POST', body: { code, name: 'Mila', consent: true } });
+    const tryJoin = () => s.call('/api/join', { method: 'POST', body: { code, name: 'Mila', consent: true, email: 'mila@example.com' } });
     const problems = async () => (await s.admin('/api/health')).json.problems.filter((p) => /privacy statement/.test(p));
     // Missing.
     let refused = await tryJoin();

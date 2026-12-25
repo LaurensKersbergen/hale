@@ -46,6 +46,8 @@ const NAMED = [
   [/\bcline\b/i, 'cline'],
   [/ollama/i, 'ollama'],
   [/chatgpt|openai/i, 'chatgpt'],
+  // Dot has no mark of its own in the icon sets these come from. It stands in for now.
+  [/^\s*dot\b/i, 'chatgpt'],
   [/grok[\s-]*bot/i, 'grok-bot'],
   [/grok|\bx\.?ai\b/i, 'grok'],
   [/gemini/i, 'gemini'],

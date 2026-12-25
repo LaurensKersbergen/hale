@@ -10,11 +10,11 @@ test('the names apps sign in with get their own mark', () => {
     ChatGPT: 'chatgpt', 'OpenAI Codex': 'codex', Claude: 'claude', 'Claude Code': 'claude-code', 'claude-code (my-laptop)': 'claude-code',
     Grok: 'grok', 'Grok Bot': 'grok-bot', xAI: 'grok', Perplexity: 'perplexity', 'Le Chat': 'mistral', 'Gemini CLI': 'gemini',
     Cursor: 'cursor', 'Visual Studio Code': 'github-copilot', 'GitHub Copilot CLI': 'github-copilot', 'Microsoft Copilot': 'copilot',
-    Windsurf: 'windsurf', Zed: 'zed', Raycast: 'raycast', 'LM Studio': 'lmstudio', Goose: 'goose', 'Meta AI': 'meta-ai',
+    Windsurf: 'windsurf', Zed: 'zed', Raycast: 'raycast', 'LM Studio': 'lmstudio', Goose: 'goose', 'Meta AI': 'meta-ai', Dot: 'chatgpt', 'Dot (iPhone)': 'chatgpt',
   };
   for (const [name, id] of Object.entries(named)) assert.equal(markOf(name), id, name);
   // A word inside another word is not the app.
-  for (const name of ['Amazed', 'Mongoose', 'Dot', '', null, undefined]) assert.equal(markOf(name), null, String(name));
+  for (const name of ['Amazed', 'Mongoose', 'Polka dot', 'Dotty', '', null, undefined]) assert.equal(markOf(name), null, String(name));
 });
 
 test('every app of the connect guide has a mark, and every mark can be drawn', () => {

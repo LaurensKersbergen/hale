@@ -491,6 +491,7 @@ main:focus {
 
 input[type="text"],
 input[type="password"],
+input[type="email"],
 input[type="number"],
 input[type="date"],
 select,
@@ -2318,6 +2319,24 @@ svg.spark .ring {
   padding-top: clamp(var(--space-6), 11vh, 8rem);
 }
 
+/* On a phone the thumb rests near the bottom, so a step that asks for no typing keeps its
+   buttons there, the main one first. A step with a field keeps its button under the field:
+   the keyboard covers the bottom of the screen. */
+@media (max-width: 47.99rem) {
+  .flow:not(:has(input:not([type="checkbox"]), textarea)) > :is(.flow-stack, .flow-actions) {
+    margin-top: auto;
+  }
+
+  .flow:not(:has(input:not([type="checkbox"]), textarea)) > :is(.flow-stack, .flow-actions) ~ .legal {
+    margin-top: 0;
+    padding-top: var(--space-4);
+  }
+
+  .flow {
+    padding-bottom: max(var(--space-6), calc(env(safe-area-inset-bottom, 0px) + var(--space-4)));
+  }
+}
+
 /* Fields and the button of a step are as tall as the one-field step. */
 .flow .field > input,
 .flow .btn-block {
@@ -2450,6 +2469,80 @@ svg.spark .ring {
   flex-direction: column;
   gap: var(--space-4);
   margin-top: var(--space-2);
+}
+
+/* A passkey is the one way in on a device that has one; the key is a press away. The button
+   starts where the key field would, so nothing jumps when one takes the place of the other. */
+.passkey-way {
+  margin-top: var(--space-2);
+}
+
+/* The way out, and what went wrong, belong to the button above them: closer to it than to
+   anything else. */
+.passkey-way > .btn-quiet,
+.passkey-way > .error {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+/* What the admin can do for everyone: side by side, and under each other where they don't fit. */
+.people-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Two quiet ways under the key field share one line, one at each end. What went wrong then
+   gets the line above them to itself. */
+.arrow-under.has-two {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  row-gap: var(--space-2);
+}
+
+.arrow-under.has-two .error {
+  flex: 1 0 100%;
+}
+
+.arrow-under.has-two .link {
+  margin-left: 0;
+}
+
+/* The button that sends a form stands a step apart from the fields it sends. */
+.flow-form > .field + .btn-block {
+  margin-top: var(--space-2);
+}
+
+/* What is wrong takes the place of the hint, so the field says one thing at a time. */
+.field .error:not(:empty) ~ .hint {
+  display: none;
+}
+
+/* It worked: the button says so for a moment before the page moves on. */
+.btn.is-done {
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.btn.is-done .icon {
+  stroke-width: 2;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The key field arrives where the passkey button was. */
+  .flow-form.is-arriving {
+    animation: rise 220ms var(--ease-out) backwards;
+  }
+
+  .btn.is-done .icon {
+    animation: tick 260ms var(--ease-out) backwards;
+  }
+}
+
+@keyframes tick {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
 }
 
 .flow-links {
@@ -3651,6 +3744,7 @@ input.command-input:focus-visible {
   .btn-small,
   input[type="text"],
   input[type="password"],
+  input[type="email"],
   input[type="number"],
   input[type="date"],
   select,
@@ -3666,6 +3760,7 @@ input.command-input:focus-visible {
 
   input[type="text"],
   input[type="password"],
+  input[type="email"],
   input[type="number"],
   input[type="date"],
   select,
