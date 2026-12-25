@@ -11,8 +11,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var connection: Connection?
     @Published private(set) var isPairing = false
     @Published private(set) var isSyncing = false
-    /// What is being sent right now, for example "sleep".
-    @Published private(set) var activity: String?
+    /// The share of all kinds of data whose history is on the server to its beginning, 0 to 1.
+    @Published private(set) var history = 0.0
+    /// Records the server has stored since the app started, or since it was paired.
+    @Published private(set) var sent = 0
     @Published private(set) var lastSync: Date?
     @Published private(set) var hasSentData = false
     @Published var problem: String?
@@ -72,6 +74,7 @@ final class AppModel: ObservableObject {
         lastSync = defaults.object(forKey: Key.lastSync) as? Date
         hasSentData = defaults.bool(forKey: Key.hasSentData)
         unreachableSince = defaults.object(forKey: Key.unreachableSince) as? Date
+        measureHistory()
     }
 
     func launch() {
@@ -118,6 +121,8 @@ final class AppModel: ObservableObject {
         defaults.removeObject(forKey: Key.hasSentData)
         lastSync = nil
         hasSentData = false
+        sent = 0
+        measureHistory()
         serverBack()
     }
 
@@ -136,8 +141,10 @@ final class AppModel: ObservableObject {
         return cause != .observer && UIApplication.shared.applicationState == .active
     }
 
-    private var historyRemains: Bool {
-        Feed.all.contains { !defaults.bool(forKey: Key.done + $0.name) }
+    private var historyRemains: Bool { history < 1 }
+
+    private func measureHistory() {
+        history = Double(Feed.all.filter { defaults.bool(forKey: Key.done + $0.name) }.count) / Double(Feed.all.count)
     }
 
     /// Sends everything that is new since the last sync, then carries on with the history when
@@ -154,7 +161,6 @@ final class AppModel: ObservableObject {
         beginBackgroundTime()
         defer {
             isSyncing = false
-            activity = nil
             endBackgroundTime()
         }
 
@@ -234,9 +240,9 @@ final class AppModel: ObservableObject {
             format.dateStyle = Calendar.current.isDateInToday(since) ? .none : .medium
             format.timeStyle = .short
             let time = format.string(from: since)
-            // Plain HTTP is only used for a server on the home network.
-            let atHome = server.scheme == "http" ? " It is on your home network: use the same Wi-Fi, and allow Olna under Settings › Privacy & Security › Local Network." : ""
-            problem = "Your server has not answered since \(time). Olna keeps what it has not sent yet and sends it once the server is back.\(atHome)"
+            problem = Server.isAtHome(server)
+                ? "No answer since \(time). Olna syncs once you are on the same Wi\u{2011}Fi as your server.\n\(Server.localNetworkHelp)"
+                : "No answer since \(time). Olna syncs as soon as it can connect again."
         } else {
             problem = nil
         }
@@ -293,8 +299,7 @@ final class AppModel: ObservableObject {
         let from = HealthReader.utcDay((through ?? now).addingTimeInterval(-3 * 86400))
         let totals: [Metric] = Feed.all.compactMap { if case .totals(let metric) = $0 { return metric } else { return nil } }
         let recent = try await each(totals) { metric in
-            self.activity = metric.title
-            return try await self.health.hourlyTotals(metric, from: from, to: now)
+            try await self.health.hourlyTotals(metric, from: from, to: now)
         }
         try await send(Batch(samples: recent.flatMap { $0 }), over: connection, as: live)
         defaults.set(now, forKey: Key.totalsThrough)
@@ -306,7 +311,6 @@ final class AppModel: ObservableObject {
         // Every other kind: what was added to or removed from Health since the previous sync.
         // A feed that has not started yet is left to the history below.
         try await each(Feed.all.filter { defaults.bool(forKey: Key.caughtUp + $0.name) }) { feed in
-            self.activity = feed.title
             var anchor = self.loadAnchor(feed.name)
             while true {
                 try Task.checkCancellation()
@@ -393,7 +397,6 @@ final class AppModel: ObservableObject {
             while !open.isEmpty, !requestedWhileBusy, mayContinueHistory(cause) {
                 try Task.checkCancellation()
                 let feed = open.removeFirst()
-                activity = feed.title
                 let place = places[feed.name] ?? Place(cursor: defaults.object(forKey: Key.cursor + feed.name) as? Date)
                 places[feed.name] = place
 
@@ -423,7 +426,10 @@ final class AppModel: ObservableObject {
         guard self.connection == connection else { throw Superseded() }
         guard let reached = place.stored(part) else { return }
         if let cursor = reached.cursor { defaults.set(cursor, forKey: Key.cursor + feed.name) }
-        if reached.isDone { defaults.set(true, forKey: Key.done + feed.name) }
+        if reached.isDone {
+            defaults.set(true, forKey: Key.done + feed.name)
+            measureHistory()
+        }
     }
 
     /// Reads the next older part of one feed and moves its place. The second value is false once
@@ -474,6 +480,7 @@ final class AppModel: ObservableObject {
             // The caller is about to remember its progress. That progress belongs to the server
             // this went to, which is no longer the one the phone is paired with.
             guard self.connection == connection else { throw Superseded() }
+            sent += part.count
             if !hasSentData {
                 hasSentData = true
                 defaults.set(true, forKey: Key.hasSentData)
