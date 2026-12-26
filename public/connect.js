@@ -118,6 +118,10 @@ const copyBlock = (label, value) => (value.includes('\n')
 const EFFORT = { 'one-click': 'One click', command: 'One command', settings: 'In its settings', code: 'In your own code' };
 // How many apps stand in the list before "More apps".
 const APPS_FIRST = 6;
+// How long the page waits for an app before it offers help, and before it stops asking the
+// server and says so. Signing in and approving takes well under a minute when nothing is wrong.
+const HELP_AFTER_MS = 30_000;
+const STOP_AFTER_MS = 5 * 60_000;
 
 // Connecting an agent, one thing on each page: which app, the steps for that app, and the one
 // message to send it once it is in. The page with the steps waits: when the app signs in and is
@@ -131,10 +135,10 @@ const APPS_FIRST = 6;
 export function connectFlow({ show, onKey, done, first = [] }) {
   const { base_url: b, reach } = state.status;
   let watch = null;
-  let check = null;
+  let wait = null;
   const stop = () => {
     clearInterval(watch);
-    window.removeEventListener('focus', check);
+    window.removeEventListener('focus', wait);
     watch = null;
   };
   // Every page ends the waiting of the one before it, before it starts its own.
@@ -143,11 +147,38 @@ export function connectFlow({ show, onKey, done, first = [] }) {
   // Apps that work with this server's address come first.
   const apps = [...APPS].sort((x, y) => reachable(y, b, reach) - reachable(x, b, reach));
 
-  // Asks every few seconds whether an agent signed in that was not there before, and at once
-  // when the person comes back to this tab from approving it.
-  const waitFor = (name) => {
+  // Asks every few seconds whether an agent signed in that was not there before, and says so in
+  // one tile that keeps its height: what is waited for, and under it first how it goes on, then
+  // "Having trouble?", which opens what to check inside the tile. Later it stops and says so.
+  // Coming back to this tab, pressing the main button or "Check again" asks at once and waits anew.
+  //   picture  the line to the app: its dashes run while Olna listens
+  //   trouble  what to check: [{ name, text, act }], act a button for the end of the row
+  const waitFor = (name, picture, trouble) => {
     const before = new Set((state.status.agents || []).map((a) => a.id));
-    check = async () => {
+    const opened = Date.now();
+    const mark = h('span', { cls: 'wait-mark', 'aria-hidden': 'true' });
+    const said = h('div', { cls: 'wait-name', role: 'status' });
+    const checks = h('div', { cls: 'wait-checks', id: 'connect-trouble' }, h('ul', {}, trouble.map((t) => h('li', {}, h('div', { cls: 'row-main' }, rowName(t.name), rowSub(t.text)), t.act))));
+    const help = h('button', { cls: 'wait-help', type: 'button', id: 'connect-help', 'aria-expanded': 'false', 'aria-controls': checks.id }, 'Having trouble?');
+    const again = h('button', { cls: 'btn btn-small', type: 'button', id: 'connect-again', hidden: true }, 'Check again');
+    const el = h('div', { cls: 'live wait', id: 'connect-waiting' },
+      h('div', { cls: 'wait-head' }, mark,
+        h('div', { cls: 'row-main' }, said, h('div', { cls: 'swap wait-sub' }, h('span', { cls: 'swap-from' }, 'Continues once you approve'), h('span', { cls: 'swap-to' }, help))),
+        again),
+      checks);
+    help.addEventListener('click', () => help.setAttribute('aria-expanded', String(el.classList.toggle('is-open'))));
+    again.addEventListener('click', () => {
+      // The button goes, so the focus moves to what stays.
+      help.focus();
+      wait();
+    });
+    const say = (listening) => {
+      picture.classList.toggle('is-listening', listening);
+      again.hidden = listening;
+      mark.replaceChildren(listening ? spinner() : h('span', { cls: 'wait-ring' }));
+      said.replaceChildren(h('span', {}, listening ? `Waiting for ${name}` : 'Nothing yet'));
+    };
+    const check = async () => {
       try {
         state.status = await api('/api/status');
       } catch {
@@ -156,9 +187,36 @@ export function connectFlow({ show, onKey, done, first = [] }) {
       const fresh = (state.status.agents || []).find((a) => !before.has(a.id));
       if (fresh && watch) connected(fresh.name);
     };
-    watch = setInterval(check, 3000);
-    window.addEventListener('focus', check);
-    return h('p', { cls: 'live', id: 'connect-waiting', role: 'status' }, spinner(), `Waiting for ${name}`);
+    wait = () => {
+      // Already listening: only the end moves, so the words do not come in again.
+      if (!watch || !again.hidden) say(true);
+      clearInterval(watch);
+      const since = Date.now();
+      watch = setInterval(() => {
+        if (Date.now() - opened >= HELP_AFTER_MS) el.classList.add('is-done');
+        if (Date.now() - since < STOP_AFTER_MS) return void check();
+        clearInterval(watch);
+        say(false);
+      }, 3000);
+      check();
+    };
+    wait();
+    window.addEventListener('focus', wait);
+    return el;
+  };
+
+  // What to check when an app does not come: whether it is in already, what adds it, the sign-in.
+  //   byHand  opens the other way, where there is one
+  const troubleWith = ({ name, how }, byHand) => {
+    const known = markOf(name) && (state.status.agents || []).find((a) => markOf(a.name) === markOf(name));
+    const small = (text, onclick) => h('button', { cls: 'btn btn-small', type: 'button', onclick }, text);
+    return [
+      known && { name: `${known.name} is connected already`, text: 'If it can read Olna, you are done.', act: small('Done', done) },
+      how === 'one-click' ? { name: `${name} did not open`, text: 'Check that it is installed, then add Olna again.', act: byHand && small('By hand', byHand) }
+        : how === 'command' ? { name: 'The command failed', text: `Check that ${name} is installed, then run it again.` }
+          : { name: 'It was not added', text: 'Check that you pasted all of it, then try again.' },
+      { name: 'Olna did not open', text: `Find Olna in the settings of ${name} and sign in there.` },
+    ].filter(Boolean);
   };
 
   function choose({ all = false, from, focus } = {}) {
@@ -187,24 +245,35 @@ export function connectFlow({ show, onKey, done, first = [] }) {
     const help = [...g.notes.map((note) => h('p', { cls: 'hint' }, note)), h('p', { cls: 'caption' }, g.verified ? 'Tried with Olna. ' : 'Not tried with Olna yet. ', outLink(g.docs[0], `${g.name} instructions`))];
     const copies = g.copy.map((c) => copyBlock(c.label, c.value));
     const act = g.link
-      ? h('a', { cls: 'btn btn-primary btn-block', id: 'connect-open', href: g.link.href, ...(g.how === 'one-click' ? {} : { target: '_blank', rel: 'noopener' }) }, g.link.label)
+      ? h('a', { cls: 'btn btn-primary btn-block', id: 'connect-open', href: g.link.href, onclick: () => wait?.(), ...(g.how === 'one-click' ? {} : { target: '_blank', rel: 'noopener' }) }, g.link.label)
       : byKey && onKey && h('button', { cls: 'btn btn-primary btn-block', type: 'button', onclick: onKey }, 'Make an agent key');
+    const folds = g.link && g.how === 'one-click';
+    const fold = more(folds && copies.length ? 'Do it by hand, and good to know' : 'Good to know', ...(folds ? copies : []), ...help);
+    const byHand = () => {
+      fold.open = true;
+      fold.querySelector('summary').focus({ preventScroll: true });
+      fold.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    };
+    const picture = linkLine(g.name, 'is-todo');
+    // "VS Code" is enough here; the title has the whole name.
+    const short = { ...g, name: g.name.replace(/ \(.+\)$/, '') };
     return page(`Add Olna to ${g.name}`, null, [
       h('ol', { cls: 'do-steps' }, g.steps.map((step) => h('li', {}, step))),
       // With a button that does it, what there is to copy is the other way, and stays folded.
-      ...(g.link && g.how === 'one-click' ? [] : copies),
-      !byKey && waitFor(g.name),
-      more(g.link && g.how === 'one-click' && copies.length ? 'Do it by hand, and good to know' : 'Good to know', ...(g.link && g.how === 'one-click' ? copies : []), ...help),
-    ], { picture: linkLine(g.name, 'is-todo'), back, actions: [act].filter(Boolean) });
+      ...(folds ? [] : copies),
+      !byKey && waitFor(short.name, picture, troubleWith(short, copies.length > 0 && byHand)),
+      fold,
+    ], { picture, back, actions: [act].filter(Boolean) });
   }
 
   function other() {
     stop();
+    const picture = linkLine('', 'is-todo');
     page('Add Olna to your app', 'Paste this address where your app asks for an MCP server or a connector. Olna then opens and asks you to approve it.', [
       copyField('Address', `${b}/mcp`),
-      waitFor('your app'),
+      waitFor('your app', picture, troubleWith({ name: 'your app', how: 'settings' })),
       onKey && h('p', { cls: 'caption' }, 'Does your app not sign in? ', h('button', { cls: 'link', type: 'button', onclick: onKey }, 'Use a key instead')),
-    ], { picture: linkLine('', 'is-todo'), back: () => choose({ all: true, from: 'back', focus: '#app-other' }) });
+    ], { picture, back: () => choose({ all: true, from: 'back', focus: '#app-other' }) });
   }
 
   // The agent is in. What is left is one message, and the agent does the rest with the person.

@@ -1240,6 +1240,71 @@ test('swapping without setting up again: a device in one action, a second agent 
     await page.locator('dialog').waitFor({ state: 'detached' });
   });
 
+  await t.test('waiting for an app: help after half a minute, an end after five, and it can be asked again', async () => {
+    const tab = await page.context().newPage();
+    await tab.clock.install();
+    await tab.goto(`${app.base}/#/connections`);
+    await tab.getByRole('button', { name: 'Manage agents' }).click();
+    await tab.getByRole('button', { name: 'Connect another agent' }).click();
+    const dialog = tab.locator('dialog.is-sheet');
+    const help = dialog.locator('#connect-help');
+    const checks = dialog.locator('#connect-trouble');
+    const listening = dialog.locator('.link-line.is-listening');
+    // Where the tile stands, once the sheet has slid in.
+    const box = async () => {
+      await tab.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}))));
+      return dialog.locator('#connect-waiting').boundingBox();
+    };
+    await dialog.locator('#app-vscode').click();
+    await dialog.getByText('Waiting for VS Code', { exact: true }).waitFor();
+    assert.equal(await help.isVisible(), false, 'nothing is wrong yet');
+    assert.equal(await listening.count(), 1);
+    const before = await box();
+    await tab.clock.runFor(33_000);
+    await help.waitFor();
+    assert.deepEqual(await box(), before, 'the offer moves nothing');
+    assert.equal(await checks.isVisible(), false);
+    await help.click();
+    assert.equal(await help.getAttribute('aria-expanded'), 'true');
+    await checks.getByText('VS Code did not open', { exact: true }).waitFor();
+    // The other way is one press away: it opens the part that holds it.
+    await checks.getByRole('button', { name: 'By hand' }).click();
+    assert.equal(await dialog.locator('details').evaluate((d) => d.open && d.contains(document.activeElement)), true);
+    await help.click();
+    await checks.waitFor({ state: 'hidden' });
+    // An app that is in already may never sign in again: that is said first.
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    await dialog.locator('#app-cursor').click();
+    await tab.clock.runFor(33_000);
+    await help.click();
+    await checks.getByText('Cursor is connected already', { exact: true }).waitFor();
+    assert.match(await checks.innerText(), /^Cursor is connected already/);
+    await dialog.getByRole('button', { name: 'Back' }).click();
+    // After five minutes it stops asking the server, and says so.
+    await dialog.locator('#app-vscode').click();
+    await tab.clock.runFor(303_000);
+    await dialog.getByText('Nothing yet', { exact: true }).waitFor();
+    assert.equal(await dialog.locator('.spinner').count(), 0);
+    assert.equal(await listening.count(), 0);
+    let asked = 0;
+    tab.on('request', (r) => r.url().endsWith('/api/status') && asked++);
+    await tab.clock.runFor(30_000);
+    assert.equal(asked, 0);
+    // Asking again waits anew, and the focus stays in the tile when its button goes.
+    await dialog.locator('#connect-again').click();
+    await dialog.getByText('Waiting for VS Code', { exact: true }).waitFor();
+    assert.equal(await tab.evaluate(() => document.activeElement.id), 'connect-help');
+    await tab.clock.runFor(303_000);
+    // The app signs in after all: asking again finds it.
+    const late = await agent('Visual Studio Code');
+    await page.goto(late.url);
+    await page.click('#consent-approve');
+    await late.finish();
+    await dialog.locator('#connect-again').click();
+    await dialog.getByRole('heading', { name: 'Visual Studio Code is connected' }).waitFor();
+    await tab.close();
+  });
+
   await t.test('the console stayed clean', () => assert.deepEqual(problems.filter((p) => !/status of (401|400|404)/.test(p)), []));
 });
 
